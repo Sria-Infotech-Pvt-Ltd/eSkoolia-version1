@@ -167,6 +167,8 @@ export interface TransportAlert {
   owner?: string;
   /** ISO timestamps from the backend (null when that step hasn't happened). */
   raisedAt?: string | null;
+  /** Same value as raisedAt (both names are used by the screens). */
+  createdAt?: string | null;
   acknowledgedAt?: string | null;
   resolvedAt?: string | null;
   /** Document-expiry alerts reference the record + document they are about. */

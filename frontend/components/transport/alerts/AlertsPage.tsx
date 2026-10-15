@@ -156,7 +156,8 @@ export function AlertsPage() {
         <KpiCard loading={loading} label="Open" value={notResolved.length} sub={`${acked} acknowledged`} />
         <KpiCard loading={loading} label="Critical" value={critical} sub="SOS, overspeed, breakdown" color={T.red} />
         <KpiCard loading={loading} label="Resolved today" value={resolved} sub="Closed by the transport desk" color={T.green} />
-        <KpiCard loading={loading} label="Avg response" value={avgResponse} sub="Time to acknowledge · 7 days" color={T.pu} />
+        <KpiCard loading={loading} label="Avg response" value={avgResponse}
+          sub={responseMins.length ? `Time to acknowledge · ${plural(responseMins.length, "alert")}, 7 days` : "No acknowledged alerts in 7 days"} color={T.pu} />
       </KpiGrid>
 
       <SmartFilter chips={chips} groupingChip="Grouped by severity" onReset={resetFilters} fields={[

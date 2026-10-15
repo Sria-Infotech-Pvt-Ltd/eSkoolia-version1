@@ -179,11 +179,12 @@ export function AttendancePage() {
   const notifyAbsent = async () => {
     setNotifyOpen(false); setDrawerId(null);
     try {
-      const res = await tsend<{ absent: number; notifications_logged: number; notifications_sent?: number }>("/transport-attendance/notify-absent/", "POST", { date, shift });
+      const res = await tsend<{ absent: number; sent: number; skipped: number; failed: number }>("/transport-attendance/notify-absent/", "POST", { date, shift });
       // Attempts that were skipped (SMS/email not configured) or failed are not reported as sent.
-      const sent = res.notifications_sent ?? 0;
-      const notSent = res.notifications_logged - sent;
-      toast(`${plural(res.absent, "student")} not boarded · ${plural(sent, "message")} sent to guardians${notSent > 0 ? ` · ${notSent} not sent (SMS/email not configured or failed)` : ""}`, "info");
+      const parts = [`${plural(res.absent, "student")} not boarded`, `${plural(res.sent, "message")} sent to guardians`];
+      if (res.skipped) parts.push(`${res.skipped} skipped — SMS/email not configured`);
+      if (res.failed) parts.push(`${res.failed} failed`);
+      toast(parts.join(" · "), res.failed || (res.skipped && !res.sent) ? "error" : "info");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Couldn't send notifications", "error");
     }

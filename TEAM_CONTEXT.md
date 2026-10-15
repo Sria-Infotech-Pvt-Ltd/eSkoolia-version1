@@ -7051,3 +7051,36 @@ All new behaviour is behind the opt-in `compact` prop. Only `StaffDirectory` pas
 - **Legacy columns:** `vehicles.capacity` and the six `transport_routes` columns remain in `neondb`. Decide whether any other branch still uses them before dropping them.
 - **Role setup:** in school 1 the "Transport Incharge" role has no Transport permissions.
 - **Disk:** the machine ran out of disk space during this work (0 MB free at one point).
+
+
+### Update — 15/10/2026 (merge: duplicate Transport migration 0007)
+
+**Developer:** Jampala Kavya
+**Area:** Eskoolia School ERP → Transport → merge of `origin/demo-mulugu` (`96d3df7f`, "Fix legacy transport database columns") into local `demo-mulugu` (`9deb0b59`)
+
+**Conflict:** add/add on `backend/apps/transport/migrations/0007_default_legacy_not_null_columns.py`.
+- Both branches had independently written the same fix, with the same migration name and dependency (`0006_phase4_settings`).
+- Both are RunPython, PostgreSQL only, and act only on a column that exists, is NOT NULL and has no default.
+- Both cover the same 7 legacy columns: `vehicles.capacity`, plus `color`, `description`, `direction`, `end_location`, `route_code` and `start_location` on `transport_routes`.
+- Differences:
+  - The `direction` default: local `'home_to_school'`, remote `''`.
+  - The reverse: local drops the defaults, remote does nothing.
+
+**Resolution:**
+- **One migration, same name.** Two migrations with one name can't coexist, and both target the same columns.
+- **Kept from local:**
+  - `direction` default `'home_to_school'`, which matches the values stored in `neondb`.
+  - Quoted identifiers.
+  - A real reverse; it is commented to warn that reverting makes inserts fail again.
+- **Kept from remote:** the explanation of where the columns came from (old core migrations 0017–0022).
+- **Database:** `neondb` already records `transport.0007_default_legacy_not_null_columns` as applied (15/10/2026 06:57 UTC, local version). Its column defaults match the merged file, so nothing needs to run there. Any database that applied the remote version is equivalent apart from `direction` defaulting to `''`, which is harmless because the models never write that column.
+
+**Checks:**
+- `showmigrations transport`: 0001–0007 applied.
+- `makemigrations --check --dry-run`: no changes.
+- `migrate --plan`: nothing planned.
+- `manage.py check`: no errors (6 existing warnings).
+- `pytest apps/transport/tests`: 98 passed.
+- `eslint`: clean on Transport.
+- `tsc`: only the 11 existing Examination errors.
+- No other conflicts; no conflict markers remain.

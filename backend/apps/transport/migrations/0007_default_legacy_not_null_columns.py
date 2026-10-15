@@ -1,13 +1,20 @@
 """
-Databases that already had Transport tables from an older schema (before 0001)
-still carry legacy NOT NULL columns these models don't define, e.g.
-vehicles.capacity and transport_routes.color / direction / route_code. Every
-new insert then fails ("A required field is missing ... (schema mismatch)").
+Databases that already had Transport tables from an older schema still carry
+legacy columns added by core migrations that are no longer in this codebase
+(core 0017-0022 from an earlier branch): vehicles.capacity and
+transport_routes.color / description / direction / end_location / route_code /
+start_location. They are NOT NULL without a default and the current models
+never write them, so every INSERT into these tables failed ("A required field
+is missing ... (schema mismatch)", a 400 on the screens).
 
 This gives each such column a database default equal to the value existing
 rows already hold, so inserts succeed. It only touches a column that exists,
-is NOT NULL and has no default; nothing is dropped and no row is changed.
-On fresh databases (no legacy columns) and on SQLite it does nothing.
+is NOT NULL and has no default; nothing is dropped and no existing value
+changes. On fresh databases (no legacy columns) and on SQLite it does nothing.
+
+Merge note: demo-mulugu briefly had two versions of this migration (same name,
+same columns). They were combined here; a database that already applied either
+one records this name as applied and is not changed again.
 """
 from django.db import migrations
 
@@ -25,7 +32,7 @@ LEGACY_DEFAULTS = {
 }
 
 
-def _legacy_columns(cursor, table):
+def _columns_without_default(cursor, table):
     cursor.execute(
         """
         SELECT column_name FROM information_schema.columns
@@ -43,13 +50,15 @@ def set_defaults(apps, schema_editor):
     quote = schema_editor.quote_name
     with schema_editor.connection.cursor() as cursor:
         for table, columns in LEGACY_DEFAULTS.items():
-            present = _legacy_columns(cursor, table)
+            present = _columns_without_default(cursor, table)
             for column, default in columns.items():
                 if column in present:
                     cursor.execute(f"ALTER TABLE {quote(table)} ALTER COLUMN {quote(column)} SET DEFAULT %s", [default])
 
 
 def drop_defaults(apps, schema_editor):
+    # Reverting restores the old state: the defaults on these legacy columns are removed,
+    # so inserts into these tables fail again while the columns exist.
     if schema_editor.connection.vendor != "postgresql":
         return
     quote = schema_editor.quote_name
