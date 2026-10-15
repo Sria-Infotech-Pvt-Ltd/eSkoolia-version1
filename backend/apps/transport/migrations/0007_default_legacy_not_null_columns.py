@@ -1,0 +1,71 @@
+"""
+Databases that already had Transport tables from an older schema (before 0001)
+still carry legacy NOT NULL columns these models don't define, e.g.
+vehicles.capacity and transport_routes.color / direction / route_code. Every
+new insert then fails ("A required field is missing ... (schema mismatch)").
+
+This gives each such column a database default equal to the value existing
+rows already hold, so inserts succeed. It only touches a column that exists,
+is NOT NULL and has no default; nothing is dropped and no row is changed.
+On fresh databases (no legacy columns) and on SQLite it does nothing.
+"""
+from django.db import migrations
+
+# table -> {legacy column: default (matches the values already stored)}
+LEGACY_DEFAULTS = {
+    "vehicles": {"capacity": 0},
+    "transport_routes": {
+        "color": "",
+        "description": "",
+        "direction": "home_to_school",
+        "end_location": "",
+        "route_code": "",
+        "start_location": "",
+    },
+}
+
+
+def _legacy_columns(cursor, table):
+    cursor.execute(
+        """
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = %s
+          AND is_nullable = 'NO' AND column_default IS NULL
+        """,
+        [table],
+    )
+    return {row[0] for row in cursor.fetchall()}
+
+
+def set_defaults(apps, schema_editor):
+    if schema_editor.connection.vendor != "postgresql":
+        return
+    quote = schema_editor.quote_name
+    with schema_editor.connection.cursor() as cursor:
+        for table, columns in LEGACY_DEFAULTS.items():
+            present = _legacy_columns(cursor, table)
+            for column, default in columns.items():
+                if column in present:
+                    cursor.execute(f"ALTER TABLE {quote(table)} ALTER COLUMN {quote(column)} SET DEFAULT %s", [default])
+
+
+def drop_defaults(apps, schema_editor):
+    if schema_editor.connection.vendor != "postgresql":
+        return
+    quote = schema_editor.quote_name
+    with schema_editor.connection.cursor() as cursor:
+        for table, columns in LEGACY_DEFAULTS.items():
+            cursor.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s",
+                [table],
+            )
+            present = {row[0] for row in cursor.fetchall()}
+            for column in columns:
+                if column in present:
+                    cursor.execute(f"ALTER TABLE {quote(table)} ALTER COLUMN {quote(column)} DROP DEFAULT")
+
+
+class Migration(migrations.Migration):
+    dependencies = [("transport", "0006_phase4_settings")]
+
+    operations = [migrations.RunPython(set_defaults, drop_defaults)]

@@ -6983,3 +6983,71 @@ All new behaviour is behind the opt-in `compact` prop. Only `StaffDirectory` pas
 - **Home page:** two widgets outside Transport call missing endpoints (`/api/calendar/week-ahead/`, `/api/exams/readiness/`, both 404).
 
 **Cleanup:** test records exist only in the throwaway database file, so nothing was written to `neondb` and nothing needs deleting there. The isolated backend and test browser were stopped, and the browser profile was deleted.
+
+
+### Update — 15/10/2026 (vehicle / driver / attendant save failures on the real database)
+
+**Developer:** Jampala Kavya
+**Area:** Eskoolia School ERP → Transport → saving vehicles, routes, drivers and attendants on the shared Neon database (`neondb`)
+
+**Issue:**
+- Adding a vehicle on `/transport/vehicles` failed with "Couldn't save: A required field is missing. Please contact admin (schema mismatch)."
+- Drivers / attendants were also reported as failing.
+
+**Root causes (diagnosed separately):**
+- **Vehicle (and route) saves: database schema drift, not a code bug.**
+  - `neondb` already had Transport tables from an older schema before this module's migrations were recorded (all of `transport.0001`–`0006` are marked applied on 14/10/2026 04:58, on top of existing rows).
+  - Those tables still carry legacy **NOT NULL columns with no default** that the current models don't define:
+    - `vehicles.capacity`
+    - `transport_routes.color`, `description`, `direction`, `end_location`, `route_code`, `start_location`
+  - Every new insert therefore hit a NOT NULL violation, which `config/exception_handler.py` correctly reports as `missing_required_field` / "schema mismatch". That message was accurate, so the handler was not changed.
+  - All other Transport tables match the models.
+  - Reproduced with the reporting school's admin account (school 178) against `neondb` inside a rolled-back transaction: `POST /vehicles/` → 400, `POST /transport-routes/` → 400.
+- **Driver / attendant: no code failure.**
+  - In school 178 the only HR staff member (staff 121) already has a driver profile.
+  - A staff member can hold one transport profile, so the Add attendant / second driver dropdown has no one to choose (`GET /transport-staff/candidates/` → `[]`).
+  - Fix: add more staff in HR for that school.
+  - In school 1, driver and attendant creation through the UI returned 201.
+
+**Fix:**
+- New migration `backend/apps/transport/migrations/0007_default_legacy_not_null_columns.py`.
+  - For each legacy column above, where it exists and is NOT NULL with no default, it sets a database default equal to the value the existing rows already hold (`capacity` 0; `direction` `'home_to_school'`; the others `''`).
+  - PostgreSQL only; does nothing on fresh/SQLite databases.
+  - Drops no column and changes no row; reversible (`DROP DEFAULT`).
+- **No model, serializer, API or frontend change.** Applied to `neondb` with `manage.py migrate transport 0007`.
+- After the fix, the same replay for school 178 gives `POST /vehicles/` → 201 and `POST /transport-routes/` → 201 (rolled back, nothing kept).
+
+**Tested through the real website** (headless Chrome on the running frontend → real backend → `neondb`, school 1, test login `e2e_transport_tester`):
+
+| Step | Result |
+|---|---|
+| Add vehicle `TS 09 EZ 3101` | 201; listed after refresh; API: id 97, 42 seats, school 1 |
+| Driver (HR staff 6, designation Driver, licence `E2E-TEST-LIC-0001`) | Created 201 (profile 2); persists after refresh |
+| Attendant (HR staff 3, Bus Coordinator, certificate `E2E-TEST-FA-0001`) | Created 201 (profile 3); persists after refresh |
+| Allocate driver and attendant to vehicle 97 (Edit forms) | `PATCH /transport-staff/2/` and `/3/` 200; shown after refresh |
+| Route `E2E1` (wizard: 3 stops + bus + crew) | All 7 calls OK (route 10, stops 9–11) |
+| Pickup point edit: stop 11, pickup 07:20, drop 15:35 | 200 |
+| Allocate student 103 to E2E1 / stop 11 | 201; "Allocated 1" after refresh |
+| Morning pickup (boarded) | 200; "Boarded 1 of 1" after refresh |
+| Afternoon drop | 200; "Dropped 1" after refresh |
+| DB check | Allocation 1 (route 10, stop 11, vehicle 97); attendance rows 1 (morning) and 2 (afternoon), both boarded, manual |
+| Home dashboard | 6/6 buses, 1 of 1 onboard, 1 of 252 seats |
+
+- Backend `pytest apps/transport/tests`: **98 passed** (isolated SQLite).
+- `makemigrations transport --check`: no changes.
+
+**Test data left in `neondb` (school 1, all labelled E2E):**
+- Login `e2e_transport_tester` (user 1043, Principal role; not a superuser).
+- Vehicle 97 `TS 09 EZ 3101`.
+- Transport profiles 2 and 3 for HR staff 6 and 3. Staff 6's HR `driving_license` was blank and is now `E2E-TEST-LIC-0001`.
+- Route 10 `E2E1` with stops 9–11 and its bus assignment.
+- Allocation for student 103, which also sets that student's transport route/vehicle.
+- Attendance rows 1–2.
+- Nothing existing was edited or deleted.
+
+**Not done / remaining:**
+- **Trip:** there is no "start trip" workflow in the app (bus positions come only from GPS devices), so the trip step was not run. Live Tracking for the new bus was not verified.
+- **School 178:** needs more HR staff before an attendant can be added.
+- **Legacy columns:** `vehicles.capacity` and the six `transport_routes` columns remain in `neondb`. Decide whether any other branch still uses them before dropping them.
+- **Role setup:** in school 1 the "Transport Incharge" role has no Transport permissions.
+- **Disk:** the machine ran out of disk space during this work (0 MB free at one point).
