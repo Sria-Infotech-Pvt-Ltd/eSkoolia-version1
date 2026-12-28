@@ -3099,6 +3099,25 @@ class ExamPlanAdmitCardGenerateAPIView(ExamTenantMixin, APIView):
 
         school = self.get_school(request)
         year = self.get_current_academic_year(school.id)
+
+        # --- School ownership ---
+        # The exam type and every selected student must belong to the
+        # authenticated user's school; otherwise no admit card is created.
+        if not ExamType.objects.filter(id=exam_type_id, school=school).exists():
+            return Response({"message": "Exam type not found."}, status=status.HTTP_404_NOT_FOUND)
+        own_student_ids = set(
+            Student.objects.filter(id__in=selected_ids, school=school).values_list("id", flat=True)
+        )
+        invalid_student_ids = [sid for sid in selected_ids if sid not in own_student_ids]
+        if invalid_student_ids:
+            return Response(
+                {
+                    "message": "Some selected students were not found in your school.",
+                    "invalid_students": invalid_student_ids,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # --- End School ownership ---
         
         # --- Fee Gate Check ---
         # examination-R imported a non-existent apps.fees.models.StudentFeeDues
