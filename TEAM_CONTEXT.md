@@ -1,5 +1,46 @@
 ﻿# TEAM_CONTEXT — Eskoolia ERP (Combined)
 
+## Update — Sravani G (16/10/2026)
+
+**Area:** Merged `library-r` (Library module) and `demo-mulugu` (Transport module) into `demo2`
+
+### 0. Shape of the merge
+- Both branches forked from the same `demo2` commit (`d9158284`), so `demo2` had nothing they lacked. `library-r` merged cleanly first (16 commits, 274 files). `demo-mulugu` (15 commits, 141 files) then conflicted in 5 files, all caused by one thing: `demo-mulugu` **moved every transport model, view, serializer, consumer, routing and `parent_notifications` service out of `apps/core` into a new `apps/transport` app** (migration `core/0029_move_transport_models_to_transport_app`), while `library-r` had edited some of that same code where it used to live.
+- **The two branches' team notes are in different files**: `demo-mulugu` appended its Transport notes to the end of this file ("Eskoolia Transport Module — Development Summary" and the "Srinadh Yalagandula" entries). `library-r` put its Library entry at the top of `docs/TEAM_CONTEXT.md` ("Update: Claude (08/10/2026)"). Read both before working on either module.
+
+### 1. Conflict resolutions (judgement calls, so they can be checked)
+- **`backend/apps/core/serializers.py`, `core/views.py`**: took `demo-mulugu`'s deletion of the old transport classes. `library-r` had added two cross-school fixes inside them (`VehicleSerializer.validate()` driver-school check; `BusLocationViewSet` vehicle lookup scoped to `school_id`). Both already exist in `apps/transport` in stricter form (`SchoolScopedRelationsMixin` with `{"driver": "school_id"}`; `transport/views.py` vehicle lookup), so nothing was lost. `library-r`'s unrelated Holiday-name validation in `core/serializers.py` was kept.
+- **`frontend/lib/routes.ts`**: each branch had un-hidden only its own module. Both are now visible (Library, then Transport).
+- **`frontend/components/students/StudentAddPanel.tsx`**: both branches had independently fixed the same bug (student photo `<img>` 403s because `/media/*` needs the JWT) with two duplicate `useEffect`s fetching the same blob. Kept `demo-mulugu`'s `photoSrc` version (handles relative paths via `toMediaApiPath`, and reuses the local preview for a just-uploaded, not-yet-saved photo that `serve_media` would 404), ported in `library-r`'s `res.ok` check, and removed `library-r`'s `photoDisplayUrl` state and effect. Kept `library-r`'s `apiDeleteJson` helper (used by the guardian-create rollback).
+- **`frontend/tsconfig.tsbuildinfo`**: generated build cache, took `demo-mulugu`'s copy. It is tracked in git on this branch, so it will keep conflicting on every merge; worth untracking and adding to `.gitignore`.
+
+### 2. Breakages git did not flag (would have failed at startup or in tests)
+- **`backend/apps/library/services/notifications.py`** imported `apps.core.services.parent_notifications`, which no longer exists after the move, and **Django would not start** (`ModuleNotFoundError` from `library/urls.py`). Repointed to `apps.transport.services.parent_notifications`; `send_sms_twilio`/`send_email_sendgrid` signatures are identical.
+- **`backend/tests/test_tenant_isolation.py`** (new in `library-r`) imported `Vehicle` from `apps.core.models`. It now imports it from `apps.transport.models`. The URL it posts to (`/api/v1/core/bus-locations/`) still works, because `config/urls.py` mounts `apps.transport.urls` under `/api/v1/core/`.
+- **Migration graph had two leaves in `access_control`**: `library-r` added `0017_seed_academics_crud_permissions`, `0018_seed_campaign_permissions`, and `demo-mulugu` added `0017`–`0020` transport permission seeds. Both branches say they applied theirs to the shared DB, so **nothing was renumbered**. Added a no-op merge migration, `access_control/0021_merge_library_transport_seeds.py`. Safe because all six are idempotent `update_or_create` permission seeds on disjoint codes. No other app had a migration collision.
+
+### 3. Completeness check
+- Scripted check: every file either branch changed is byte-identical to that branch's version in the merge, except the 8 files both branches touched (and the 2 import fixes above). For those 8, every line each branch added is present, except the ones deliberately dropped in §1 (the duplicate photo effect and the transport code that moved).
+
+### Files changed (beyond the two branches' own content)
+- `backend/apps/core/serializers.py`, `backend/apps/core/views.py`, `frontend/lib/routes.ts`, `frontend/components/students/StudentAddPanel.tsx`, `frontend/tsconfig.tsbuildinfo` (conflict resolution)
+- `backend/apps/library/services/notifications.py`, `backend/tests/test_tenant_isolation.py` (import paths after the transport move)
+- `backend/apps/access_control/migrations/0021_merge_library_transport_seeds.py` (new, no-op merge migration)
+
+### Status
+✅ `manage.py check` clean (only the usual tenancy/`fees` URL-namespace warnings). `makemigrations --check` reports "No changes detected". ESLint 0 errors on the hand-resolved frontend files. `pytest apps/transport/tests apps/library/tests` on an isolated SQLite DB (`DATABASE_URL_TEST`, `--nomigrations`; the shared Neon DB was not touched): **709 passed, 3 skipped**. `tests/test_tenant_isolation.py`: 8 passed.
+
+### Follow-up, same day (all pushed to `origin/demo2`)
+- **Local venv was missing 20 packages from `requirements/base.txt`**, including `celery`, which `apps/library/tasks.py` imports. Ran `pip install -r requirements/base.txt`; it also pinned `cryptography`, `pyOpenSSL`, `autobahn`, `daphne` and `service-identity` back to the versions the file specifies. `pip check` is clean. **Full `pytest apps/transport/tests apps/library/tests` (isolated SQLite): 945 passed, 4 skipped, 0 errors.** If your venv predates these branches, run the same install.
+- **Fixed the 11 long-standing exams `tsc` errors** (commit `f986d9aa`, types only, no runtime change): `searchExamMarksCreate` now returns `ExamMarksCreateStudentRow[]` instead of `unknown[]`; `ExamMarksStoreRow` (imported by the marks page but never defined) is defined and exported from `hooks/useExamsApi.ts`; `useExamReportIndex` types its students as `ExamReportStudentOption`, the shape `ExamReportIndexAPIView` actually returns. Each shape was checked against the backend view. **`tsc --noEmit` clean, `next build` succeeds (271 pages).**
+- **`frontend/tsconfig.tsbuildinfo` is no longer tracked** (commit `9c97e212`; `*.tsbuildinfo` added to `.gitignore`). On your next pull git deletes the tracked copy; it regenerates on the next build.
+- **Shared DB state, checked read-only before any write**: every migration from both branches was already applied by their authors. Library migrations through `0013` on 08/10; **`library/0014` (drops the old `quantity` columns) on 09/10**, a day after `docs/LIBRARY_PROGRESS.md` said it was held back, so that note is out of date and the columns are confirmed gone. Transport on 14–15/10. The only pending item was this merge's no-op `access_control/0021`, now applied (no custom `post_migrate` handlers exist, so nothing else ran). `showmigrations` shows nothing pending.
+- **Seed commands were deliberately not re-run.** `seed_permissions`/`seed_module_tiers`/`seed_role_templates` were run by the Library author on 08/10, and Transport's permissions come from its own migrations. `seed_role_templates` can reset customised role permissions, so only re-run it on purpose.
+
+⚠️ **Still open**: Library notifications and the unscanned-student flag need a Celery worker, beat and Redis, none of which run in this dev setup (see `docs/TEAM_CONTEXT.md`). Not browser-verified, because I didn't start dev servers; worth a click-through of the Library console and Issue Desk, the Transport dashboard, and the student add form's photo upload (the one hand-merged UI change). The GitHub repo has moved to `Sria-Infotech-Pvt-Ltd/eSkoolia-version1`; the old remote URL still redirects.
+
+---
+
 ## Update — Swetha D (17/09/2026)
 
 **Area:** Admissions → Complaints module — per-school Complaint Source dropdown empty, Admin Setup UI not wired to the real model, and complaint creation completely broken end to end (three stacked bugs, found one at a time as each fix exposed the next)

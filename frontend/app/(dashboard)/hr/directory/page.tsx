@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -378,8 +379,7 @@ function ProfileDrawer({ staff, onClose }: { staff: Staff | null; onClose: () =>
           </button>
           <div className="flex items-center gap-3">
             {photoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={photoUrl} alt={fullName(staff)} className="w-14 h-14 rounded-full object-cover" />
+              <AuthImage src={photoUrl} alt={fullName(staff)} className="w-14 h-14 rounded-full object-cover" />
             ) : (
               <div className="w-14 h-14 rounded-full bg-[var(--brand,#6D4AFF)] text-white grid place-items-center text-[16px] font-[800]">
                 {initials(staff)}
