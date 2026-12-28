@@ -5,10 +5,28 @@ A register for (date, shift) lists every student with an *allocated*
 StudentTransportAllocation in the school, merged with any TransportAttendance
 lines already recorded. Lines nobody has marked yet are returned as
 `marked: false` - nothing is fabricated or written until someone marks them.
+
+A student is listed only from their allocation's effective start date
+(start_date, else the day the allocation was created). Lines already recorded
+for that date and shift are always listed, so history stays visible after a
+student is released from transport.
 """
 from django.db import transaction
+from django.utils import timezone
 
 from ..models import StudentTransportAllocation, TransportAttendance
+
+
+def effective_start(allocation):
+    """First day the allocation counts: start_date, else the day it was created."""
+    if allocation.start_date:
+        return allocation.start_date
+    return timezone.localtime(allocation.created_at).date() if allocation.created_at else None
+
+
+def active_on(allocation, date):
+    start = effective_start(allocation)
+    return start is None or start <= date
 
 
 def allocated_queryset(school_id, route_id=None, vehicle_id=None, shift=None):
@@ -29,14 +47,31 @@ def allocated_queryset(school_id, route_id=None, vehicle_id=None, shift=None):
 
 
 def build_register(school_id, date, shift, route_id=None, vehicle_id=None):
-    """One row per allocated student for the given date and shift."""
-    allocations = list(allocated_queryset(school_id, route_id, vehicle_id, shift=shift))
-    lines = {
-        line.student_id: line
-        for line in TransportAttendance.objects.filter(
-            school_id=school_id, date=date, shift=shift, student_id__in=[a.student_id for a in allocations]
+    """
+    One row per student allocated on that date (from the effective start date),
+    plus any line already recorded for that date and shift (e.g. a student
+    released later), so past registers keep their history.
+    """
+    allocations = [
+        a for a in allocated_queryset(school_id, route_id, vehicle_id, shift=shift) if active_on(a, date)
+    ]
+    allocated_ids = {a.student_id for a in allocations}
+    recorded = (
+        TransportAttendance.objects.filter(
+            school_id=school_id, date=date, shift=shift, student__is_active=True, student__is_deleted=False
         )
-    }
+        .select_related("student", "student__current_class", "student__current_section", "route", "stop", "vehicle")
+        .order_by("route__title", "stop__stop_order", "student__first_name", "id")
+    )
+    lines = {}
+    history = []
+    for line in recorded:
+        if line.student_id in allocated_ids:
+            lines[line.student_id] = line
+        elif (not route_id or str(line.route_id) == str(route_id)) and (
+            not vehicle_id or str(line.vehicle_id) == str(vehicle_id)
+        ):
+            history.append(line)
     rows = []
     for allocation in allocations:
         student = allocation.student
@@ -65,6 +100,32 @@ def build_register(school_id, date, shift, route_id=None, vehicle_id=None):
             "scanned_at": line.scanned_at if line else None,
             "source": line.source if line else None,
         })
+    # Recorded lines of students not allocated on that date: shown from the line's own snapshot.
+    for line in history:
+        student = line.student
+        rows.append({
+            "student": student.id,
+            "student_name": f"{student.first_name} {student.last_name}".strip(),
+            "admission_no": student.admission_no,
+            "class_name": getattr(student.current_class, "name", None),
+            "section_name": getattr(student.current_section, "name", None),
+            "allocation": line.allocation_id,
+            "route": line.route_id,
+            "route_title": line.route.title if line.route else None,
+            "stop": line.stop_id,
+            "stop_name": line.stop.stop_name if line.stop else None,
+            "scheduled_time": (
+                (line.stop.scheduled_time if shift == "morning" else line.stop.drop_time) if line.stop else None
+            ),
+            "vehicle": line.vehicle_id,
+            "vehicle_no": line.vehicle.vehicle_no if line.vehicle else None,
+            "marked": True,
+            "boarded": line.boarded,
+            "late": line.late,
+            "note": line.note,
+            "scanned_at": line.scanned_at,
+            "source": line.source,
+        })
     return rows
 
 
@@ -85,6 +146,9 @@ def mark_entries(school_id, date, shift, entries, user):
     unknown = [e["student"] for e in entries if e["student"] not in allocations]
     if unknown:
         raise ValueError(f"Students not allocated to transport in this school: {unknown}")
+    early = [e["student"] for e in entries if not active_on(allocations[e["student"]], date)]
+    if early:
+        raise ValueError(f"Date is before the transport start date of students: {early}")
 
     saved = []
     for entry in entries:
@@ -119,4 +183,7 @@ def absent_students(school_id, date, shift):
         TransportAttendance.objects.filter(school_id=school_id, date=date, shift=shift, boarded=True)
         .values_list("student_id", flat=True)
     )
-    return [a for a in allocated_queryset(school_id, shift=shift) if a.student_id not in boarded_ids]
+    return [
+        a for a in allocated_queryset(school_id, shift=shift)
+        if a.student_id not in boarded_ids and active_on(a, date)
+    ]

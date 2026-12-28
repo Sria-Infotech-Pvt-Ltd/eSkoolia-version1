@@ -58,6 +58,7 @@ def allocate(student, fleet, stop_key="stop_a"):
     return StudentTransportAllocation.objects.create(
         school=student.school, academic_year=student.academic_year, student=student,
         route=fleet["route"], stop=fleet[stop_key], vehicle=fleet["vehicle"], status="allocated",
+        start_date=date(2026, 10, 1),  # active on the fixed register dates used below
     )
 
 
@@ -166,6 +167,47 @@ def test_mark_upserts_and_rejects_unallocated(admin_client, school, academic_yea
     payload["entries"] = [{"student": outsider.id, "boarded": True}]
     assert admin_client.post(f"{ATTENDANCE}mark/", payload, format="json").status_code == 400
     assert admin_client.post(ATTENDANCE, {}, format="json").status_code == 405  # writes only via mark/
+
+
+def test_register_follows_allocation_start_and_keeps_history_after_release(admin_client, school, academic_year, fleet):
+    early = make_student(school, "A1", "Early", academic_year=academic_year)
+    late = make_student(school, "A2", "Late", academic_year=academic_year)
+    allocate(early, fleet)  # starts 2026-10-01
+    late_alloc = allocate(late, fleet)
+    late_alloc.start_date = date(2026, 10, 20)
+    late_alloc.save(update_fields=["start_date"])
+
+    def register(day, shift="morning"):
+        rows = admin_client.get(f"{ATTENDANCE}register/?date={day}&shift={shift}").data["results"]
+        return {r["student"]: r for r in rows}
+
+    # Not listed before the start date, listed from it.
+    assert set(register("2026-10-12")) == {early.id}
+    assert set(register("2026-10-20")) == {early.id, late.id}
+    # Marking before the start date is rejected; nothing is written.
+    before = admin_client.post(f"{ATTENDANCE}mark/", {"date": "2026-10-12", "shift": "morning", "entries": [{"student": late.id, "boarded": True}]}, format="json")
+    assert before.status_code == 400 and not TransportAttendance.objects.filter(student=late).exists()
+
+    # Morning and afternoon are independent.
+    admin_client.post(f"{ATTENDANCE}mark/", {"date": "2026-10-12", "shift": "morning", "entries": [{"student": early.id, "boarded": True}]}, format="json")
+    assert register("2026-10-12")[early.id]["boarded"] is True
+    assert register("2026-10-12", "afternoon")[early.id]["marked"] is False
+
+    # After release: recorded history stays, unmarked days no longer list the student.
+    assert admin_client.post(f"{ALLOC}release/", {"ids": [StudentTransportAllocation.objects.get(student=early).id]}, format="json").status_code == 200
+    row = register("2026-10-12")[early.id]
+    assert (row["marked"], row["boarded"], row["stop_name"]) == (True, True, "Stop A")
+    assert early.id not in register("2026-10-13")
+    assert TransportAttendance.objects.filter(student=early).count() == 1  # existing line untouched
+
+
+def test_new_allocation_starts_today(admin_client, school, academic_year, fleet):
+    student = make_student(school, "A1", academic_year=academic_year)
+    response = admin_client.post(f"{ALLOC}bulk-allocate/", {"students": [student.id], "route": fleet["route"].id, "stop": fleet["stop_a"].id}, format="json")
+    assert response.status_code == 201
+    assert StudentTransportAllocation.objects.get(student=student).start_date == timezone.localdate()
+    yesterday = timezone.localdate() - timedelta(days=1)
+    assert admin_client.get(f"{ATTENDANCE}register/?date={yesterday}&shift=morning").data["results"] == []
 
 
 def test_notify_absent_logs_guardian_messages(admin_client, school, academic_year, fleet):

@@ -3,7 +3,6 @@ import django
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.local')
 django.setup()
-
 from apps.users.models import UserLoginLog
 
 log = UserLoginLog.objects.create(

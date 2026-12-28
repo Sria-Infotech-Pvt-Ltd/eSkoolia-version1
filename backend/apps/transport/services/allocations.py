@@ -7,6 +7,7 @@ transport report, the student portal and the legacy pages - are kept as a mirror
 of the *allocated* route and vehicle, so those keep working unchanged.
 """
 from django.db import transaction
+from django.utils import timezone
 
 from apps.core.models import AcademicYear
 from apps.students.models import Student
@@ -60,17 +61,22 @@ def allocate_students(students, route, stop, vehicle=None, status="allocated", m
     fare = monthly_fare if monthly_fare is not None else default_fare(route, stop)
     allocations = []
     for student in students:
+        year = academic_year_for(student)
+        defaults = {
+            "school_id": student.school_id,
+            "route": route,
+            "stop": stop,
+            "vehicle": vehicle,
+            "status": status,
+            "monthly_fare": fare if status == "allocated" else None,
+        }
+        if status == "allocated" and not StudentTransportAllocation.objects.filter(
+            student=student, academic_year=year, status="allocated"
+        ).exists():
+            # Newly on transport (or back after a release): the register lists them from today.
+            defaults["start_date"] = timezone.localdate()
         allocation, _created = StudentTransportAllocation.objects.update_or_create(
-            student=student,
-            academic_year=academic_year_for(student),
-            defaults={
-                "school_id": student.school_id,
-                "route": route,
-                "stop": stop,
-                "vehicle": vehicle,
-                "status": status,
-                "monthly_fare": fare if status == "allocated" else None,
-            },
+            student=student, academic_year=year, defaults=defaults,
         )
         mirror_to_student(allocation)
         allocations.append(allocation)

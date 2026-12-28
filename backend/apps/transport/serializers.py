@@ -661,6 +661,9 @@ class StudentTransportAllocationSerializer(SchoolScopedRelationsMixin, serialize
         route = validated_data.get("route", getattr(instance, "route", None))
         stop = validated_data.get("stop", getattr(instance, "stop", None))
         if status == "allocated":
+            # Newly allocated (or back after a release) with no start date given: starts today.
+            if getattr(instance, "status", None) != "allocated" and not validated_data.get("start_date"):
+                validated_data["start_date"] = timezone.localdate()
             if validated_data.get("vehicle", getattr(instance, "vehicle", None)) is None:
                 validated_data["vehicle"] = route_vehicle(route)
             if validated_data.get("monthly_fare", getattr(instance, "monthly_fare", None)) is None:
