@@ -27,6 +27,10 @@ interface StaffProfile {
   contract_type: string;
   join_date: string | null;
   qualification: string;
+  /** Onboarding saves qualifications as rows in custom_field (flattened onto the response). */
+  qualifications?: unknown;
+  employment_type?: string | null;
+  employment_type_other?: string | null;
   experience: string;
   current_address: string;
   permanent_address: string;
@@ -38,6 +42,37 @@ interface StaffProfile {
   bank_name: string;
   bank_branch: string;
   basic_salary: string | number;
+}
+
+/** Plain-text qualifications: the legacy field if set, else the onboarding rows. */
+function qualificationText(profile: StaffProfile): string {
+  if (profile.qualification && profile.qualification.trim()) return profile.qualification;
+  let rows: unknown = profile.qualifications;
+  if (typeof rows === "string") {
+    try { rows = JSON.parse(rows); } catch { rows = []; }
+  }
+  if (!Array.isArray(rows)) return "";
+  return rows
+    .map((row) => {
+      const r = (row ?? {}) as { degree?: string; spec?: string; university?: string; year?: string };
+      const degree = [r.degree, r.spec].map((v) => String(v ?? "").trim()).filter(Boolean).join(" – ");
+      const detail = [r.university, r.year].map((v) => String(v ?? "").trim()).filter(Boolean).join(", ");
+      return degree ? (detail ? `${degree} (${detail})` : degree) : "";
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
+/** Employment type as entered at onboarding; older records only have contract_type. */
+function employmentTypeText(profile: StaffProfile): string {
+  const typed = String(profile.employment_type ?? "").trim();
+  if (typed) {
+    return typed.toLowerCase() === "other" && profile.employment_type_other ? String(profile.employment_type_other) : typed;
+  }
+  const contract = String(profile.contract_type ?? "").trim().toLowerCase();
+  if (contract === "permanent") return "Permanent";
+  if (contract === "contract") return "Contract";
+  return profile.contract_type || "";
 }
 
 interface StaffListRow {
@@ -285,10 +320,10 @@ export function StaffProfilePanel() {
           </Section>
 
           <Section icon={GraduationCap} title="Qualifications & Employment">
-            <Field label="Qualification" value={profile.qualification} />
+            <Field label="Qualification" value={qualificationText(profile)} />
             <Field label="Experience" value={profile.experience} />
             <Field label="Role" value={profile.role_name} />
-            <Field label="Contract Type" value={profile.contract_type} />
+            <Field label="Employment Type" value={employmentTypeText(profile)} />
             <Field label="Joining Date" value={profile.join_date} />
           </Section>
 

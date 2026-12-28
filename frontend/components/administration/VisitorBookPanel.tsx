@@ -172,7 +172,7 @@ export function VisitorBookPanel() {
     }
   };
 
-  const todayDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayDate = useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }, []);
 
   const load = async (targetPage = page, targetPageSize = pageSize, activeSearch = search, activePurpose = filterPurpose, activeDate = filterDate) => {
     try {
@@ -284,8 +284,7 @@ export function VisitorBookPanel() {
     if (name.trim() && !/^[A-Za-z\s\-']+$/.test(name.trim())) nextErrors.name = "Name must contain only letters, spaces, and hyphens";
     if (!date) nextErrors.date = "Date is required.";
     if (!inTime.trim()) nextErrors.inTime = "In time is required.";
-    if (!outTime.trim()) nextErrors.outTime = "Out time is required.";
-    if (phone.trim() && !/^\+?\d{10,12}$/.test(phone.trim())) nextErrors.phone = "Phone number must be 10-12 digits";
+    if (phone.trim() && !/^(\+91)?[6-9]\d{9}$/.test(phone.trim())) nextErrors.phone = "Enter a valid 10-digit Indian mobile number (starting with 6-9), optionally prefixed with +91.";
 
     const personCount = Number(noOfPerson);
     if (!noOfPerson.trim() || !Number.isInteger(personCount) || personCount < 1 || personCount > 99) nextErrors.noOfPerson = "Enter a valid number of persons";
@@ -477,7 +476,7 @@ export function VisitorBookPanel() {
                 
                 <div className={s.roField}>
                   <label>Phone No.</label>
-                  <input ref={phoneRef} type="tel" inputMode="tel" maxLength={13} pattern="\+?\d{10,12}" value={phone} onChange={(e) => { setPhone(e.target.value.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "").slice(0, 13)); if (fieldErrors.phone) setFieldErrors(p => ({ ...p, phone: "" })); }} className={fieldErrors.phone ? s.roInputError : s.roInput} placeholder="e.g. +919876543210" />
+                  <input ref={phoneRef} type="tel" inputMode="tel" maxLength={13} value={phone} onChange={(e) => { setPhone(e.target.value.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "").slice(0, 13)); if (fieldErrors.phone) setFieldErrors(p => ({ ...p, phone: "" })); }} className={fieldErrors.phone ? s.roInputError : s.roInput} placeholder="e.g. +919876543210" />
                   {fieldErrors.phone && <span className={s.fieldError}>{fieldErrors.phone}</span>}
                 </div>
                 
@@ -500,7 +499,7 @@ export function VisitorBookPanel() {
                 </div>
                 
                 <div className={s.roField}>
-                  <label>Out Time *</label>
+                  <label>Out Time</label>
                   <input ref={outTimeRef} type="time" value={outTime} onChange={(e) => { setOutTime(e.target.value); if (fieldErrors.outTime) setFieldErrors(p => ({ ...p, outTime: "" })); }} className={fieldErrors.outTime ? s.roInputError : s.roInput} />
                   {fieldErrors.outTime && <span className={s.fieldError}>{fieldErrors.outTime}</span>}
                 </div>

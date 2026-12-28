@@ -6,6 +6,8 @@ import { IdCardPanel } from "@/components/administration/IdCardPanel";
 import { GenerateIdCardPanel } from "@/components/administration/GenerateIdCardPanel";
 import { CertificatePanel } from "@/components/administration/CertificatePanel";
 import { GenerateCertificatePanel } from "@/components/administration/GenerateCertificatePanel";
+import { DocumentsStudioComingSoon } from "@/components/administration/DocumentsStudioComingSoon";
+import { DOCUMENTS_STUDIO_ENABLED } from "@/lib/administration/features";
 
 type MainTab = "id-cards" | "certificates";
 type SubTab  = "design" | "generate";
@@ -21,6 +23,13 @@ const SUB_TABS: Array<{ id: SubTab; label: string; icon: typeof CreditCard }> = 
 ];
 
 export default function DocumentsStudioPage() {
+  // Temporarily hidden: see lib/administration/features.ts. The full studio below is
+  // kept intact and returns when DOCUMENTS_STUDIO_ENABLED is set back to true.
+  if (!DOCUMENTS_STUDIO_ENABLED) return <DocumentsStudioComingSoon />;
+  return <DocumentsStudioContent />;
+}
+
+function DocumentsStudioContent() {
   const [mainTab, setMainTab] = useState<MainTab>("id-cards");
   const [subTab,  setSubTab]  = useState<SubTab>("design");
 

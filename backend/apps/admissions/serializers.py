@@ -111,6 +111,24 @@ def _normalize_phone(value, field_name, required=False):
     return phone
 
 
+def _normalize_indian_mobile(value, field_name, required=False):
+    """Visitor Book / Phone Call Log only: accept a 10-digit Indian mobile
+    number, optionally prefixed with +91, and store the 10-digit form so it
+    stays compatible with existing saved numbers and duplicate checks."""
+    phone = re.sub(r"[\s-]", "", str(value or "").strip())
+    if not phone:
+        if required:
+            raise serializers.ValidationError({field_name: "This field is required."})
+        return ""
+    if phone.startswith("+91"):
+        phone = phone[3:]
+    if not re.fullmatch(r"[6-9]\d{9}", phone):
+        raise serializers.ValidationError(
+            {field_name: "Enter a valid 10-digit Indian mobile number (starting with 6-9), optionally prefixed with +91."}
+        )
+    return phone
+
+
 def _parse_time_value(value):
     time_str = str(value or "").strip()
     if not time_str:
@@ -152,6 +170,28 @@ def _is_meaningful_text(value):
         return False
     
     return True
+
+
+# Labels of the "Label: value | Label: value" line that the Admissions Command
+# Center full enquiry form appends to `description` (see submitDrawer in
+# frontend AdmissionsCommandCenter.tsx). Those values come from structured
+# fields (dates, names, selects), not from the free-text message.
+_INQUIRY_DETAIL_SEGMENT = re.compile(
+    r"^(?:Child|DOB|Gender|Occupation|Prev School|Reason|Budget|Contact Time|Siblings|"
+    r"Requirements|Relationship|Alt Phone|Area|Sibling Enrolled|Referred By|Visit Date|Visit Time):",
+    re.IGNORECASE,
+)
+
+
+def _inquiry_free_text(description):
+    """Return the user-typed part of an enquiry description, without appended detail lines."""
+    kept = []
+    for line in str(description or "").splitlines():
+        segments = [segment.strip() for segment in line.split("|") if segment.strip()]
+        if segments and all(_INQUIRY_DETAIL_SEGMENT.match(segment) for segment in segments):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
 
 
 class AdmissionFollowUpSerializer(serializers.ModelSerializer):
@@ -321,7 +361,10 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
 
         if address and not _is_meaningful_text(address):
             errors["address"] = "Please enter a meaningful address."
-        if description and not _is_meaningful_text(description):
+        # Only the parent's typed message is spam-checked; the appended detail
+        # line holds structured values (e.g. DOB "2000-...") that would otherwise
+        # trip the repeated-character / keyboard-pattern heuristics.
+        if description and not _is_meaningful_text(_inquiry_free_text(description)):
             errors["description"] = "Please enter a meaningful description."
         if note and not _is_meaningful_text(note):
             errors["note"] = "Please enter a meaningful note."
@@ -390,6 +433,8 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
     file_upload = serializers.FileField(write_only=True, required=False, allow_null=True)
     file_url = serializers.SerializerMethodField(read_only=True)
     purpose = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    # Out time is optional: it can be recorded later when the visitor leaves.
+    out_time = serializers.CharField(max_length=32, required=False, allow_blank=True)
 
     class Meta:
         model = VisitorBookEntry
@@ -472,7 +517,6 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
             "name": "Name is required.",
             "date": "Date is required.",
             "in_time": "In time is required.",
-            "out_time": "Out time is required.",
             "no_of_person": "Enter a valid number of persons",
         }
 
@@ -499,7 +543,7 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
             elif not NAME_PATTERN.match(name_value):
                 errors["name"] = "Name must contain only letters, spaces, and hyphens"
 
-        phone = _normalize_phone(
+        phone = _normalize_indian_mobile(
             _sanitize_text(_incoming_or_instance("phone", "")),
             "phone",
             required=False,
@@ -1019,8 +1063,9 @@ class PostalReceiveEntrySerializer(serializers.ModelSerializer):
             errors["reference_no"] = "Reference No must be at least 3 characters."
         elif len(reference_no) > 20:
             errors["reference_no"] = "Reference No must not exceed 20 characters."
-        elif not re.fullmatch(r"[A-Za-z0-9\-]+", reference_no):
-            errors["reference_no"] = "Reference No must be alphanumeric (letters, numbers, hyphens only)."
+        elif not re.fullmatch(r"[A-Za-z0-9\-/]+", reference_no):
+            # Same rule as Postal Dispatch: slashes are allowed (e.g. PR/2026/001).
+            errors["reference_no"] = "Reference No may contain only letters, numbers, hyphens (-) and slashes (/)."
 
         if not address:
             errors["address"] = "Address is required."
@@ -1137,8 +1182,8 @@ class PostalDispatchEntrySerializer(serializers.ModelSerializer):
             errors["reference_no"] = "Reference No must be at least 3 characters."
         elif len(reference_no) > 20:
             errors["reference_no"] = "Reference No must not exceed 20 characters."
-        elif not re.fullmatch(r"[A-Za-z0-9\-]+", reference_no):
-            errors["reference_no"] = "Reference No must be alphanumeric (letters, numbers, hyphens only)."
+        elif not re.fullmatch(r"[A-Za-z0-9\-/]+", reference_no):
+            errors["reference_no"] = "Reference No may contain only letters, numbers, hyphens (-) and slashes (/)."
 
         if not address:
             errors["address"] = "Address is required."
@@ -1265,7 +1310,7 @@ class PhoneCallLogEntrySerializer(serializers.ModelSerializer):
         elif not _is_meaningful_text(caller_name):
             errors["name"] = "Please enter a meaningful name."
 
-        phone = _normalize_phone(
+        phone = _normalize_indian_mobile(
             attrs.get("phone", getattr(self.instance, "phone", "")),
             "phone",
             required=True,

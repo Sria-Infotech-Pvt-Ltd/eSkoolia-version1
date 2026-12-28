@@ -390,7 +390,7 @@ function isStepComplete(
 
 // --- Step 1: Staff Identity ---
 function StepIdentity({
-  f, set, photoPreview, onPhotoClick, onCameraClick, onPhotoRemove,
+  f, set, photoPreview, onPhotoClick, onCameraClick, onPhotoRemove, photoMissing,
   languages, religions, countries,
   langLoading, relLoading, countryLoading,
   langError, relError, countryError,
@@ -402,6 +402,8 @@ function StepIdentity({
   onPhotoClick: () => void;
   onCameraClick: () => void;
   onPhotoRemove: () => void;
+  /** True when the staff photo (required for a new hire) has not been added yet. */
+  photoMissing?: boolean;
   languages: { id: number; name: string }[];
   religions: { id: number; name: string }[];
   countries: { id: number; name: string }[];
@@ -507,10 +509,13 @@ function StepIdentity({
           )}
         </div>
         <div>
-          <p className="onboard-photo-title">Staff photo</p>
+          <p className="onboard-photo-title">Staff photo<span className="text-[var(--red)] ml-1">*</span></p>
           <p className="onboard-photo-desc">
             Square JPG or PNG, at least 400x400px. Used for ID card, directory, payroll and attendance.
           </p>
+          {showErrors && photoMissing && (
+            <p className="mt-1 text-[11px] text-[var(--red)]">Staff photo is required.</p>
+          )}
           <div className="onboard-photo-actions">
             <button type="button" className="btn-upload-file" onClick={onPhotoClick}>{photoPreview ? "Change" : "Upload file"}</button>
             <button type="button" className="btn-take-photo" onClick={onCameraClick}>Take photo</button>
@@ -1650,7 +1655,13 @@ function StepGovId({ f, set, showErrors, apiFieldErrors }: { f: FormData; set: (
     : !accNoRaw && showErrors
       ? "Account Number is required."
       : accNoRaw && !/^\d{9,18}$/.test(accNoRaw) ? "Please enter a valid bank account number." : null;
-  const ifscFmtErr  = ifscRaw     && !IFSC_FMT_RE.test(ifscRaw)        ? "Please enter a valid IFSC code." : null;
+  const ifscFmtErr  = ifscRaw && !IFSC_FMT_RE.test(ifscRaw)
+    ? "Please enter a valid IFSC code."
+    : !ifscRaw && showErrors
+      ? "IFSC Code is required."
+      : ifscRaw && showErrors && !(f.bank_branch ?? "").trim() && ifscStatus !== "loading"
+        ? "Branch is required: it is filled from a valid IFSC code, or enter it in Branch below."
+        : null;
 
   // ── Auto-populated read-only field ────────────────────────────────────────
   const AutoField = ({ label, value, required }: { label: string; value: string; required?: boolean }) => (
@@ -4020,12 +4031,26 @@ export default function HrOnboardPage(props: any) {
     }
     if (n === 5) {
       const missing: string[] = [];
+      // IFSC is required because the backend requires the bank Branch, which is
+      // only filled from a valid IFSC lookup (otherwise submit fails at the end).
+      if (!(form.ifsc_code ?? "").trim())         missing.push("IFSC Code");
       if (!(form.bank_account_no ?? "").trim())   missing.push("Account Number");
       if (!(form.bank_name ?? "").trim())         missing.push("Bank Name");
       if (!(form.bank_account_name ?? "").trim()) missing.push("Account Holder Name");
       if (missing.length > 0) {
         setShowErrors(true);
         toast(`Please fill in required bank details: ${missing.join(", ")}.`, "error");
+        return true;
+      }
+      const ifsc = (form.ifsc_code ?? "").trim();
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+        setShowErrors(true);
+        toast("Please enter a valid IFSC code.", "error");
+        return true;
+      }
+      if (!(form.bank_branch ?? "").trim()) {
+        setShowErrors(true);
+        toast("Branch is required: enter a valid IFSC code to fill it, or type the branch name.", "error");
         return true;
       }
       const accNo = (form.bank_account_no ?? "").trim();
@@ -4072,6 +4097,13 @@ export default function HrOnboardPage(props: any) {
         toast(docErr, "error");
         return true;
       }
+    }
+    // Same rule as the final submit check: a new hire needs a staff photo (the
+    // backend also requires it). Checked here so it is caught on step 1.
+    if (n === 1 && !editingStaffId && !photoFile) {
+      setShowErrors(true);
+      toast("Staff photo is required.", "error");
+      return true;
     }
     if (n <= 3 && !isStepComplete(n, form, todayDate, maxDobDate, minDobDate, highestStep)) {
       setShowErrors(true);
@@ -4386,7 +4418,6 @@ export default function HrOnboardPage(props: any) {
 
       const fAny = form as Record<string, unknown>;
       const { joining_date, mobile, personal_email, official_email, employment_type, blood_group_input, ...rest } = fAny;
-      void employment_type; // mapped to contract_type below
 
       // "" (empty/unset "No. of Children") fails DRF's IntegerField with
       // "A valid integer is required." — null is the correct empty representation.
@@ -4401,6 +4432,10 @@ export default function HrOnboardPage(props: any) {
         email: (official_email as string) || (personal_email as string) || "",
         phone: mobile,
         contract_type: contractType,
+        // Keep the selected label too ("Full Time", "Part Time", ...). contract_type
+        // only has permanent/contract, so without this a Full Time hire read back as
+        // "Permanent". Not a model field, so the backend stores it in custom_field.
+        employment_type,
         blood_group: blood_group_input ?? rest.blood_group,
         // Carry through originals too so other consumers/saved drafts keep working.
         mobile,
@@ -4441,6 +4476,18 @@ export default function HrOnboardPage(props: any) {
       } else {
         await createStaff(payload as Partial<Staff>, photoFile ?? undefined);
         toast("Staff onboarded successfully!");
+      }
+      // The saved draft this onboarding came from is now complete: remove only
+      // that draft and refresh the Drafts count. Drafts are kept when the save
+      // fails (this line is not reached), and other drafts are untouched.
+      if (draftId != null) {
+        try {
+          await deleteOnboardDraft(draftId);
+          setDraftId(null);
+          await refetchDrafts();
+        } catch {
+          /* non-fatal: the staff record is saved; the draft can be deleted manually */
+        }
       }
       try { window.localStorage.removeItem(HR_ONBOARD_LOCAL_DRAFT_KEY); } catch { /* ignore */ }
       suppressNavGuardRef.current = true;
@@ -4890,6 +4937,7 @@ export default function HrOnboardPage(props: any) {
                 onPhotoClick={() => photoInputRef.current?.click()}
                 onCameraClick={openCamera}
                 onPhotoRemove={() => { setPhotoPreview(null); setPhotoFile(null); }}
+                photoMissing={!editingStaffId && !photoFile}
                 languages={langData ?? []}
                 religions={relData ?? []}
                 countries={countryData ?? []}

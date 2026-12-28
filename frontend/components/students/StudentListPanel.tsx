@@ -69,6 +69,7 @@ type StudentSummaryResponse = {
     inactive_count?: number;
     archived_count?: number;
     new_count?: number;
+    new_last_7_days_count?: number;
     docs_pending_count?: number;
   };
 };
@@ -219,6 +220,7 @@ export function StudentListPanel() {
   const [inactiveCount, setInactiveCount] = useState(0);
   const [archivedCount, setArchivedCount] = useState(0);
   const [newCount, setNewCount] = useState(0);
+  const [newLast7DaysCount, setNewLast7DaysCount] = useState<number | null>(null);
   const [docsPendingCount, setDocsPendingCount] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
   const [viewDrawerOpen, setViewDrawerOpen] = useState(false);
@@ -711,8 +713,10 @@ export function StudentListPanel() {
         setInactiveCount(summary.inactive_count ?? 0);
         setArchivedCount(summary.archived_count ?? 0);
         setNewCount(summary.new_count ?? 0);
+        setNewLast7DaysCount(typeof summary.new_last_7_days_count === "number" ? summary.new_last_7_days_count : null);
         setDocsPendingCount(summary.docs_pending_count ?? 0);
       } catch {
+        setNewLast7DaysCount(null);
         setTotalEnrolledCount(totalCount);
         setActiveCount(students.filter((row) => row.is_active && !row.is_disabled).length);
         setInactiveCount(students.filter((row) => !row.is_active).length);
@@ -1327,7 +1331,13 @@ export function StudentListPanel() {
           <article className="stat-card">
             <p className="stat-label">Total enrolled</p>
             <p className="stat-value">{loadingStats ? "..." : formatCount(totalEnrolledCount)}</p>
-            <p className="stat-hint">+12 since last week</p>
+            <p className="stat-hint">
+              {loadingStats || newLast7DaysCount === null
+                ? "\u00A0"
+                : newLast7DaysCount > 0
+                  ? `+${formatCount(newLast7DaysCount)} in the last 7 days`
+                  : "No new students in the last 7 days"}
+            </p>
           </article>
           <article className="stat-card">
             <p className="stat-label">Active</p>

@@ -137,12 +137,11 @@ export function PostalReceivePanel() {
     try {
       setLoading(true);
       setError("");
-      const data = await apiGet<ApiList<PostalReceiveRow>>("/api/v1/admissions/postal-receive/");
+      const data = await apiGet<ApiList<PostalReceiveRow>>("/api/v1/admissions/postal-receive/?page_size=10000");
       const rows = listData(data);
       const count = getTotalCount(data);
       setItems(rows);
       setTotalRecords(count);
-      setTotalPages(Math.max(1, Math.ceil(count / pageSize)));
     } catch (err: unknown) {
       const message = getErrorMessage(err, "Unable to load postal receive records.");
       setError(message);
@@ -229,7 +228,7 @@ export function PostalReceivePanel() {
 
     if (!referenceNo.trim()) nextErrors.referenceNo = "Reference No is required.";
     else if (referenceNo.trim().length < 3) nextErrors.referenceNo = "Minimum 3 characters required.";
-    else if (!/^[A-Za-z0-9\-]+$/.test(referenceNo.trim())) nextErrors.referenceNo = "Only letters, numbers, and hyphens allowed.";
+    else if (!/^[A-Za-z0-9\-/]+$/.test(referenceNo.trim())) nextErrors.referenceNo = "Reference No may contain only letters, numbers, hyphens (-) and slashes (/).";
 
     if (!address.trim()) nextErrors.address = "Address is required.";
     else if (address.trim().length < 5) nextErrors.address = "Minimum 5 characters required.";
@@ -325,6 +324,7 @@ export function PostalReceivePanel() {
     setSearch("");
     setFilterDate("");
     setFilterChips([]);
+    setPage(1);
   };
 
   const filteredSorted = useMemo(() => {
@@ -346,6 +346,12 @@ export function PostalReceivePanel() {
     });
     return next;
   }, [items, search, sortKey, sortDir, filterDate]);
+
+  // Page count follows the search/date-filtered rows, not the unfiltered server count.
+  const filteredCount = filteredSorted.length;
+  useEffect(() => {
+    setTotalPages(Math.max(1, Math.ceil(filteredCount / pageSize)));
+  }, [filteredCount, pageSize]);
 
   const safePage = Math.min(page, totalPages);
   const pageStart = (safePage - 1) * pageSize;
@@ -399,7 +405,8 @@ export function PostalReceivePanel() {
 
                 <div className={s.roField}>
                   <label>Reference No *</label>
-                  <input type="text" required minLength={3} maxLength={20} pattern="[A-Za-z0-9\-]+" value={referenceNo} onChange={(e) => setReferenceNo(e.target.value.replace(/[^A-Za-z0-9\-]/g, ""))} className={s.roInput} placeholder="e.g. PR-2026-001" />
+                  <input type="text" required minLength={3} maxLength={20} value={referenceNo} onChange={(e) => { setReferenceNo(e.target.value); if (fieldErrors.referenceNo) setFieldErrors(p => ({ ...p, referenceNo: "" })); }} className={fieldErrors.referenceNo ? s.roInputError : s.roInput} placeholder="e.g. PR/2026/001" />
+                  {fieldErrors.referenceNo && <span className={s.fieldError}>{fieldErrors.referenceNo}</span>}
                 </div>
                 
                 <div className={s.roField}>
@@ -468,11 +475,11 @@ export function PostalReceivePanel() {
                 <div className={s.filterGrid8} style={{ gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))" }}>
                   <label className={s.fLbl}>
                     <span>Search</span>
-                    <input className={s.filterInput} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Title, Reference No..." />
+                    <input className={s.filterInput} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Title, Reference No..." />
                   </label>
                   <label className={s.fLbl}>
                     <span>Date</span>
-                    <input type="date" className={s.filterInput} value={filterDate} onChange={(e) => setFilterDate(e.target.value)} />
+                    <input type="date" className={s.filterInput} value={filterDate} onChange={(e) => { setFilterDate(e.target.value); setPage(1); }} />
                   </label>
                 </div>
                 <div className={s.filterBottom}>
@@ -531,7 +538,7 @@ export function PostalReceivePanel() {
                 
                 <div className={s.tblFooter}>
                   <span className={s.tblFooterTxt}>
-                    Showing page {page} of {totalPages} ({totalRecords} total records)
+                    Showing {filteredCount} of {totalRecords} total records · page {safePage} of {totalPages}
                   </span>
                   
                   <div style={{ display: "flex", gap: 12, alignItems: "center" }}>

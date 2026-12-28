@@ -39,6 +39,7 @@ from .serializers import (
     UserRoleSerializer,
 )
 from .services import (
+    unique_roles_for_school,
     apply_template_to_role,
     infer_tier_for_role_module,
     sync_role_module_permissions,
@@ -978,7 +979,7 @@ class LoginPermissionViewSet(viewsets.ViewSet):
             sections_qs = sections_qs.filter(school_class__school_id=request.user.school_id)
 
         roles = []
-        for r in self._roles_qs(request):
+        for r in unique_roles_for_school(self._roles_qs(request), request.user.school_id):
             roles.append({
                 "id": str(r.id),
                 "name": r.name,

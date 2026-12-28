@@ -945,6 +945,9 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+        # Default Transport department + Driver / Bus Attendant designations (best-effort).
+        from apps.hr.default_masters import seed_new_school
+
         # Schema-per-tenant setup is only needed when MULTI_TENANCY_ENABLED=True.
         # In single-schema mode all school data lives in public, isolated by ForeignKey(School).
         # Must happen before any tenant-scoped seeding below (AcademicYear, SMTP
@@ -988,6 +991,8 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
             import logging
 
             with schema_context(tenant.schema_name):
+                seed_new_school(erp_school)
+
                 try:
                     from apps.core.models import AcademicYear
                     today = timezone.localdate()
@@ -1029,6 +1034,8 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                         logging.getLogger(__name__).warning(
                             f"Failed to seed SMTP settings for {tenant.tenant_id}: {exc}"
                         )
+        else:
+            seed_new_school(erp_school)
 
         log_audit(
             action="school.provision",

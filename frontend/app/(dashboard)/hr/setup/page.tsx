@@ -595,7 +595,11 @@ function DesignationDeptCard({ dept, deptDesigs, onAddChild, onEdit, onDelete, o
                   <span className="font-[750] text-[14px] text-[#15172A] flex-1 min-w-0 truncate">{d.name}</span>
                   <div className="flex items-center gap-2 flex-wrap">
                     <HrBadge variant="purple">{dept.name}</HrBadge>
-                    {d.role_template && <HrBadge variant="purple">Role: {d.role_template}</HrBadge>}
+                    {/* Access role comes from the staff holding this designation, not from the
+                        legacy role_template default (which is "Teacher" for every designation). */}
+                    <HrBadge variant={d.access_roles?.length ? "purple" : "grey"}>
+                      Role: {d.access_roles?.length ? d.access_roles.join(", ") : "Not assigned"}
+                    </HrBadge>
                     <HrBadge variant={d.is_active ? "green" : "grey"}>{d.is_active ? "Active" : "Inactive"}</HrBadge>
                   </div>
                   <div className="flex flex-col gap-0 flex-shrink-0">

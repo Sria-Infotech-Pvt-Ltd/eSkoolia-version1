@@ -151,7 +151,7 @@ export function PhoneCallLogPanel() {
     }
   };
 
-  const todayDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayDate = useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }, []);
 
   const load = async () => {
     try {
@@ -249,14 +249,13 @@ export function PhoneCallLogPanel() {
     else if (!/^[A-Za-z0-9\s\-'.,()]+$/.test(name.trim())) nextErrors.name = "Invalid characters in Name.";
 
     if (!phone.trim()) nextErrors.phone = "Phone is required.";
-    else if (!/^\+?\d{10,12}$/.test(phone.trim())) nextErrors.phone = "Phone number must be 10-12 digits.";
+    else if (!/^(\+91)?[6-9]\d{9}$/.test(phone.trim())) nextErrors.phone = "Enter a valid 10-digit Indian mobile number (starting with 6-9), optionally prefixed with +91.";
 
     if (!date) nextErrors.date = "From Date is required.";
     else if (date > todayDate) nextErrors.date = "From Date cannot be in the future.";
 
     if (followUpDate) {
       if (date && followUpDate < date) nextErrors.followUpDate = "To Date cannot be before From Date.";
-      if (followUpDate > todayDate) nextErrors.followUpDate = "To Date cannot be in the future.";
     }
 
     if (!callDuration.trim()) nextErrors.callDuration = "Call Duration is required.";
@@ -423,7 +422,7 @@ export function PhoneCallLogPanel() {
 
                 <div className={s.roField}>
                   <label>Phone No. *</label>
-                  <input type="tel" required inputMode="tel" maxLength={13} pattern="\+?\d{10,12}" value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "").slice(0, 13))} className={s.roInput} placeholder="e.g. +919876543210" />
+                  <input type="tel" required inputMode="tel" maxLength={13} value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "").slice(0, 13))} className={s.roInput} placeholder="e.g. +919876543210" />
                 </div>
 
                 <div className={s.roField}>
@@ -441,7 +440,7 @@ export function PhoneCallLogPanel() {
 
                 <div className={s.roField}>
                   <label>Follow-up Date</label>
-                  <input type="date" min={date || undefined} max={todayDate} value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className={s.roInput} />
+                  <input type="date" min={date || undefined} value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className={s.roInput} />
                 </div>
 
                 <div className={s.roField}>

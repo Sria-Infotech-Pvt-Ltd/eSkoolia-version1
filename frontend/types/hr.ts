@@ -38,6 +38,8 @@ export interface Designation {
   reports_to: "None" | "HOD" | "Principal" | "Vice Principal";
   employment_type: "Full-time" | "Part-time" | "Contract" | "Visiting Guest";
   role_template: "Teacher" | "Admin" | "Support" | "Finance" | "Transport" | "Library";
+  /** Access roles actually held by staff with this designation (read-only, from the API). */
+  access_roles?: string[];
   grade_level: string;
   sort_order: number;
   staff_count?: number;

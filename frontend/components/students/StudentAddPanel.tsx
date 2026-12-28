@@ -4,7 +4,7 @@ import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
-import { StudentDocumentsUpload, type DocumentType as DocumentTypeKey, type CustomDocMeta, type MarksheetMeta } from "./StudentDocumentsUpload";
+import { StudentDocumentsUpload, getMissingRequiredDocuments, type DocumentType as DocumentTypeKey, type CustomDocMeta, type MarksheetMeta, type DocumentPendingMap } from "./StudentDocumentsUpload";
 import { ConsentForm } from "./ConsentForm";
 import { ScanFillModal, STUDENT_FIELD_GROUPS } from "./ScanFillModal";
 import {
@@ -16,6 +16,8 @@ import {
 } from "./StudentGuardiansStep";
 import StudentFeesStep, { EMPTY_FEE_PLAN, type FeePlanState, type FeePlanSummary, type StudentFeesStepHandle } from "./StudentFeesStep";
 import { feesApi, type FeesAssignment } from "@/lib/fees-api";
+import { INDIAN_STATE_OPTIONS } from "@/lib/school-choices";
+import { usePermissions } from "@/hooks/usePermissions";
 
 type ApiList<T> = T[] | { results?: T[]; count?: number };
 
@@ -50,6 +52,8 @@ type Section = {
   name: string;
 };
 
+type NewGuardianInput = { full_name: string; relation: string; phone: string; email: string; occupation: string };
+
 type StudentCreatePayload = {
   admission_no: string;
   roll_no?: string;
@@ -73,7 +77,9 @@ type StudentCreatePayload = {
   category?: number;
   student_group?: number;
   guardian?: number;
-  guardians?: Array<{ id: number; is_primary: boolean }>;
+  // Existing guardians are linked by id; new ones are sent inline as `new` and
+  // created by the backend in the same transaction as the student.
+  guardians?: Array<{ id?: number; new?: NewGuardianInput; is_primary: boolean }>;
   current_class: number;
   current_section: number;
   is_disabled: boolean;
@@ -494,6 +500,23 @@ async function apiPutJson<T>(path: string, payload: unknown, silent401 = false):
   });
 }
 
+/**
+ * /media/* is served by apps/core/media_views.py::serve_media, which requires a
+ * JWT — a plain <img src> cannot send one. Convert the stored photo URL
+ * (absolute "http://host/media/..." or "/media/...") into the API path that
+ * apiRequestWithRefreshResponse expects.
+ */
+function toMediaApiPath(urlOrPath: string): string {
+  if (/^https?:\/\//i.test(urlOrPath)) {
+    try {
+      const u = new URL(urlOrPath);
+      return u.pathname + u.search;
+    } catch { /* fall through to relative handling below */ }
+  }
+  const cleaned = urlOrPath.replace(/^\/+/, "");
+  return cleaned.startsWith("media/") ? `/${cleaned}` : `/media/${cleaned}`;
+}
+
 async function apiPostForm<T>(path: string, formData: FormData, silent401 = false): Promise<T> {
   return apiRequestWithRefresh<T>(path, {
     method: "POST",
@@ -653,17 +676,53 @@ const isValidEmail = (v: string) => {
   return true;
 };
 
-const isValidPhone = (v: string) => {
+// One mobile rule for the whole form, matching the backend and the rule used in
+// Administration (BUG-04): 10 digits starting with 6, 7, 8 or 9; a +91 prefix is
+// accepted on input and stripped. No extra repeated/sequential-digit rejection.
+const phoneInvalidReason = (v: string): string => {
   const d = v.replace(/\D/g, '');
-  if (!/^[6-9]\d{9}$/.test(d)) return false;
-  // reject all-same digits (e.g. 9999999999)
-  if (/^(\d)\1{9}$/.test(d)) return false;
-  // reject numbers where any single digit appears 7 or more times (e.g. 9000000000)
-  const digitFreq = Array.from(d).reduce<Record<string, number>>((acc, ch) => { acc[ch] = (acc[ch] || 0) + 1; return acc; }, {});
-  if (Object.values(digitFreq).some(count => count >= 7)) return false;
-  const seq = '0123456789';
-  if (seq.includes(d) || seq.split('').reverse().join('').includes(d)) return false;
-  return true;
+  if (d.length !== 10) return 'Mobile number must be exactly 10 digits.';
+  if (!/^[6-9]/.test(d)) return 'Mobile number must start with 6, 7, 8 or 9.';
+  return '';
+};
+const isValidPhone = (v: string) => !phoneInvalidReason(v);
+
+/**
+ * Enrollment completion % — the single calculation used by the form footer, the
+ * exit prompt and the Drafts list, so a draft shows the same % everywhere.
+ * Counts the existing 12 required checks; works on live form state and on a
+ * saved draft snapshot (same field names).
+ */
+type EnrollmentProgressInput = {
+  firstName?: unknown; lastName?: unknown; dateOfBirth?: unknown; gender?: unknown;
+  classId?: unknown; sectionId?: unknown; sectionLater?: unknown;
+  phone?: unknown; addressLine?: unknown; pincode?: unknown;
+  guardianDrafts?: unknown; consentChecked?: unknown;
+};
+const enrollmentProgressPercent = (d: EnrollmentProgressInput): number => {
+  const text = (v: unknown) => String(v ?? "").trim();
+  const primary = Array.isArray(d.guardianDrafts) ? (d.guardianDrafts[0] as { fullName?: unknown; phone?: unknown } | undefined) : undefined;
+  const checks = [
+    Boolean(text(d.firstName)),
+    Boolean(text(d.lastName)),
+    Boolean(text(d.dateOfBirth)),
+    Boolean(text(d.gender)),
+    Boolean(text(d.classId)),
+    Boolean(text(d.sectionId) || d.sectionLater === true),
+    /^\d{10}$/.test(text(d.phone)),
+    Boolean(text(d.addressLine)),
+    /^\d{6}$/.test(text(d.pincode)),
+    Boolean(text(primary?.fullName)),
+    Boolean(text(primary?.phone)),
+    d.consentChecked === true,
+  ];
+  return Math.round((checks.filter(Boolean).length / checks.length) * 100);
+};
+/** Digits only, max 10; a pasted "+91 98765 43210" / "919876543210" becomes "9876543210". */
+const normalizeMobileInput = (raw: string): string => {
+  const digits = raw.replace(/\D/g, '');
+  const withoutCode = raw.trim().startsWith('+91') || (digits.length === 12 && digits.startsWith('91')) ? digits.slice(2) : digits;
+  return withoutCode.slice(0, 10);
 };
 
 function isValidPincode(pincode: string): boolean {
@@ -772,6 +831,9 @@ async function compressImage(file: File, maxWidth = 1200, quality = 0.8): Promis
 }
 
 export function StudentAddPanel() {
+  // Only users who can open Academics → Foundation get the "set up classes" link.
+  const { can: canPermission } = usePermissions();
+  const canSetUpClasses = canPermission("academics.core_setup.view");
   const STUDENT_DRAFT_STORAGE_KEY = "students:add:draft:v1";
   const STUDENT_DRAFTS_KEY = "students:add:drafts:v2";
   const searchParams = useSearchParams();
@@ -831,6 +893,43 @@ export function StudentAddPanel() {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoCleared, setPhotoCleared] = useState(false);
   const [photoPreviewOpen, setPhotoPreviewOpen] = useState(false);
+  // `photo` stays the backend URL that is saved with the student; `photoSrc`
+  // is what <img> renders (a blob: URL, because /media/* needs auth).
+  const [photoSrc, setPhotoSrc] = useState("");
+  // Local preview of the file just uploaded — a new, not-yet-saved photo is not
+  // linked to any Student row, so serve_media would 404 it until enrollment is saved.
+  const uploadedPhotoPreviewRef = useRef<{ remoteUrl: string; objectUrl: string } | null>(null);
+
+  useEffect(() => {
+    if (!photo) { setPhotoSrc(""); return; }
+    if (/^(blob|data):/i.test(photo)) { setPhotoSrc(photo); return; }
+    const localPreview = uploadedPhotoPreviewRef.current;
+    if (localPreview && localPreview.remoteUrl === photo) { setPhotoSrc(localPreview.objectUrl); return; }
+    // Saved photo (edit / view / draft): fetch with the auth header, render as blob.
+    let cancelled = false;
+    let fetchedUrl = "";
+    setPhotoSrc("");
+    void (async () => {
+      try {
+        const res = await apiRequestWithRefreshResponse(toMediaApiPath(photo), { silent401: true });
+        const blob = await res.blob();
+        if (cancelled) return;
+        fetchedUrl = URL.createObjectURL(blob);
+        setPhotoSrc(fetchedUrl);
+      } catch {
+        if (!cancelled) setPhotoSrc("");
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (fetchedUrl) URL.revokeObjectURL(fetchedUrl);
+    };
+  }, [photo]);
+
+  // Release the local upload preview when the component unmounts.
+  useEffect(() => () => {
+    if (uploadedPhotoPreviewRef.current) URL.revokeObjectURL(uploadedPhotoPreviewRef.current.objectUrl);
+  }, []);
   const [capturedPhotoFile, setCapturedPhotoFile] = useState<File | null>(null);
   const [capturedPhotoPreviewUrl, setCapturedPhotoPreviewUrl] = useState("");
   const [statusValue, setStatusValue] = useState<"active" | "inactive" | "transferred" | "dropped">("active");
@@ -900,6 +999,9 @@ export function StudentAddPanel() {
   const [friendsContactsOpen, setFriendsContactsOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  // True once the class list request has finished (used to tell "no classes
+  // configured" apart from "still loading").
+  const [classesLoaded, setClassesLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(false);
   const [sectionLoadError, setSectionLoadError] = useState("");
@@ -946,6 +1048,7 @@ export function StudentAddPanel() {
   const [previousSchoolName, setPreviousSchoolName] = useState("");
   const [rteCertificateNo, setRteCertificateNo] = useState("");
   const [consentChecked, setConsentChecked] = useState(false);
+  const [documentPending, setDocumentPending] = useState<DocumentPendingMap>({});
   const [medicalNotes, setMedicalNotes] = useState("");
   const [docBirthCertificate, setDocBirthCertificate] = useState(false);
   const [docAadhaar, setDocAadhaar] = useState(false);
@@ -1229,7 +1332,15 @@ export function StudentAddPanel() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstName, lastName, dateOfBirth, gender, classId, sectionId, phone, email, addressLine, city, stateName, pincode, emergencyName, emergencyPhone, guardianDrafts]);
 
-  const stateOptions = useMemo(() => Object.keys(stateCityMap).sort((a, b) => a.localeCompare(b)), [stateCityMap]);
+  // All Indian states and UTs (the same list School Info uses), plus any state
+  // added by a pincode lookup and the currently saved value, so an existing
+  // student's state is never dropped from the dropdown.
+  const stateOptions = useMemo(() => {
+    const names = new Set<string>(INDIAN_STATE_OPTIONS.map((s) => s.name));
+    Object.keys(stateCityMap).forEach((name) => names.add(name));
+    if (stateName.trim()) names.add(stateName.trim());
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [stateCityMap, stateName]);
 
   const currentUserInitials = useMemo(() => {
     const first = String(currentUser?.first_name || "").trim();
@@ -1271,28 +1382,41 @@ export function StudentAddPanel() {
     consentChecked ? "x" : "",
   ];
 
+  // Required documents (the ones badged REQUIRED on the Documents step) must be
+  // uploaded successfully or marked pending with a due date before a NEW
+  // enrollment can proceed. Edit mode is not gated, so existing students that
+  // pre-date this rule can still be edited.
+  const requiredDocumentsError = (): string => {
+    if (isEditMode) return "";
+    const missing = getMissingRequiredDocuments(
+      documents,
+      documentPending,
+      validCategories.find((c) => String(c.id) === categoryId)?.name,
+      isPwD,
+    );
+    return missing.length
+      ? `Upload or mark as pending (with a due date): ${missing.join(", ")}.`
+      : "";
+  };
+
   const isStepComplete = (stepId: string): boolean => {
     switch (stepId) {
       case 'identity': return !!(firstName.trim() && lastName.trim() && dateOfBirth);
       case 'academic': return !!(academicYearId && classId && (sectionId || sectionLater));
       case 'contact': return !!(phone.trim() && addressLine.trim() && stateName && city && pincode.trim());
       case 'guardians': return !!(guardianDrafts[0]?.fullName?.trim() && guardianDrafts[0]?.phone?.trim());
-      case 'documents': return consentChecked;
+      case 'documents': return consentChecked && !requiredDocumentsError();
       case 'fees': return !!feePlan.feeGroupId;
       default: return false;
     }
   };
 
   const completedProgressFields = progressFields.filter(isProgressFieldFilled).length;
-  // Progress: same 12-field check used in requiredCompletionPct (so footer and modal agree)
-  const footerProgressPercent = Math.round(([
-    Boolean(firstName.trim()), Boolean(lastName.trim()), Boolean(dateOfBirth), Boolean(gender),
-    Boolean(classId), Boolean(sectionId || sectionLater),
-    Boolean(phone.trim() && /^\d{10}$/.test(phone.trim())),
-    Boolean(addressLine.trim()), Boolean(pincode.trim() && /^\d{6}$/.test(pincode.trim())),
-    Boolean(guardianDrafts?.[0]?.fullName?.trim()), Boolean(guardianDrafts?.[0]?.phone?.trim()),
-    Boolean(consentChecked),
-  ].filter(Boolean).length / 12) * 100);
+  // Same calculation as the exit prompt and the Drafts list.
+  const footerProgressPercent = enrollmentProgressPercent({
+    firstName, lastName, dateOfBirth, gender, classId, sectionId, sectionLater,
+    phone, addressLine, pincode, guardianDrafts, consentChecked,
+  });
   const footerProgressBucket = Math.min(100, Math.floor(footerProgressPercent / 10) * 10);
   const footerProgressClass = `progress-fill-${footerProgressBucket}`;
 
@@ -1309,7 +1433,8 @@ export function StudentAddPanel() {
         .catch(() => {});
       const classPromise = fetchAllPages<SchoolClass>("/api/v1/core/classes/", 500)
         .then((rows) => setClasses(rows))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setClassesLoaded(true));
       const categoryPromise = fetchAllPages<StudentCategory>("/api/v1/students/categories/?status=active", 500)
         .then((rows) => setCategories(rows))
         .catch(() => {});
@@ -1340,6 +1465,7 @@ export function StudentAddPanel() {
     const payload = {
       savedAt: Date.now(),
       maxReachedIdx,
+      sectionLater,
       activeNavSection,
       admissionNo,
       isManualEdit,
@@ -2274,6 +2400,7 @@ export function StudentAddPanel() {
       clearIf("pincode", !pincode.trim() || isValidPincode(pincode));
       clearIf("guardian", Boolean(guardianId));
       clearIf("consent", Boolean(consentChecked));
+      clearIf("documents", !requiredDocumentsError());
       clearIf("rte_certificate", admissionType !== "RTE Quota" || Boolean(sanitizeText(rteCertificateNo)));
 
       return changed ? next : prev;
@@ -2304,6 +2431,12 @@ export function StudentAddPanel() {
     consentChecked,
     admissionType,
     rteCertificateNo,
+    documents,
+    documentPending,
+    categoryId,
+    isPwD,
+    validCategories,
+    isEditMode,
   ]);
 
   const resetStudentForm = () => {
@@ -2418,24 +2551,10 @@ export function StudentAddPanel() {
   }, [isViewMode, firstName, lastName, dateOfBirth, phone, email, addressLine, pincode, photo, classId, sectionId, guardianDrafts, previousSchoolName, rteCertificateNo, medicalNotes, docBirthCertificate, docAadhaar, consentChecked]);
 
   // Required-fields completion percent (used to decide if "Enroll" is offered on exit)
-  const requiredCompletionPct = useMemo(() => {
-    const checks = [
-      Boolean(firstName.trim()),
-      Boolean(lastName.trim()),
-      Boolean(dateOfBirth),
-      Boolean(gender),
-      Boolean(classId),
-      Boolean(sectionId),
-      Boolean(phone.trim() && /^\d{10}$/.test(phone.trim())),
-      Boolean(addressLine.trim()),
-      Boolean(pincode.trim() && /^\d{6}$/.test(pincode.trim())),
-      Boolean(guardianDrafts?.[0]?.fullName?.trim()),
-      Boolean(guardianDrafts?.[0]?.phone?.trim()),
-      Boolean(consentChecked),
-    ];
-    const filled = checks.filter(Boolean).length;
-    return Math.round((filled / checks.length) * 100);
-  }, [firstName, lastName, dateOfBirth, gender, classId, sectionId, phone, addressLine, pincode, guardianDrafts, consentChecked]);
+  const requiredCompletionPct = useMemo(() => enrollmentProgressPercent({
+    firstName, lastName, dateOfBirth, gender, classId, sectionId, sectionLater,
+    phone, addressLine, pincode, guardianDrafts, consentChecked,
+  }), [firstName, lastName, dateOfBirth, gender, classId, sectionId, sectionLater, phone, addressLine, pincode, guardianDrafts, consentChecked]);
 
   // Browser-level guard for tab close / refresh
   useEffect(() => {
@@ -2491,7 +2610,23 @@ export function StudentAddPanel() {
     }
   };
 
+  // When moving forward is blocked, bring the first visible field error into view
+  // (it can otherwise sit outside the visible area, e.g. the Class error).
+  const revealFirstFieldError = () => {
+    window.setTimeout(() => {
+      const errors = Array.from(document.querySelectorAll<HTMLElement>(".error-msg"));
+      const firstVisible = errors.find((el) => el.offsetParent !== null);
+      firstVisible?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  };
+
   const validateNavigationStep = (currentId: string, targetId: string): boolean => {
+    const allowed = validateNavigationStepRules(currentId, targetId);
+    if (!allowed) revealFirstFieldError();
+    return allowed;
+  };
+
+  const validateNavigationStepRules = (currentId: string, targetId: string): boolean => {
     const currentIndex = getSectionIndex(currentId);
     const targetIndex = getSectionIndex(targetId);
     
@@ -2529,7 +2664,9 @@ export function StudentAddPanel() {
         break;
       case 1: // academic
         if (!classId) {
-          setSingleFieldError('class', 'Class is required before proceeding.');
+          setSingleFieldError('class', classesLoaded && orderedClasses.length === 0
+            ? 'No classes are set up for this school yet. Configure classes before enrolling students.'
+            : 'Class is required before proceeding.');
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
@@ -2541,7 +2678,7 @@ export function StudentAddPanel() {
           return false;
         }
         if (!isValidPhone(phone.trim())) {
-          setSingleFieldError('phone', 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.');
+          setSingleFieldError('phone', phoneInvalidReason(phone));
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
@@ -2568,13 +2705,20 @@ export function StudentAddPanel() {
           return false;
         }
         break;
-      case 5: // documents (index 5)
+      case 5: { // documents (index 5)
+        const docsError = requiredDocumentsError();
+        setSingleFieldError('documents', docsError);
+        if (docsError) {
+          setActiveNavSection(currentId as NavItemId);
+          return false;
+        }
         if (!consentChecked) {
           setSingleFieldError('consent', 'Parent/guardian consent is required to proceed.');
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
         break;
+      }
       case 6: // medical (index 6)
         if (!emergencyName.trim()) {
           setSingleFieldError('emergency_name', 'Emergency contact name is required.');
@@ -2587,7 +2731,7 @@ export function StudentAddPanel() {
           return false;
         }
         if (!isValidPhone(emergencyPhone)) {
-          setSingleFieldError('emergency_phone', 'Enter a valid 10-digit mobile number starting with 6-9.');
+          setSingleFieldError('emergency_phone', phoneInvalidReason(emergencyPhone));
           setActiveNavSection('medical');
           return false;
         }
@@ -2653,6 +2797,7 @@ export function StudentAddPanel() {
     state: "contact",
     pincode: "contact",
     guardian: "guardians",
+    guardians: "guardians",
     aadhaar_no: "apaar",
     aadhaar: "apaar",
     pen: "apaar",
@@ -2671,6 +2816,7 @@ export function StudentAddPanel() {
     emergency_name: "medical",
     emergency_phone: "medical",
     consent: "documents",
+    documents: "documents",
     review_confirm: "review",
   };
 
@@ -2757,7 +2903,7 @@ export function StudentAddPanel() {
         break;
       case 'contact':
         if (!phone.trim()) errors.phone = 'Phone is required.';
-        else if (!isValidPhone(phone)) errors.phone = 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.';
+        else if (!isValidPhone(phone)) errors.phone = phoneInvalidReason(phone);
         if (!addressLine.trim()) errors.address_line = 'Address line is required.';
         if (!stateName) errors.state = 'State is required.';
         if (!district) errors.district = 'District is required.';
@@ -2769,9 +2915,12 @@ export function StudentAddPanel() {
           errors.guardian = 'Primary guardian name and phone are required.';
         }
         break;
-      case 'documents':
+      case 'documents': {
         if (!consentChecked) errors.consent = 'Parent/guardian consent is required to proceed.';
+        const docsError = requiredDocumentsError();
+        if (docsError) errors.documents = docsError;
         break;
+      }
       default:
         return true;
     }
@@ -2841,7 +2990,7 @@ export function StudentAddPanel() {
 
     const validatePhoneInline = (value: string) => {
       if (!value.trim()) return "Phone number is required";
-      if (!isValidPhone(value)) return "Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9";
+      if (!isValidPhone(value)) return phoneInvalidReason(value);
       return "";
     };
 
@@ -2933,6 +3082,9 @@ export function StudentAddPanel() {
       nextErrors.consent = "Guardian consent confirmation is required.";
     }
 
+    const docsError = requiredDocumentsError();
+    if (docsError) nextErrors.documents = docsError;
+
     // Guardian check: validate the DRAFT state in the UI, not `guardianId`.
     // `guardianId` is a FK to a persisted Guardian record and only gets set
     // inside persistGuardianDrafts() during submit — so at validation time a
@@ -2953,9 +3105,9 @@ export function StudentAddPanel() {
       admission_no: 'identity', nationality: 'identity',
       academic_year: 'academic', class: 'academic', section: 'academic', admission_type: 'academic',
       phone: 'contact', address_line: 'contact', state: 'contact', district: 'contact', city: 'contact', pincode: 'contact', email: 'contact',
-      guardian: 'guardians',
+      guardian: 'guardians', guardians: 'guardians',
       aadhaar_no: 'apaar', aadhaar: 'apaar', pen: 'apaar', abc_id: 'apaar', digi_mobile: 'apaar',
-      consent: 'documents',
+      consent: 'documents', documents: 'documents',
     };
     setValidationErrorList(
       Object.entries(nextErrors).map(([field, message]) => ({
@@ -3007,14 +3159,19 @@ export function StudentAddPanel() {
    *     created as orphaned Guardian rows.
    *   { cardErrors }    — per-card field-level errors when validation fails.
    *
-   * Mutates state: updates draft cards with resolved `linkedExistingId` after a successful POST.
+   * New guardians are NOT created here any more: they are returned in
+   * `allLinks` as `newGuardian` and sent inline with the student payload, so the
+   * backend creates them in the same transaction as the student. A failed
+   * enrollment therefore leaves no orphan guardian behind, and a retry does not
+   * create duplicates. Edits to already-linked guardians are still saved here.
    */
   const persistGuardianDrafts = async (): Promise<
-    { ok: true; primaryId: number | null; allLinks: Array<{ id: number; isPrimary: boolean }>; updatedDrafts: GuardianDraft[] }
+    { ok: true; primaryId: number | null; hasPrimary: boolean; allLinks: Array<{ id?: number; newGuardian?: NewGuardianInput; isPrimary: boolean }>; updatedDrafts: GuardianDraft[] }
     | { ok: false; cardErrors: GuardianFieldErrors[] }
   > => {
     const cardErrors: GuardianFieldErrors[] = guardianDrafts.map(() => ({}));
     const resolvedIds: (number | null)[] = guardianDrafts.map(() => null);
+    const newGuardians: (NewGuardianInput | null)[] = guardianDrafts.map(() => null);
 
     // Validate synchronously first so we can short-circuit before any POST
     guardianDrafts.forEach((draft, idx) => {
@@ -3048,7 +3205,7 @@ export function StudentAddPanel() {
       if (!phone) {
         err.phone = "Phone is required";
       } else if (!isValidPhone(phone)) {
-        err.phone = "Phone must be exactly 10 digits";
+        err.phone = phoneInvalidReason(phone);
       }
       if (email && !isValidEmail(email)) {
         err.email = "Email format is invalid";
@@ -3135,41 +3292,23 @@ export function StudentAddPanel() {
       const isEmpty = !fullName && !phone;
       if (!draft.isPrimary && isEmpty) continue; // empty non-primary → skip
 
-      try {
-        const created = await apiPostJson<Guardian & { email?: string; occupation?: string }>(
-          "/api/v1/students/guardians/",
-          { full_name: fullName, relation, phone, email, occupation },
-        );
-        resolvedIds[idx] = created.id;
-        updatedDrafts[idx] = {
-          ...draft,
-          linkedExistingId: created.id,
-          fullName,
-          phone,
-          email,
-          occupation,
-          relation,
-          original: { fullName, relation, phone, email, occupation },
-        };
-        // Add to the school's guardian pool so the picker can see it next time
-        setGuardians((prev) =>
-          prev.some((g) => g.id === created.id) ? prev : [...prev, created],
-        );
-      } catch (createError) {
-        const msg = parseError(createError) || "Failed to save this guardian";
-        cardErrors[idx] = { ...cardErrors[idx], fullName: msg };
-        return { ok: false, cardErrors };
-      }
+      // Created by the backend together with the student (see doc comment).
+      newGuardians[idx] = { full_name: fullName, relation, phone, email, occupation };
     }
 
     setGuardianDrafts(updatedDrafts);
 
     const primaryId = resolvedIds[0];
-    const allLinks: Array<{ id: number; isPrimary: boolean }> = [];
+    const allLinks: Array<{ id?: number; newGuardian?: NewGuardianInput; isPrimary: boolean }> = [];
     resolvedIds.forEach((id, idx) => {
-      if (id != null) allLinks.push({ id, isPrimary: updatedDrafts[idx].isPrimary });
+      if (id != null) {
+        allLinks.push({ id, isPrimary: updatedDrafts[idx].isPrimary });
+      } else if (newGuardians[idx]) {
+        allLinks.push({ newGuardian: newGuardians[idx] as NewGuardianInput, isPrimary: updatedDrafts[idx].isPrimary });
+      }
     });
-    return { ok: true, primaryId: primaryId ?? null, allLinks, updatedDrafts };
+    const hasPrimary = primaryId != null || newGuardians[0] != null;
+    return { ok: true, primaryId: primaryId ?? null, hasPrimary, allLinks, updatedDrafts };
   };
 
 
@@ -3192,6 +3331,8 @@ export function StudentAddPanel() {
       const res = await apiPostForm<{ data?: { photo?: string } }>("/api/v1/students/students/upload-photo/", formData, true);
       const uploadedUrl = String(res?.data?.photo || "");
       if (!uploadedUrl) throw new Error("Photo upload failed");
+      if (uploadedPhotoPreviewRef.current) URL.revokeObjectURL(uploadedPhotoPreviewRef.current.objectUrl);
+      uploadedPhotoPreviewRef.current = { remoteUrl: uploadedUrl, objectUrl: URL.createObjectURL(compressed) };
       setPhoto(uploadedUrl);
       setPhotoName(file.name);
       setPhotoCleared(false);
@@ -3218,6 +3359,10 @@ export function StudentAddPanel() {
   };
 
   const clearStudentPhoto = () => {
+    if (uploadedPhotoPreviewRef.current) {
+      URL.revokeObjectURL(uploadedPhotoPreviewRef.current.objectUrl);
+      uploadedPhotoPreviewRef.current = null;
+    }
     setPhoto("");
     setPhotoName("");
     setPhotoCleared(true);
@@ -3815,13 +3960,13 @@ export function StudentAddPanel() {
       return;
     }
     const resolvedPrimaryGuardianId = persistResult.primaryId;
-    if (!resolvedPrimaryGuardianId) {
+    if (!persistResult.hasPrimary) {
       setGuardianSubmitError("Please add at least one guardian (Guardian 1 is required).");
       jumpToSection("guardians");
       isSubmittingRef.current = false;
       return;
     }
-    if (guardianId !== String(resolvedPrimaryGuardianId)) {
+    if (resolvedPrimaryGuardianId && guardianId !== String(resolvedPrimaryGuardianId)) {
       setGuardianId(String(resolvedPrimaryGuardianId));
     }
 
@@ -3874,8 +4019,11 @@ export function StudentAddPanel() {
         status: statusValue,
         category: categoryId ? Number(categoryId) : undefined,
         student_group: houseId ? Number(houseId) : undefined,
-        guardian: resolvedPrimaryGuardianId,
-        guardians: persistResult.allLinks.map((g) => ({ id: g.id, is_primary: g.isPrimary })),
+        // A new primary guardian has no id yet; the backend sets the FK when it creates it.
+        guardian: resolvedPrimaryGuardianId ?? undefined,
+        guardians: persistResult.allLinks.map((g) =>
+          g.id != null ? { id: g.id, is_primary: g.isPrimary } : { new: g.newGuardian, is_primary: g.isPrimary },
+        ),
         current_class: Number(classId),
         current_section: Number(sectionId),
         is_disabled: isDisabled,
@@ -4221,7 +4369,7 @@ export function StudentAddPanel() {
 
               <div className="photo-upload-block">
                 <button type="button" className={photo ? "photo-circle has-photo" : "photo-circle"} onClick={openStudentFilePicker}>
-                  {photo ? <img src={photo} alt="Student" /> : <><span className="camera-icon">+</span><span className="photo-label">ADD PHOTO</span></>}
+                  {photo && photoSrc ? <img src={photoSrc} alt="Student" /> : <><span className="camera-icon">+</span><span className="photo-label">ADD PHOTO</span></>}
                 </button>
                 <div className="photo-meta">
                   <p className="photo-title">Student photo</p>
@@ -4350,7 +4498,12 @@ export function StudentAddPanel() {
               <div className="section-card-header"><div><h2 className="section-title">Academic <span className="title-accent">placement</span></h2><p className="section-subtitle">Which year, class, section, and category this student belongs to.</p></div><span className="section-counter">{getSectionCounter("academic")}</span></div>
               <div className="grid-3">
                 <div className="field-wrapper"><label className="field-label">Academic year <span className="req">*</span></label><select aria-describedby="academic_year-error" className={fieldErrors.academic_year ? "field-select error" : "field-select"} title="Academic year" value={academicYearId} onChange={(e) => { setAcademicYearId(e.target.value); setSingleFieldError('academic_year', ''); }} onBlur={() => { if (!academicYearId) setSingleFieldError('academic_year','Academic year is required'); }}><option value="">Select</option>{validAcademicYears.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{fieldErrors.academic_year ? <p className="error-msg">{fieldErrors.academic_year}</p> : null}</div>
-                <div className="field-wrapper"><label className="field-label">Class <span className="req">*</span></label><select aria-describedby="class-error" className={fieldErrors.class ? "field-select error" : "field-select"} title="Class" value={classId} onChange={(e) => setClassId(e.target.value)} onBlur={() => { if (!classId) setSingleFieldError('class','Class is required'); }}><option value="">Choose a class</option>{orderedClasses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{fieldErrors.class ? <p className="error-msg">{fieldErrors.class}</p> : null}</div>
+                <div className="field-wrapper"><label className="field-label">Class <span className="req">*</span></label><select aria-describedby="class-error" className={fieldErrors.class ? "field-select error" : "field-select"} title="Class" value={classId} onChange={(e) => setClassId(e.target.value)} onBlur={() => { if (!classId) setSingleFieldError('class','Class is required'); }}><option value="">{classesLoaded && orderedClasses.length === 0 ? "No classes configured" : "Choose a class"}</option>{orderedClasses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{fieldErrors.class ? <p className="error-msg">{fieldErrors.class}</p> : null}{classesLoaded && orderedClasses.length === 0 ? (
+                  <p className="help-text" role="status">
+                    No classes are set up for this school yet. Classes must be configured before students can be enrolled.
+                    {canSetUpClasses ? <> <a href="/academics/core-setup" style={{ textDecoration: "underline" }}>Set up classes in Academics → Foundation</a></> : " Please ask an administrator to set them up."}
+                  </p>
+                ) : null}</div>
                 <div className="field-wrapper"><label className="field-label">Section <span className="req">*</span>{sectionLoading && <span style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid #d1d5db', borderTopColor: '#6c3ce1', borderRadius: '50%', animation: 'spin 0.7s linear infinite', marginLeft: 4 }} aria-label="Loading sections" />}</label>{sectionNotRequired ? <div style={{ padding: '10px 14px', background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 8, fontSize: 13, color: '#166534', fontWeight: 500 }}>Section: Not required for this enrollment</div> : <select aria-describedby="section-error" className={fieldErrors.section ? "field-select error" : "field-select"} title="Section" value={sectionId} onChange={(e) => setSectionId(e.target.value)} onBlur={() => { if (classId && !sectionNotRequired && !sectionId) setSingleFieldError('section','Section is required'); }} disabled={!classId || sectionLoading}><option value="">{classId ? (sectionLoading ? "Loading sections..." : "Select Section") : "Pick class first"}</option>{sections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}{sectionLoadError ? <><p className="error-msg">{sectionLoadError}</p><button type="button" style={{ fontSize: 12, color: '#6c3ce1', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0', textDecoration: 'underline' }} onClick={() => void loadSectionsForClass(classId)}>Retry</button></> : null}{!sectionNotRequired && fieldErrors.section ? <p className="error-msg">{fieldErrors.section}</p> : null}</div>
               </div>
               {classAgeWarning ? <p className="age-warning">{classAgeWarning}</p> : null}
@@ -4463,7 +4616,7 @@ export function StudentAddPanel() {
             <section className="section-card" id="contact" style={{ display: activeNavSection === "contact" ? "block" : "none" }}>
               <div className="section-card-header"><div><h2 className="section-title">Contact & <span className="title-accent">address</span></h2><p className="section-subtitle">How we reach the student and where they live.</p></div><span className="section-counter">{getSectionCounter("contact")}</span></div>
               <div className="grid-2">
-                <div className="field-wrapper"><label className="field-label">Phone <span className="req">*</span></label><input aria-describedby="phone-error" className={fieldErrors.phone ? "field-input error" : "field-input"} title="Phone number" value={phone} onChange={(e) => { setPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setSingleFieldError('phone', ''); }} onBlur={() => { if (!phone.trim()) { setSingleFieldError('phone', 'Phone number is required'); } else if (!isValidPhone(phone)) { setSingleFieldError('phone', 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9 (no repeated or sequential digits)'); } else { setSingleFieldError('phone', ''); } }} placeholder="10-digit mobile number" />{fieldErrors.phone ? <span id="phone-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.phone}</span> : null}</div>
+                <div className="field-wrapper"><label className="field-label">Phone <span className="req">*</span></label><input aria-describedby="phone-error" className={fieldErrors.phone ? "field-input error" : "field-input"} title="Phone number" value={phone} onChange={(e) => { setPhone(normalizeMobileInput(e.target.value)); setSingleFieldError('phone', ''); }} onBlur={() => { if (!phone.trim()) { setSingleFieldError('phone', 'Phone number is required'); } else if (!isValidPhone(phone)) { setSingleFieldError('phone', phoneInvalidReason(phone)); } else { setSingleFieldError('phone', ''); } }} placeholder="10-digit mobile number" />{fieldErrors.phone ? <span id="phone-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.phone}</span> : null}</div>
                 <div className="field-wrapper"><label className="field-label">Email <span className="badge badge-recommended">RECOMMENDED</span></label><input aria-describedby="email-error" className={fieldErrors.email ? "field-input error" : "field-input"} title="Student email" value={email} onChange={(e) => { setEmail(e.target.value); setSingleFieldError('email', ''); }} onBlur={(e) => { const val = e.target.value.trim(); if (val && !isValidEmail(val)) { setSingleFieldError('email', 'Enter a valid email address (e.g. parent@gmail.com)'); } }} placeholder="student@example.com" />{fieldErrors.email ? <span id="email-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.email}</span> : null}</div>
               </div>
               <div className="grid-2 mt-20">
@@ -4670,7 +4823,7 @@ export function StudentAddPanel() {
               <div className="grid-2 mt-20">
                 <div className="field-wrapper">
                   <label className="field-label">DigiLocker mobile <span className="badge badge-optional">OPTIONAL</span></label>
-                  <input aria-describedby="digi_mobile-error" className={fieldErrors.digi_mobile ? "field-input error" : "field-input"} title="DigiLocker mobile" value={digiMobile} onChange={(e) => { setDigiMobile(e.target.value.replace(/\D/g,'').slice(0,10)); setSingleFieldError('digi_mobile',''); }} onBlur={() => { if (digiMobile.trim() && !isValidPhone(digiMobile)) setSingleFieldError('digi_mobile','Enter a valid 10-digit mobile number starting with 6-9'); else if (digiMobile.trim()) setSingleFieldError('digi_mobile',''); }} placeholder="Aadhaar-linked mobile" />
+                  <input aria-describedby="digi_mobile-error" className={fieldErrors.digi_mobile ? "field-input error" : "field-input"} title="DigiLocker mobile" value={digiMobile} onChange={(e) => { setDigiMobile(e.target.value.replace(/\D/g,'').slice(0,10)); setSingleFieldError('digi_mobile',''); }} onBlur={() => { if (digiMobile.trim() && !isValidPhone(digiMobile)) setSingleFieldError('digi_mobile', phoneInvalidReason(digiMobile)); else if (digiMobile.trim()) setSingleFieldError('digi_mobile',''); }} placeholder="Aadhaar-linked mobile" />
                   {fieldErrors.digi_mobile ? <span id="digi_mobile-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.digi_mobile}</span> : null}
                 </div>
                 <div className="field-wrapper">
@@ -4693,6 +4846,8 @@ export function StudentAddPanel() {
               consentChecked={consentChecked}
               onConsentChange={setConsentChecked}
               consentError={fieldErrors.consent}
+              onPendingChange={setDocumentPending}
+              requiredDocsError={fieldErrors.documents}
               sectionCounter={getSectionCounter("documents")}
               categoryName={validCategories.find((c) => String(c.id) === categoryId)?.name}
               isPwD={isPwD}
@@ -4801,7 +4956,7 @@ export function StudentAddPanel() {
                 </div>
                 <div className="field-wrapper">
                   <label className="field-label">Emergency contact phone <span className="req">*</span></label>
-                  <input className={fieldErrors.emergency_phone ? "field-input error" : "field-input"} title="Emergency contact phone" aria-describedby="emergency_phone-error" value={emergencyPhone} onChange={(e) => { setEmergencyPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setEmergencyCopiedFromGuardian(false); setSingleFieldError("emergency_phone", ""); }} onBlur={() => { if (!emergencyPhone.trim()) { setSingleFieldError('emergency_phone', 'Emergency contact phone is required'); } else if (!isValidPhone(emergencyPhone)) { setSingleFieldError('emergency_phone', 'Enter a valid 10-digit mobile number starting with 6-9'); } else { setSingleFieldError('emergency_phone', ''); } }} placeholder="10-digit mobile" />
+                  <input className={fieldErrors.emergency_phone ? "field-input error" : "field-input"} title="Emergency contact phone" aria-describedby="emergency_phone-error" value={emergencyPhone} onChange={(e) => { setEmergencyPhone(normalizeMobileInput(e.target.value)); setEmergencyCopiedFromGuardian(false); setSingleFieldError("emergency_phone", ""); }} onBlur={() => { if (!emergencyPhone.trim()) { setSingleFieldError('emergency_phone', 'Emergency contact phone is required'); } else if (!isValidPhone(emergencyPhone)) { setSingleFieldError('emergency_phone', phoneInvalidReason(emergencyPhone)); } else { setSingleFieldError('emergency_phone', ''); } }} placeholder="10-digit mobile" />
                   {fieldErrors.emergency_phone ? <span id="emergency_phone-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.emergency_phone}</span> : null}
                 </div>
               </div>
@@ -5484,7 +5639,9 @@ export function StudentAddPanel() {
             <button type="button" onClick={() => setPhotoPreviewOpen(false)} aria-label="Close photo preview" className="photo-preview-close">
               X
             </button>
-            <img src={photo} alt="Student full preview" className="photo-preview-image" />
+            {photoSrc
+              ? <img src={photoSrc} alt="Student full preview" className="photo-preview-image" />
+              : <p className="photo-preview-image" style={{ color: "#64748b", textAlign: "center", padding: 24, margin: 0 }}>Photo could not be loaded.</p>}
           </div>
         </div>
       ) : null}
@@ -6018,12 +6175,10 @@ export function StudentAddPanel() {
               }
 
               const computeDraftStats = (data: Record<string, unknown>) => {
-                // Use maxReachedIdx (same as form progress) so card % matches what user sees on resume
-                const savedMaxIdx = typeof data.maxReachedIdx === 'number' ? data.maxReachedIdx : -1;
-                const totalSteps = NAV_ITEMS.length - 1; // exclude review
-                const pct = savedMaxIdx >= 0
-                  ? Math.min(99, Math.round(((savedMaxIdx + 1) / totalSteps) * 100))
-                  : 0;
+                // Same calculation as the form footer, so a draft shows the same % here
+                // and when it is reopened (previously this used how far the user had
+                // navigated, which disagreed with the form).
+                const pct = enrollmentProgressPercent(data);
                 const missing: string[] = [];
                 if (!data.firstName || !data.lastName) missing.push('Name');
                 if (!data.dateOfBirth) missing.push('DOB');

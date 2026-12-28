@@ -931,8 +931,14 @@ export default function FeeConfigurationPanel() {
         setTerms(mapped);
         setInitialTerms(JSON.parse(JSON.stringify(mapped)));
       } else {
+        // Nothing saved yet: suggest defaults sized to the academic year's own
+        // "Number of terms" (e.g. "2 Terms (Semester)"), not a fixed 3. These
+        // stay unsaved suggestions until the user saves them.
         const year = academicYears.find(y => y.id === yearId);
-        const nextTerms = generateDefaultTerms(year, numTerms);
+        const yearTermCount = parseInt(String(year?.number_of_terms ?? ""), 10);
+        const count = Number.isFinite(yearTermCount) && yearTermCount > 0 ? yearTermCount : numTerms;
+        setNumTerms(count);
+        const nextTerms = generateDefaultTerms(year, count);
         setTerms(nextTerms);
         setInitialTerms([]);
       }
@@ -2363,6 +2369,15 @@ export default function FeeConfigurationPanel() {
             marginTop: isTermSettingsOpen ? 20 : 0,
           }}
         >
+          {academicYearId && !isLoadingTermSettings && termSettings.length === 0 && (
+            <div
+              role="status"
+              style={{ marginBottom: 16, padding: "10px 14px", borderRadius: 10, border: "1px solid #FDE68A", background: "#FFFBEB", color: "#92400E", fontSize: 13 }}
+            >
+              Not saved yet: the terms below are suggested defaults for this academic year. Review them and click
+              &quot;Save Term Settings&quot; — fee schedules can use terms only after they are saved.
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "flex-start", gap: 24, marginBottom: 20 }}>
             <div style={{ flex: "0 0 auto", minWidth: 180 }}>
               <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", color: "#A0A3B8", marginBottom: 8 }}>
@@ -2811,7 +2826,7 @@ export default function FeeConfigurationPanel() {
                  })()}
                  {termSettings.length === 0 && scheduleTermBreakdown.length === 0 && (
                    <div style={{ padding: 20, textAlign: "center", border: "1px dashed #E8E8EE", borderRadius: 12, color: "#8a90a2" }}>
-                     No terms configured. Please set them up in &quot;School Term Settings&quot; above.
+                     No terms saved for this academic year. Review and save &quot;School Term Settings&quot; above (suggested defaults are not used until saved).
                    </div>
                  )}
                </div>

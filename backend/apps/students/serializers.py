@@ -810,11 +810,17 @@ class StudentSerializer(serializers.ModelSerializer):
         return roll_no
 
     def validate_phone(self, value):
-        phone = str(value or "").strip()
+        # Same rule as the enrollment form and Administration (BUG-04):
+        # 10 digits starting with 6-9; an optional +91 prefix is stripped.
+        phone = re.sub(r"[\s-]", "", str(value or "").strip())
         if not phone:
             return ""
+        if phone.startswith("+91"):
+            phone = phone[3:]
         if not re.fullmatch(r"\d{10}", phone):
             raise serializers.ValidationError("Phone number must be exactly 10 digits")
+        if phone[0] not in "6789":
+            raise serializers.ValidationError("Phone number must start with 6, 7, 8 or 9")
         return phone
 
     def validate_pincode(self, value):
@@ -914,9 +920,38 @@ class StudentSerializer(serializers.ModelSerializer):
         if not phone and not is_draft:
             errors["phone"] = "Phone number is required"
 
+        guardian_errors = self._validate_new_guardians()
+        if guardian_errors:
+            errors["guardians"] = guardian_errors
+
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
+
+    def _validate_new_guardians(self):
+        """Validate guardians sent inline as {"new": {...}, "is_primary": bool}.
+
+        They are created in the same transaction as the student (see
+        _sync_guardian_links), so a failed enrollment leaves no guardian behind.
+        Uses GuardianSerializer so the rules match POST /students/guardians/.
+        Returns a list of error messages, empty when everything is valid.
+        """
+        self._new_guardian_data = {}
+        payload = self.initial_data.get("guardians") if hasattr(self, "initial_data") else None
+        if not isinstance(payload, list):
+            return []
+        messages = []
+        for index, item in enumerate(payload):
+            if not isinstance(item, dict) or not isinstance(item.get("new"), dict):
+                continue
+            guardian_serializer = GuardianSerializer(data=item["new"])
+            if guardian_serializer.is_valid():
+                self._new_guardian_data[index] = guardian_serializer.validated_data
+            else:
+                for field, field_errors in guardian_serializer.errors.items():
+                    for message in field_errors:
+                        messages.append(f"Guardian {index + 1} {field}: {message}")
+        return messages
 
     def to_internal_value(self, data):
         mutable = dict(data)
@@ -960,9 +995,15 @@ class StudentSerializer(serializers.ModelSerializer):
 
         valid_ids = []
         primary_id = None
-        for item in guardians_payload:
+        new_guardian_data = getattr(self, "_new_guardian_data", {}) or {}
+        for index, item in enumerate(guardians_payload):
             if not isinstance(item, dict):
                 continue
+            if index in new_guardian_data:
+                # New guardian sent inline: created here, inside the caller's
+                # transaction, so it is rolled back if the enrollment fails.
+                created = Guardian.objects.create(school_id=school_id, **new_guardian_data[index])
+                item = {"id": created.id, "is_primary": item.get("is_primary")}
             gid = item.get("id")
             try:
                 gid = int(gid)

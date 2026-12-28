@@ -468,7 +468,14 @@ export function StudentCategoryManagerPanel() {
     setCode(row.code || "");
     setStatusValue(row.status || "active");
     setDescription(row.description || "");
-    setFieldErrors({});
+    // An existing name/description that no longer meets the rules disables Save,
+    // so show why straight away instead of an unexplained disabled button.
+    const openErrors: Record<string, string> = {};
+    const existingNameError = validateName(row.name || "");
+    const existingDescriptionError = validateDescription(row.description || "");
+    if (existingNameError) openErrors.name = existingNameError;
+    if (existingDescriptionError) openErrors.description = existingDescriptionError;
+    setFieldErrors(openErrors);
     setAiSuggestionDismissed(false);
     setAiSuggestionLoading(false);
     setAiSuggestionText("");
@@ -1141,7 +1148,7 @@ export function StudentCategoryManagerPanel() {
             <div className="view-row"><span>Rank by size</span><strong>#{rankBySize(viewRow)}</strong></div>
             <div className="view-row"><span>Used in modules</span><strong>Admissions, Fees, Reports</strong></div>
             <p style={{ margin: "10px 0 0", color: "#374151", fontSize: 12, borderTop: "1px solid #e5e7eb", paddingTop: 10, lineHeight: 1.45 }}>
-              {Number(viewRow.students_count || 0) > 50 ? "High usage. Avoid renaming as it impacts reports." : "Moderate usage. You can edit safely with review."}
+              {Number(viewRow.students_count || 0) === 0 ? "Unused. No students are assigned to this category yet." : Number(viewRow.students_count || 0) > 50 ? "High usage. Avoid renaming as it impacts reports." : "Moderate usage. You can edit safely with review."}
             </p>
           </div>
         );
@@ -1166,7 +1173,9 @@ export function StudentCategoryManagerPanel() {
                   value={name}
                   onChange={(e) => {
                     setName(e.target.value);
-                    if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: validateName(e.target.value) }));
+                    // Validate as the user types so the reason Save is disabled is always shown inline.
+                    const nextNameError = validateName(e.target.value);
+                    if (nextNameError || fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: nextNameError }));
                   }}
                   maxLength={100}
                 />
@@ -2224,7 +2233,8 @@ export function StudentCategoryManagerPanel() {
           top: 0;
           right: 0;
           bottom: 0;
-          left: var(--erp-sidebar-offset, 184px);
+          /* Cover the full viewport (was left: var(--erp-sidebar-offset, 184px); that variable is never defined, leaving an uncovered strip). */
+          left: 0;
           background: rgba(2, 6, 23, 0.3);
           backdrop-filter: blur(3px);
           z-index: 1200;

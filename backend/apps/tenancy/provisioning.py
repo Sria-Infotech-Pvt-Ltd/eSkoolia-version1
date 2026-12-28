@@ -281,6 +281,10 @@ def seed_tenant_defaults(schema_name, school):
             except Exception as exc:
                 logger.warning(f"Failed to seed departments in {schema_name}: {exc}")
 
+            # Seed the Transport department with its Driver / Bus Attendant designations
+            from apps.hr.default_masters import seed_new_school
+            seed_new_school(school)
+
         logger.info(f"Default data seeding completed for schema {schema_name}")
         return True
 
