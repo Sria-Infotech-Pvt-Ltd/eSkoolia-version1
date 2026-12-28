@@ -205,7 +205,7 @@ export function AttendanceRulesPanel() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiRequestWithRefresh<ListApiResponse<AttendancePolicy>>("/api/v1/settings/attendance-policies/");
+      const data = await apiRequestWithRefresh<ListApiResponse<AttendancePolicy>>("/api/v1/settings/attendance-policies/?page_size=1000");
       setPolicies(extractListData(data));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load attendance policies.");

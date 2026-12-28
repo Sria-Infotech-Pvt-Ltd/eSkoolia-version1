@@ -4,6 +4,8 @@ from zoneinfo import ZoneInfo
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
+
+from apps.access_control.permission_classes import CodeByMethod
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -15,7 +17,8 @@ SCHOOL_TZ = ZoneInfo("Asia/Kolkata")
 
 
 class DashboardKPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CodeByMethod]
+    read_code = write_code = "dashboard.view"
 
     def get(self, request):
         school = getattr(request.user, "school", None)
@@ -133,7 +136,8 @@ class AIBriefView(APIView):
     no LLM call, no mock data. Real numbers for the requesting user's school.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CodeByMethod]
+    read_code = write_code = "dashboard.view"
 
     def get(self, request):
         school = getattr(request.user, "school", None)

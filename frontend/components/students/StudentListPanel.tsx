@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { HubEvent } from "@/components/competitions/inspireHubStore";
 import { useSearchParams } from "next/navigation";
 import { Manrope, Playfair_Display } from "next/font/google";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -256,6 +257,7 @@ export function StudentListPanel() {
   const [drawerAttendance, setDrawerAttendance] = useState<Array<{ id: number; attendance_date: string; status?: string; remarks?: string }>>([]);
   const [drawerAttendanceLoading, setDrawerAttendanceLoading] = useState(false);
   const [drawerAttendanceError, setDrawerAttendanceError] = useState("");
+  const [studentEvents, setStudentEvents] = useState<HubEvent[]>([]);
   const [achievementsAiReview, setAchievementsAiReview] = useState("");
   const [achievementsAiBusy, setAchievementsAiBusy] = useState(false);
   const [achievementsAiError, setAchievementsAiError] = useState("");
@@ -1267,6 +1269,19 @@ export function StudentListPanel() {
     void loadStudentDetail();
   }, [viewDrawerOpen, viewStudentId]);
 
+  // Competition results of this student, from the server
+  useEffect(() => {
+    setStudentEvents([]);
+    setAchievementsAiError("");
+    if (!viewDrawerOpen || !viewStudentId || drawerTab !== "achievements") return;
+    let stale = false;
+    void import("@/components/competitions/inspireHubStore")
+      .then(({ inspireHubStore }) => inspireHubStore.forStudent(viewStudentId))
+      .then((list) => { if (!stale) setStudentEvents(list); })
+      .catch(() => { if (!stale) setAchievementsAiError("Could not load the competitions of this student."); });
+    return () => { stale = true; };
+  }, [viewDrawerOpen, viewStudentId, drawerTab]);
+
   // Fetch student's club memberships + all available clubs when drawer opens
   useEffect(() => {
     if (!viewDrawerOpen || !viewStudentId) {
@@ -1277,15 +1292,16 @@ export function StudentListPanel() {
       setDrawerClubsLoading(true);
       try {
         const [membershipRes, allClubsRes] = await Promise.all([
-          fetch(`/api/student-groups/student-clubs?studentId=${viewStudentId}`),
-          fetch('/api/student-groups?type=CLUB'),
+          apiRequestWithRefreshResponse(`/api/v1/students/groups/student-clubs/?studentId=${viewStudentId}`),
+          apiRequestWithRefreshResponse('/api/v1/students/groups/?type=CLUB&page_size=1000'),
         ]);
         if (membershipRes.ok) {
           const data = await membershipRes.json() as Array<{ clubId: number; name: string; emoji: string; color: string; bgColor: string; role: string }>;
           setDrawerStudentClubs(Array.isArray(data) ? data : []);
         }
         if (allClubsRes.ok) {
-          const all = await allClubsRes.json() as Array<{ id: number; name: string; emoji: string; color: string; bgColor: string; type?: string }>;
+          const body = await allClubsRes.json();
+          const all = (Array.isArray(body) ? body : body?.results ?? []) as Array<{ id: number; name: string; emoji: string; color: string; bgColor: string; type?: string }>;
           const clubs = Array.isArray(all) ? all.filter((g: any) => (g.type || '').toUpperCase() === 'CLUB') : [];
           setDrawerAllClubs(clubs);
         }
@@ -1661,9 +1677,13 @@ export function StudentListPanel() {
                           </div>
                           <div className="sl-cls-badges">
                             <span className="sl-badge p-blue">{pluralize(displayStudentCount, "student")}</span>
-                            <span className="sl-badge p-green">{activeStudentCount} active</span>
-                            <span className="sl-badge p-amber">{specialNeedsClsCount} special needs</span>
-                            <span className="sl-badge p-red">{docsPendingClsCount} docs pending</span>
+                            {hasLoadedAny && (
+                              <>
+                                <span className="sl-badge p-green">{activeStudentCount} active</span>
+                                <span className="sl-badge p-amber">{specialNeedsClsCount} special needs</span>
+                                <span className="sl-badge p-red">{docsPendingClsCount} docs pending</span>
+                              </>
+                            )}
                             <span className="sl-badge p-gray">{pluralize(clsSections.length, "section")}</span>
                           </div>
                           {hasLoadedAny && loadedStudentCount > 0 && (
@@ -2454,12 +2474,7 @@ export function StudentListPanel() {
               )}
 
               {drawerTab === "achievements" && (() => {
-                // Read all competitions from localStorage inspireHubStore
-                let allComps: Array<{id: string; name: string; date?: string; comp_type?: string; level?: string; status?: string; results?: Array<{student_id?: number|string; position?: string; points?: number; ai_response?: string; personal_contribution?: string; _student?: {full_name?: string; class_name?: string}}>}> = [];
-                try {
-                  const raw = typeof window !== 'undefined' ? window.localStorage.getItem('inspirehub:competitions:v1') : null;
-                  if (raw) allComps = JSON.parse(raw);
-                } catch {}
+                const allComps = studentEvents;
 
                 const sid = viewStudent?.id;
                 // Collect this student's results across all finalized competitions
@@ -2556,7 +2571,7 @@ export function StudentListPanel() {
                               if (!clubAddTarget || !viewStudentId) return;
                               setClubSaving(true);
                               try {
-                                const res = await fetch('/api/student-groups/club-assign', {
+                                const res = await apiRequestWithRefreshResponse('/api/v1/students/groups/club-assign/', {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },
                                   body: JSON.stringify({ studentId: viewStudentId, clubId: Number(clubAddTarget) }),
@@ -2597,7 +2612,7 @@ export function StudentListPanel() {
                                   if (!viewStudentId) return;
                                   setClubSaving(true);
                                   try {
-                                    const res = await fetch('/api/student-groups/club-remove', {
+                                    const res = await apiRequestWithRefreshResponse('/api/v1/students/groups/club-remove/', {
                                       method: 'POST',
                                       headers: { 'Content-Type': 'application/json' },
                                       body: JSON.stringify({ studentId: viewStudentId, clubId: m.clubId }),

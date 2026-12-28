@@ -1,4 +1,5 @@
 'use client';
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useRouter } from 'next/navigation';
 import { Users, GraduationCap, ExternalLink } from 'lucide-react';
 
@@ -83,7 +84,7 @@ export function StudentLookupResults({ students, query, onViewProfile }: Props) 
           >
             {/* Avatar / Photo */}
             {s.photoUrl ? (
-              <img src={s.photoUrl} alt={name} style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
+              <AuthImage src={s.photoUrl} alt={name} style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
             ) : (
               <div style={{ width: 38, height: 38, borderRadius: 10, background: p.bg, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: p.ink }}>{getInitials(name)}</span>

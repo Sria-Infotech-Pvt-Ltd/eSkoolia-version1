@@ -189,7 +189,7 @@ export function VisitorBookPanel() {
       if (activeDate) params.set("date", activeDate);
       const [visitorData, setupData] = await Promise.all([
         apiGet<ApiList<VisitorRow>>(`/api/v1/admissions/visitors/?${params.toString()}`),
-        apiGet<ApiList<AdminSetupRow>>("/api/v1/admissions/admin-setups/"),
+        apiGet<ApiList<AdminSetupRow>>("/api/v1/admissions/admin-setups/?page_size=1000"),
       ]);
       const rows = listData(visitorData);
       const count = getTotalCount(visitorData);

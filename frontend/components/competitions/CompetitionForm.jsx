@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { competitionsApi } from '@/lib/competitionsApi';
+import { inspireHubStore } from './inspireHubStore';
 
 /**
  * CompetitionForm
  *  • Premium expanded card while editing.
  *  • Collapses into a sleek "context chip" header once saved, freeing screen space.
  *  • Type selector uses visual icon-chips instead of a select box.
- *  • Falls back to a local stub if backend isn't wired so the UI never blocks the user.
+ *  • Shows the reason when the server refuses a save; nothing is kept only in the browser.
  */
 
 const LEVELS = [
@@ -181,14 +181,13 @@ export default function CompetitionForm({ schoolId, value, onSaved, houses, stud
     const cleaned = titleCaseLocal(form.name);
     if (!cleaned.trim()) { setError('Please give the competition a name.'); return; }
     setSaving(true); setError('');
-    const payload = { ...form, name: cleaned };
+    const { results: _unchanged, ...details } = form; // the participants are saved separately
+    const payload = { ...details, name: cleaned };
     try {
-      const created = await competitionsApi.createCompetition({ ...payload, school: schoolId });
+      const created = await inspireHubStore.saveDraft(payload);
       onSaved?.(created);
     } catch (err) {
-      // Graceful fallback — let the user keep working even if the backend route isn't wired yet.
-      onSaved?.({ ...payload, id: Date.now(), _local: true });
-      console.warn('[InspireHub] API create failed, using local stub:', err?.message);
+      setError(`Not saved. ${err?.message || 'Check the connection and try again.'}`);
     } finally { setSaving(false); }
   }
   function titleCaseLocal(s) {
@@ -215,11 +214,6 @@ export default function CompetitionForm({ schoolId, value, onSaved, houses, stud
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-[15px] font-extrabold text-slate-900 tracking-tight truncate">{value.name}</h3>
-              {value._local && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold px-1.5 py-0.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> offline draft
-                </span>
-              )}
             </div>
             <div className="mt-1 flex items-center gap-1.5 flex-wrap text-[11px]">
               <Pill icon="📅" text={value.date} />
@@ -240,7 +234,7 @@ export default function CompetitionForm({ schoolId, value, onSaved, houses, stud
             </div>
           </div>
           <button
-            onClick={() => onSaved?.(null)}
+            onClick={() => { setForm({ ...form, ...value }); onSaved?.(null); }}
             className="inline-flex items-center gap-1 text-[12px] font-bold text-purple-700 hover:text-purple-900 px-3 py-1.5 rounded-lg hover:bg-purple-100/70 transition"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}><path d="M11 4H4v16h16v-7M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>

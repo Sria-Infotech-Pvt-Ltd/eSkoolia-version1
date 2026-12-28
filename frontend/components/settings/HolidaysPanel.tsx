@@ -120,9 +120,9 @@ export function HolidaysPanel() {
     setError(null);
     try {
       const [calendar, holidaysRes, exclusionsRes] = await Promise.all([
-        apiRequestWithRefresh<ListApiResponse<Holiday>>("/api/v1/settings/staff-holiday-calendar/"),
+        apiRequestWithRefresh<ListApiResponse<Holiday>>("/api/v1/settings/staff-holiday-calendar/?page_size=1000"),
         apiRequestWithRefresh<ListApiResponse<Holiday>>("/api/v1/core/holidays/?page_size=200"),
-        apiRequestWithRefresh<ListApiResponse<Exclusion>>("/api/v1/settings/staff-holiday-exclusions/"),
+        apiRequestWithRefresh<ListApiResponse<Exclusion>>("/api/v1/settings/staff-holiday-exclusions/?page_size=1000"),
       ]);
       const allHolidays = extractListData(holidaysRes);
       setStaffCalendar(extractListData(calendar));

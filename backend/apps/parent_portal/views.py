@@ -450,19 +450,19 @@ class ChildAttendanceCalendarView(APIView):
         }
 
         # ── Holidays ───────────────────────────────────────────────────────────
-        from apps.core.models import Holiday
+        from apps.attendance.holiday_utils import holidays_for
 
-        holiday_qs = Holiday.objects.filter(
-            Q(school=guardian.school) | Q(school__isnull=True),
-            active_status=True,
+        holiday_qs = holidays_for(guardian.school_id).filter(
             date__lte=month_end,
         ).filter(
             Q(end_date__isnull=True, date__gte=month_start) | Q(end_date__gte=month_start)
-        ).values("date", "name").order_by("date")
+        ).values("date", "end_date", "name").order_by("date")
 
         holidays = [
-            {"date": str(h["date"]), "title": h["name"]}
+            {"date": str(first + timedelta(days=n)), "title": h["name"]}
             for h in holiday_qs
+            for first, last in [(max(h["date"], month_start), min(h["end_date"] or h["date"], month_end))]
+            for n in range((last - first).days + 1)
         ]
 
         return Response(
@@ -582,7 +582,9 @@ class ParentNoticesView(APIView):
         guardian = request.user.guardian_profile
 
         from apps.communication.models import NoticeBoard
+        from apps.communication.notices import notice_is_for
 
+        role_ids = set(request.user.user_roles.values_list("role_id", flat=True))
         today = date.today()
         notices_qs = NoticeBoard.objects.filter(
             school=guardian.school,
@@ -592,9 +594,7 @@ class ParentNoticesView(APIView):
 
         result = []
         for n in notices_qs:
-            inform_to = n.inform_to or []
-            # Empty list = broadcast to all; otherwise must include 'parent'
-            if inform_to and "parent" not in [str(x).lower() for x in inform_to]:
+            if not notice_is_for(n, role_ids, "parent"):
                 continue
             result.append(
                 {

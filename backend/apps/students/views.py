@@ -12,7 +12,7 @@ from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.utils import timezone
 from django.db.models.deletion import ProtectedError
-from django.db.models import Count, Q
+from django.db.models import Case, Count, Q, When
 import requests
 from rest_framework import permissions, status, viewsets
 from config.pagination import ApiPageNumberPagination
@@ -127,6 +127,13 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
     serializer_class = StudentCategorySerializer
     pagination_class = ApiPageNumberPagination
     permission_codes = {"*": "student_info.student_category.view"}
+
+    @action(detail=True, methods=["patch"])
+    def deactivate(self, request, pk=None):
+        category = self.get_object()
+        category.status = "inactive"
+        category.save(update_fields=["status"])
+        return Response({"success": True, "message": "Category deactivated successfully", "data": self.get_serializer(category).data})
 
     def _build_validation_error_response(self, field_errors=None, message="Validation failed"):
         return Response(
@@ -383,7 +390,11 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         sort_by = str(self.request.query_params.get("sort_by") or "name").strip().lower()
 
         if user.school_id:
-            qs = qs.filter(school_id=user.school_id).annotate(students_count=Count("students", distinct=True))
+            qs = qs.filter(school_id=user.school_id).annotate(
+                students_count=Case(
+                    When(type="CLUB", then=Count("memberships", distinct=True)), default=Count("students", distinct=True)
+                )
+            )
         else:
             return qs.none()
 
@@ -972,6 +983,10 @@ class StudentViewSet(TenantScopedModelViewSet):
         "auto_assign_classes": "student_info.student_list.view",
         "next_roll_no": "student_info.add_student.view",
         "sections_summary": "student_info.add_student.view",
+        "export_xlsx": "student_info.student_export.view",
+        "bulk_import": "student_info.add_student.view",
+        # Any action not named above needs at least the student list permission.
+        "*": "student_info.student_list.view",
     }
 
     # ------------------------------------------------------------------
@@ -994,6 +1009,13 @@ class StudentViewSet(TenantScopedModelViewSet):
 
             # Username = full name (e.g. "ArjunKumar"); if taken, append last 2 digits of admission_no
             email = (student.email or "").strip()
+            if email and User.objects.filter(email__iexact=email).exists():
+                # Emails are unique for logins; brothers and sisters often share one.
+                # The address stays on the student record, the login is created without it.
+                email = ""
+                self._login_notes.append(
+                    "The student email is already used by another login, so this student signs in with the username only."
+                )
             full_name = f"{student.first_name or ''}{student.last_name or ''}".strip()
             base_username = re.sub(r"\s+", "", full_name).lower() or student.admission_no
             if not User.objects.filter(username=base_username).exists():
@@ -1022,12 +1044,16 @@ class StudentViewSet(TenantScopedModelViewSet):
                 must_change_password=True,
             )
             user.set_password(default_password)
-            user.save()
+            with transaction.atomic():
+                user.save()
 
             student.user = user
             student.save(update_fields=["user"])
             self._student_creds = {"username": username, "password": default_password}
+            from apps.communication import events
+            events.login_created(student_school, user, created_by=self.request.user)
         except Exception:
+            self._login_notes.append("The student login could not be created. Please create it from Login Permission.")
             logger.warning(
                 "Auto-create user failed for student admission_no=%s; "
                 "student saved without login account.",
@@ -1060,20 +1086,37 @@ class StudentViewSet(TenantScopedModelViewSet):
             from apps.access_control.models import Role, UserRole
 
             # Re-use the account if the phone is already registered.
-            user = User.objects.filter(username=phone).first()
+            # Only inside this school: the same phone may belong to a parent of another school.
+            username = phone
+            user = User.objects.filter(username=phone, school=student.school).first()
+            if user is None and User.objects.filter(username=phone).exists():
+                username = f"{phone}-{student.school.subdomain or student.school.code}".lower()
+                user = User.objects.filter(username=username, school=student.school).first()
+            if user is not None and hasattr(user, "guardian_profile"):
+                self._login_notes.append(
+                    "This phone number already has a parent login under another guardian record. "
+                    "Choose that existing guardian for this student, so the parent sees both children."
+                )
+                return
             if user is None:
+                guardian_email = (guardian.email or "").strip()
+                if guardian_email and User.objects.filter(email__iexact=guardian_email).exists():
+                    guardian_email = ""
                 user = User(
-                    username=phone,
+                    username=username,
                     first_name=(guardian.full_name or "").split()[0] if guardian.full_name else "",
                     last_name=" ".join((guardian.full_name or "").split()[1:]),
-                    email=guardian.email or "",
+                    email=guardian_email,
                     school=student.school,
                     must_change_password=True,
                 )
                 # Initial password = phone number itself (shown to admin after enrollment)
                 user.set_password(phone)
-                user.save()
-                self._guardian_creds = {"username": phone, "password": phone}
+                with transaction.atomic():
+                    user.save()
+                self._guardian_creds = {"username": username, "password": phone}
+                from apps.communication import events
+                events.login_created(student.school, user, created_by=self.request.user)
 
             # Link guardian → user
             guardian.user = user
@@ -1094,6 +1137,7 @@ class StudentViewSet(TenantScopedModelViewSet):
                 UserRole.objects.get_or_create(user=user, role=parent_role)
 
         except Exception:
+            self._login_notes.append("The parent login could not be created. Please create it from Login Permission.")
             logger.warning(
                 "Auto-create guardian user failed for student admission_no=%s; "
                 "student saved without guardian login account.",
@@ -1105,6 +1149,7 @@ class StudentViewSet(TenantScopedModelViewSet):
         school = self.request.user.school
         if not school and getattr(self.request, "school", None):
             school = self.request.school
+        self._login_notes = []
         # Student + inline new guardians + guardian links commit together, so a
         # failed enrollment never leaves orphan guardian records behind.
         with transaction.atomic():
@@ -1117,6 +1162,8 @@ class StudentViewSet(TenantScopedModelViewSet):
             self._enrollment_credentials["student"] = self._student_creds
         if getattr(self, "_guardian_creds", None):
             self._enrollment_credentials["parent"] = self._guardian_creds
+        if self._login_notes:
+            self._enrollment_credentials["notes"] = self._login_notes
 
     def get_serializer_class(self):
         if getattr(self, "action", None) == "list":
@@ -2231,7 +2278,7 @@ class StudentViewSet(TenantScopedModelViewSet):
     def _linked_record_exists(self, student):
         from apps.attendance.models import StudentAttendance, SubjectAttendance
         from apps.exams.models import ExamAttendanceChild, ExamMark, ExamMarkRegister, OnlineExamTake
-        from apps.fees.models import FeesAssignment, FeesPayment
+        from apps.fees.models import FeeAssignment, Payment
 
         return (
             StudentAttendance.objects.filter(student=student).exists()
@@ -2240,8 +2287,8 @@ class StudentViewSet(TenantScopedModelViewSet):
             or ExamAttendanceChild.objects.filter(student=student).exists()
             or ExamMarkRegister.objects.filter(student=student).exists()
             or OnlineExamTake.objects.filter(student=student).exists()
-            or FeesAssignment.objects.filter(student=student).exists()
-            or FeesPayment.objects.filter(student=student).exists()
+            or FeeAssignment.objects.filter(student=student).exists()
+            or Payment.objects.filter(student=student).exists()
         )
 
     def _audit_log(self, *, action, student, request, note="", metadata=None):
@@ -2930,6 +2977,10 @@ class StudentTransferHistoryViewSet(TenantScopedModelViewSet):
     serializer_class = StudentTransferHistorySerializer
     model = StudentTransferHistory
     permission_codes = {"*": "student_info.delete_student_record.view"}
+
+    def perform_create(self, serializer):
+        # The table has no `school` column: the sending school is `from_school`.
+        serializer.save(from_school=self.request.user.school)
 
     def get_queryset(self):
         user = self.request.user

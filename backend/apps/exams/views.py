@@ -14,7 +14,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from config.pagination import ApiPageNumberPagination
 
-from apps.core.models import AcademicYear, Class, ClassRoom, Holiday, Section, Subject
+from apps.attendance.holiday_utils import holidays_for
+from apps.core.models import AcademicYear, Class, ClassRoom, Section, Subject
 from apps.hr.models import Staff
 from apps.students.models import Student
 
@@ -1165,9 +1166,7 @@ class ExamHolidayListAPIView(ExamTenantMixin, APIView):
         month = request.query_params.get("month")
         year = request.query_params.get("year")
 
-        holidays = Holiday.objects.filter(active_status=True).filter(
-            Q(school_id=request.user.school_id) | Q(school_id__isnull=True)
-        )
+        holidays = holidays_for(request.user.school_id)
 
         if month and year:
             try:
@@ -2097,6 +2096,8 @@ class ExamResultPublishStoreAPIView(ExamTenantMixin, APIView):
         publish_row.published_at = timezone.now()
         publish_row.published_by = request.user
         publish_row.save(update_fields=["academic_year", "is_published", "published_at", "published_by", "updated_at"])
+        from apps.communication import events
+        events.result_published(publish_row)
 
         return Response({"message": "Operation successful"}, status=status.HTTP_200_OK)
 

@@ -616,7 +616,7 @@ class StaffAttendanceImportBulkAPIView(StaffAttendancePermissionMixin, APIView):
         errors = []
 
         from apps.attendance.holiday_utils import get_calendar_holiday
-        calendar_holiday = get_calendar_holiday(school.id if school else None, request_date)
+        calendar_holiday = get_calendar_holiday(school.id if school else None, request_date, staff=True)
 
         for row_num, row in enumerate(imported_rows, start=2):
             staff_no = str(row.get("staff_no") or "").strip()

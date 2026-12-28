@@ -1,15 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { competitionsApi } from '@/lib/competitionsApi';
 
 /**
  * ExportControls
  *  • CSV download (built locally — no server round-trip needed)
  *  • Branded print-to-PDF window
- *  • Save-to-server button (gracefully no-ops if backend route isn't wired)
+ *  • Save-to-server button
  */
-export default function ExportControls({ competition, results = [] }) {
+export default function ExportControls({ competition, results = [], onSave }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -72,28 +71,11 @@ export default function ExportControls({ competition, results = [] }) {
   }
 
   async function saveToServer() {
-    if (!competition?.id || competition._local) return;
+    if (!competition?.id) return;
     setSaving(true); setSaved(false);
-    try {
-      await competitionsApi.bulkCreateResults(
-        results
-          .filter((r) => r.position && !r._student?._demo)
-          .map((r) => ({
-            competition: competition.id,
-            student: r.student_id,
-            position: r.position,
-            points: r.points,
-            personal_contribution: r.personal_contribution,
-            performance_notes: '',
-            ai_generated: !!r.ai_response,
-            ai_response: r.ai_response || '',
-          }))
-      );
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2400);
-    } catch (e) {
-      console.warn('[InspireHub] save failed', e?.message);
-    } finally { setSaving(false); }
+    const ok = await onSave?.();
+    setSaving(false);
+    if (ok) { setSaved(true); setTimeout(() => setSaved(false), 2400); }
   }
 
   return (
@@ -103,7 +85,7 @@ export default function ExportControls({ competition, results = [] }) {
         <h3 className="text-[13.5px] font-extrabold text-slate-900">Export &amp; save</h3>
       </div>
       <div className="flex flex-col gap-2">
-        <button onClick={saveToServer} disabled={saving || !competition?.id || competition._local}
+        <button onClick={saveToServer} disabled={saving || !competition?.id}
           className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#7C3AED,#EC4899)] px-4 py-2.5 text-[12.5px] font-bold text-white shadow-[0_8px_24px_-8px_rgba(124,58,237,0.55)] hover:shadow-[0_12px_28px_-8px_rgba(236,72,153,0.6)] disabled:opacity-50 disabled:cursor-not-allowed transition-all">
           {saving ? <><span className="inline-block animate-spin">◌</span> Saving…</> : saved ? <>✅ Saved</> : <>💾 Save to server</>}
         </button>
@@ -114,11 +96,6 @@ export default function ExportControls({ competition, results = [] }) {
           🖨 Print as PDF
         </button>
       </div>
-      {competition?._local && (
-        <p className="mt-3 text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
-          Server save is disabled while in offline-draft mode.
-        </p>
-      )}
     </div>
   );
 }

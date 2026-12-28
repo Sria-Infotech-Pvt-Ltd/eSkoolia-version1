@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from apps.access_control.models import Role
 from apps.core.models import Holiday
+from apps.core.school_scope import SameSchoolMixin
 from .models import (
     BroadcastMessage,
     CommunicationNotification,
@@ -75,7 +76,7 @@ class CommunicationPreferenceSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class CommunicationNotificationSerializer(serializers.ModelSerializer):
+class CommunicationNotificationSerializer(SameSchoolMixin, serializers.ModelSerializer):
     recipient = UserBasicSerializer(read_only=True)
     recipient_id = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), source="recipient", write_only=True)
     created_by = UserBasicSerializer(read_only=True)
@@ -100,7 +101,7 @@ class CommunicationNotificationSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_by", "is_read", "read_at", "created_at", "updated_at"]
 
 
-class InAppMessageSerializer(serializers.ModelSerializer):
+class InAppMessageSerializer(SameSchoolMixin, serializers.ModelSerializer):
     sender = UserBasicSerializer(read_only=True)
     recipient = UserBasicSerializer(read_only=True)
     recipient_id = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), source="recipient", write_only=True)
@@ -124,14 +125,14 @@ class InAppMessageSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "sender", "is_read", "read_at", "delivered_at", "created_at", "updated_at"]
 
-    def validate_recipient(self, recipient):
+    def validate_recipient_id(self, recipient):
         request = self.context.get("request")
         if request and request.user == recipient:
             raise serializers.ValidationError("You cannot send an in-app message to yourself.")
         return recipient
 
 
-class EmailMessageLogSerializer(serializers.ModelSerializer):
+class EmailMessageLogSerializer(SameSchoolMixin, serializers.ModelSerializer):
     recipient = UserBasicSerializer(read_only=True)
     recipient_id = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.all(), source="recipient", write_only=True, required=False, allow_null=True
@@ -166,6 +167,7 @@ class EmailMessageLogSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         recipient = attrs.get("recipient")
         to_email = attrs.get("to_email")
 

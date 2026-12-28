@@ -300,29 +300,6 @@ type Campaign = {
   sentAt?: string;
 };
 
-const DEMO_CAMPAIGNS: Campaign[] = [
-  {
-    id: "c1",
-    name: "Grade 5 Seat Alert",
-    status: "sent",
-    channel: "WhatsApp",
-    audience: "All Grade 5 inquiries",
-    sentCount: 89,
-    deliveredPct: 94,
-    replies: 12,
-    sentAt: "3 May 2026",
-  },
-  {
-    id: "c2",
-    name: "Open House — 15 May",
-    status: "scheduled",
-    channel: "WhatsApp + Email",
-    audience: "All active inquiries (Grade 1–5)",
-    sentCount: 487,
-    scheduledFor: "12 May 2026, 9:00 AM",
-  },
-];
-
 /* ─────────────────────── helpers ─────────────────────── */
 function ChannelBadge({ ch }: { ch: Template["channel"] }) {
   const map = {
@@ -485,15 +462,12 @@ export function AdmissionsMarketing() {
   const [templateTab, setTemplateTab] = useState<Template["channel"]>("whatsapp");
   const [searchQ, setSearchQ] = useState("");
   const [showNewCampaign, setShowNewCampaign] = useState(false);
-  const [campaigns, setCampaigns] = useState<Campaign[]>(DEMO_CAMPAIGNS);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [editingCampaign, setEditingCampaign] = useState<Campaign | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<Template | null>(null);
   const [reportCampaign, setReportCampaign] = useState<Campaign | null>(null);
-  const [events, setEvents] = useState([
-    { name: "Open House", date: "15 May 2026", time: "10:00 AM", rsvp: 14, capacity: 40 },
-    { name: "Campus Tour", date: "22 May 2026", time: "11:00 AM", rsvp: 6, capacity: 20 },
-  ]);
+  const [events, setEvents] = useState<{ name: string; date: string; time: string; rsvp: number; capacity: number }[]>([]);
   const [showNewEvent, setShowNewEvent] = useState(false);
 
   const filtered = TEMPLATES.filter(

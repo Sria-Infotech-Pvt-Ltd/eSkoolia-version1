@@ -12,6 +12,7 @@ from django.db import IntegrityError
 from django.db.models import Q
 from django.db.models.functions import Lower
 from config.pagination import ApiPageNumberPagination
+from apps.access_control.permission_classes import CodeByMethod
 from .portal_scoping import scope_to_school
 from .models import AcademicYear, Class, ClassPeriod, ClassRoom, LevelScheduleConfig, Section, Stream, Subject
 from .models import ItemCategory, ItemStore, Supplier, Item, ItemReceive, ItemIssue, ItemSell
@@ -99,7 +100,8 @@ class PermissionScopedViewSet(viewsets.ModelViewSet):
 class AcademicYearViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = AcademicYear
     serializer_class = AcademicYearSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
 
 
@@ -107,7 +109,8 @@ class AcademicYearViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 class ClassViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = Class
     serializer_class = ClassSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
     pagination_class = ApiPageNumberPagination  # 10 per page by default
 
     def get_queryset(self):
@@ -171,7 +174,8 @@ class ClassViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 class StreamViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = Stream
     serializer_class = StreamSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def get_queryset(self):
         user = self.request.user
@@ -213,7 +217,8 @@ class StreamViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 
 class SectionViewSet(viewsets.ModelViewSet):
     serializer_class = SectionSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def _split_section_names(self, raw_value):
         if raw_value is None:
@@ -336,7 +341,8 @@ class SectionReplaceView(APIView):
 
     Returns: { deleted: N, created: N }
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def post(self, request):
         user = request.user
@@ -434,7 +440,8 @@ class SectionBulkDeleteView(APIView):
     Request body: { ids: [1, 2, 3] }
     Returns:      { deleted: N }
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def post(self, request):
         user = request.user
@@ -458,7 +465,8 @@ class SectionBulkDeleteView(APIView):
 class SubjectViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = Subject
     serializer_class = SubjectSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def create(self, request, *args, **kwargs):
         response = super().create(request, *args, **kwargs)
@@ -534,7 +542,8 @@ class SubjectViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 class ClassPeriodViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = ClassPeriod
     serializer_class = ClassPeriodSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -547,7 +556,8 @@ class ClassPeriodViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 class ClassRoomViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = ClassRoom
     serializer_class = ClassRoomSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -685,7 +695,8 @@ class ClassRoomViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 class LevelScheduleConfigViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = LevelScheduleConfig
     serializer_class = LevelScheduleConfigSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = "academics.core_setup.write"
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -855,7 +866,8 @@ class ItemSellViewSet(TenantQueryMixin, PermissionScopedViewSet):
 class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
     model = Holiday
     serializer_class = HolidaySerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    write_code = ("settings.holidays.view", "academics.core_setup.write")
 
     class _Pagination(ApiPageNumberPagination):
         page_size = 15

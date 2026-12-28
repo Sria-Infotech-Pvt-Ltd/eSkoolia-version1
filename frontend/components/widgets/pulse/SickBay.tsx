@@ -27,14 +27,9 @@ const STATUS_CONFIG: Record<Status, { label: string; bg: string; text: string; d
   recovered: { label: 'Recovered',        bg: '#E5E7EB', text: '#374151', dot: '#9CA3AF', next: ''               },
 };
 
-const MOCK_ENTRIES: SickEntry[] = [
-  { id: '1', studentName: 'Aarav Sharma', class: '5', section: 'A', complaint: 'Headache', loggedAt: '10:42 AM', status: 'contacted', parentContact: '+91-9876543210' },
-  { id: '2', studentName: 'Priya Patel',  class: '7', section: 'B', complaint: 'Stomach ache', loggedAt: '11:15 AM', status: 'in_care', parentContact: '+91-9876543211' },
-];
-
 const LS_KEY = 'eskoolia_sickbay';
 function loadLS(): SickEntry[] {
-  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(d) && d.length ? d : MOCK_ENTRIES; } catch { return MOCK_ENTRIES; }
+  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(d) ? d : []; } catch { return []; }
 }
 function saveLS(d: SickEntry[]) { try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch {} }
 

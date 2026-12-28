@@ -119,21 +119,6 @@ function FilterBtn({ label, active, onClick }: { label: string; active: boolean;
   );
 }
 
-// -- Demo data -------------------------------------------------------------
-const DEMO: AuditEvent[] = [
-  { id: 'ev-001', timestamp: new Date(Date.now() - 4*60000).toISOString(),     actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'school.provision',   detail: 'Provisioned Delhi Public School (schema: dps_noida)',           severity: 'info',    tenant_id: 'ten-dps', school_name: 'Delhi Public School',  status: 'success' },
-  { id: 'ev-002', timestamp: new Date(Date.now() - 18*60000).toISOString(),    actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'invoice.generated',  detail: 'Invoice INV-2026-0045 generated for Ryan International (₹9,999)', severity: 'info',   tenant_id: 'ten-ryan', school_name: 'Ryan International', status: 'success' },
-  { id: 'ev-003', timestamp: new Date(Date.now() - 45*60000).toISOString(),    actor: 'admin@ryan.edu',          actor_ip: '49.207.193.22', action: 'auth.impersonate',   detail: 'Super admin impersonated school admin at Ryan International',   severity: 'warning', tenant_id: 'ten-ryan', school_name: 'Ryan International', status: 'success' },
-  { id: 'ev-004', timestamp: new Date(Date.now() - 2*3600000).toISOString(),   actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'policy.updated',     detail: 'GST rate changed from 9% to 18% (key: gst.default_rate)',      severity: 'warning', tenant_id: undefined, school_name: undefined,            status: 'success' },
-  { id: 'ev-005', timestamp: new Date(Date.now() - 3*3600000).toISOString(),   actor: 'system',                  actor_ip: '127.0.0.1',     action: 'invoice.overdue',    detail: 'Invoice INV-2026-0031 (Sunrise Academy) marked overdue — ₹2,999', severity: 'critical', tenant_id: 'ten-sun', school_name: 'Sunrise Academy',   status: 'failed' },
-  { id: 'ev-006', timestamp: new Date(Date.now() - 5*3600000).toISOString(),   actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'api_key.rotate',     detail: 'API key rotated for The Heritage School',                      severity: 'warning', tenant_id: 'ten-her', school_name: 'The Heritage School', status: 'success' },
-  { id: 'ev-007', timestamp: new Date(Date.now() - 8*3600000).toISOString(),   actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'plan.upgrade',       detail: 'Plan upgraded Starter → Premium for Kendriya Vidyalaya',       severity: 'info',    tenant_id: 'ten-kv',  school_name: 'Kendriya Vidyalaya',  status: 'success' },
-  { id: 'ev-008', timestamp: new Date(Date.now() - 11*3600000).toISOString(),  actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'backup.complete',    detail: 'Nightly backup completed — 47 schemas, 2.4 GB',                severity: 'info',    tenant_id: undefined, school_name: undefined,            status: 'success' },
-  { id: 'ev-009', timestamp: new Date(Date.now() - 14*3600000).toISOString(),  actor: 'system',                  actor_ip: '127.0.0.1',     action: 'migration.complete', detail: 'Schema migration v11→v12 completed for all 47 tenants',        severity: 'info',    tenant_id: undefined, school_name: undefined,            status: 'success' },
-  { id: 'ev-010', timestamp: new Date(Date.now() - 20*3600000).toISOString(),  actor: 'ops@eskoolia.com',        actor_ip: '49.36.51.109',  action: 'school.archive',     detail: 'School archived: Little Angels (license expired)',              severity: 'critical', tenant_id: 'ten-la', school_name: 'Little Angels',       status: 'success' },
-  { id: 'ev-011', timestamp: new Date(Date.now() - 22*3600000).toISOString(),  actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'auth.login',         detail: 'Super admin login from 103.27.8.14',                           severity: 'info',    tenant_id: undefined, school_name: undefined,            status: 'success' },
-  { id: 'ev-012', timestamp: new Date(Date.now() - 25*3600000).toISOString(),  actor: 'superadmin@eskoolia.com', actor_ip: '103.27.8.14',   action: 'invoice.sent',       detail: 'Invoice INV-2026-0044 sent to Delhi Public School',            severity: 'info',    tenant_id: 'ten-dps', school_name: 'Delhi Public School', status: 'success' },
-];
 
 const ACTION_OPTIONS: Array<{ value: AuditAction | '__all__'; label: string }> = [
   { value: '__all__',          label: 'All actions'        },
@@ -204,8 +189,8 @@ export default function SuperAdminAuditPage() {
       setTotalCount(res.count);
       setUseLiveData(true);
     } catch {
-      setEvents(DEMO);
-      setTotalCount(DEMO.length);
+      setEvents([]);
+      setTotalCount(0);
       setUseLiveData(false);
     } finally {
       setLoading(false);
@@ -262,9 +247,9 @@ export default function SuperAdminAuditPage() {
           <p className="mt-1 text-sm text-[var(--ink-3)]">Immutable record of all platform-level actions</p>
         </div>
         <div className="flex items-center gap-2">
-          {!useLiveData && (
+          {!loading && !useLiveData && (
             <span className="rounded-full border border-[#FDE68A] bg-[var(--warn-soft)] px-2.5 py-1 text-[11px] font-[550] text-[#92400E]">
-              Demo data
+              Could not load from the server
             </span>
           )}
           <button

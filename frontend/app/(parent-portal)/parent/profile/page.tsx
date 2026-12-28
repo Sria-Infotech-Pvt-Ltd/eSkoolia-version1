@@ -14,6 +14,7 @@
  * child am I viewing", persisted across pages.
  */
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useEffect, useState } from "react";
 import { User, MapPin, Globe2, GraduationCap, IdCard, HeartPulse, Users, type LucideIcon } from "lucide-react";
 import { useParentChild } from "@/contexts/ParentChildContext";
@@ -120,7 +121,7 @@ export default function ParentProfilePage() {
                 }}
               >
                 {c.photo_url ? (
-                  <img src={c.photo_url} alt={c.name} style={{ width: 20, height: 20, borderRadius: "50%", objectFit: "cover" }} />
+                  <AuthImage src={c.photo_url} alt={c.name} style={{ width: 20, height: 20, borderRadius: "50%", objectFit: "cover" }} />
                 ) : (
                   <div style={{ width: 20, height: 20, borderRadius: "50%", background: isSelected ? "var(--pu)" : "var(--pu-soft)", color: isSelected ? "#fff" : "var(--pu)", display: "grid", placeItems: "center", fontSize: 9, fontWeight: 700 }}>
                     {initials}

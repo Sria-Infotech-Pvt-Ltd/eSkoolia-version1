@@ -20,14 +20,8 @@ const STATUS_MAP = {
   arrived:   { label: 'Arrived',    color: '#6B7280', bg: '#F3F4F6' },
 } as const;
 
-const MOCK: BusRoute[] = [
-  { routeNo: '7', status: 'delayed', etaMin: 8, studentsAboard: 23, lastPing: '2 min ago' },
-  { routeNo: '3', status: 'on_time', etaMin: 2, studentsAboard: 31, lastPing: '1 min ago' },
-  { routeNo: '11', status: 'arrived', etaMin: 0, studentsAboard: 18, lastPing: '8 min ago' },
-];
-
 export function BusFleet() {
-  const [routes, setRoutes] = useState<BusRoute[]>(MOCK);
+  const [routes, setRoutes] = useState<BusRoute[]>([]);
   const router = useRouter();
 
   const fetchData = useCallback(() => {
@@ -41,6 +35,9 @@ export function BusFleet() {
   }, []);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  // No live data: show nothing instead of an invented bus.
+  if (routes.length === 0) return null;
 
   const totalStudents = routes.reduce((s, r) => s + r.studentsAboard, 0);
   const delayedCount = routes.filter(r => r.status === 'delayed' || r.status === 'breakdown').length;

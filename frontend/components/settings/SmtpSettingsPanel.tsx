@@ -123,7 +123,7 @@ export function SmtpSettingsPanel() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiRequestWithRefresh<ListApiResponse<SmtpConfig>>("/api/v1/settings/smtp/");
+      const data = await apiRequestWithRefresh<ListApiResponse<SmtpConfig>>("/api/v1/settings/smtp/?page_size=1000");
       setConfigs(extractListData(data));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load SMTP settings.");

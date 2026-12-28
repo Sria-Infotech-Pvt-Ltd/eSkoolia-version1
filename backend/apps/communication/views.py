@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.mail import send_mail
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -239,23 +238,9 @@ class EmailMessageLogViewSet(BaseCommunicationViewSet):
                 output = self.get_serializer(log)
                 return Response(output.data, status=status.HTTP_201_CREATED)
 
-        from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@example.com")
-        try:
-            send_mail(
-                subject=log.subject,
-                message=log.body,
-                from_email=from_email,
-                recipient_list=[log.to_email],
-                fail_silently=False,
-            )
-            log.status = EmailMessageLog.STATUS_SENT
-            log.sent_at = timezone.now()
-            log.error_message = ""
-            log.save(update_fields=["status", "sent_at", "error_message", "updated_at"])
-        except Exception as ex:
-            log.status = EmailMessageLog.STATUS_FAILED
-            log.error_message = str(ex)
-            log.save(update_fields=["status", "error_message", "updated_at"])
+        from .school_mail import send_school_mail
+        send_school_mail(log.pk)  # sent now, through the school's own mailbox when it has one
+        log.refresh_from_db()
 
         output = self.get_serializer(log)
         return Response(output.data, status=status.HTTP_201_CREATED)
@@ -293,14 +278,20 @@ class NoticeBoardViewSet(BaseCommunicationViewSet):
             school=self.request.user.school,
             academic_year=academic_year,
         )
+        from .events import notice_published
+        notice_published(serializer.instance, created_by=self.request.user)
 
     def perform_update(self, serializer):
         academic_year = AcademicYear.objects.filter(school=self.request.user.school, is_current=True).first()
+        was_published = serializer.instance.is_published
         serializer.save(
             updated_by=self.request.user,
             school=self.request.user.school,
             academic_year=academic_year,
         )
+        if not was_published:
+            from .events import notice_published
+            notice_published(serializer.instance, created_by=self.request.user)
 
 
 class HolidayCalendarViewSet(BaseCommunicationViewSet):
@@ -330,11 +321,23 @@ class HolidayCalendarViewSet(BaseCommunicationViewSet):
         )
 
 
+class CanBroadcast(permissions.BasePermission):
+    """Teachers (limited to their own classes in the view) and staff who hold the communication permission."""
+
+    message = "You do not have permission to send announcements."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if user.has_permission_code("utilities.communication.view"):
+            return True
+        return user.resolve_portal_type() == "teacher"
+
+
 class BroadcastAudienceOptionsView(APIView):
     """Tells the frontend which audience types + classes this user may
     target. Teachers only ever see their own class-teacher class(es)."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CanBroadcast]
 
     def get(self, request):
         from apps.communication.broadcast import teacher_assigned_class_ids
@@ -383,7 +386,7 @@ class BroadcastMessageView(APIView):
     POST: resolve the audience, create the BroadcastMessage, and either
     dispatch immediately or schedule it via Celery for `scheduled_at`."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CanBroadcast]
 
     def get(self, request):
         from .serializers import BroadcastMessageSerializer

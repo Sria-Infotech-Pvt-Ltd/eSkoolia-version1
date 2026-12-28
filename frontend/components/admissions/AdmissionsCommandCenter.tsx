@@ -250,7 +250,7 @@ export function AdmissionsCommandCenter() {
     const [sourceResult, refResult, classResult, inquiryResult] = await Promise.allSettled([
       apiRequestWithRefresh<ApiList<ApiAdminSetup>>("/api/v1/admissions/admin-setups/?type=3&page=1&page_size=50"),
       apiRequestWithRefresh<ApiList<ApiAdminSetup>>("/api/v1/admissions/admin-setups/?type=4&page=1&page_size=50"),
-      apiRequestWithRefresh<ApiList<ApiSchoolClass>>("/api/v1/core/classes/"),
+      apiRequestWithRefresh<ApiList<ApiSchoolClass>>("/api/v1/core/classes/?page_size=1000"),
       apiRequestWithRefresh<ApiList<ApiInquiry>>("/api/v1/admissions/inquiries/?page_size=200"),
     ]);
     if (sourceResult.status === "fulfilled") setSources(listData(sourceResult.value));
@@ -1181,7 +1181,7 @@ export function AdmissionsCommandCenter() {
               <textarea value={broadcastMsg} onChange={e => setBroadcastMsg(e.target.value)} placeholder="Your message... use {{name}} for parent's name" style={{ width: "100%", minHeight: 120, border: "1px solid var(--line, #e5e7eb)", borderRadius: 8, padding: "10px 12px", fontSize: 13, fontFamily: "inherit", resize: "vertical" as const, boxSizing: "border-box" as const }} />
               {broadcastDone > 0 && <div style={{ padding: "8px 12px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 8, fontSize: 12, color: "#047857", margin: "8px 0" }}>Broadcast queued for {broadcastDone} contacts!</div>}
               <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                <button disabled={!broadcastMsg.trim() || broadcastSending} onClick={async () => { const targets = inquiries.filter((i) => i.active_status === 1 && i.phone); setBroadcastSending(true); try { await apiRequestWithRefresh<unknown>("/api/v1/admissions/bulk-jobs/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "send_whatsapp", lead_ids: targets.map(i => i.id), payload: { text: broadcastMsg } }) }); setBroadcastDone(targets.length); toast.success("Broadcast queued!"); } catch (error) { toast.error("Broadcast failed."); } finally { setBroadcastSending(false); } }} style={{ ...btnPrimary, flex: 1, justifyContent: "center" }}>{broadcastSending ? "Sending..." : `Send to All ${inquiries.filter(i => i.active_status === 1 && i.phone).length}`}</button>
+                <button disabled={!broadcastMsg.trim() || broadcastSending} onClick={async () => { const targets = inquiries.filter((i) => i.active_status === 1 && i.phone); setBroadcastSending(true); try { await apiRequestWithRefresh<unknown>("/api/v1/admissions/bulk/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "send_whatsapp", lead_ids: targets.map(i => i.id), payload: { text: broadcastMsg } }) }); setBroadcastDone(targets.length); toast.success("Broadcast queued!"); } catch (error) { toast.error("Broadcast failed."); } finally { setBroadcastSending(false); } }} style={{ ...btnPrimary, flex: 1, justifyContent: "center" }}>{broadcastSending ? "Sending..." : `Send to All ${inquiries.filter(i => i.active_status === 1 && i.phone).length}`}</button>
                 <button onClick={() => setShowBroadcastModal(false)} style={btnGhost}>Cancel</button>
               </div>
             </div>

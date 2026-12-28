@@ -70,6 +70,7 @@ PERMISSIONS = [
     ("student_info.sms_sending_time.view", "SMS Sending Time", "student_info"),
 
     ("academics.core_setup.view", "Core Setup", "academics"),
+    ("academics.core_setup.write", "Core Setup Edit", "academics"),
     ("academics.assign_class_teacher.view", "Assign Class Teacher", "academics"),
     ("academics.assign_subject.view", "Assign Subject", "academics"),
     ("academics.class_room.view", "Class Room", "academics"),

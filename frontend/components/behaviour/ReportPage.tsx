@@ -104,9 +104,9 @@ export default function ReportPage() {
     const loadLookups = async () => {
       try {
         const [yearData, classData, sectionData] = await Promise.all([
-          apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/"),
-          apiGet<ApiList<ClassItem>>("/api/v1/core/classes/"),
-          apiGet<ApiList<SectionItem>>("/api/v1/core/sections/"),
+          apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000"),
+          apiGet<ApiList<ClassItem>>("/api/v1/core/classes/?page_size=1000"),
+          apiGet<ApiList<SectionItem>>("/api/v1/core/sections/?page_size=1000"),
         ]);
         const nextYears = listData(yearData);
         setYears(nextYears);

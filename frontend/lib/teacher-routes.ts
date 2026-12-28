@@ -52,7 +52,6 @@ export const TEACHER_MODULES: ModuleRoute[] = [
     permission: 'student_info', // backend prefix: student_info.*
     sub: [
       { label: 'Class Overview',    path: '/teacher/classes',           icon: Users },
-      { label: 'Student Profiles',  path: '/teacher/classes/students',  icon: User  },
     ],
   },
   {

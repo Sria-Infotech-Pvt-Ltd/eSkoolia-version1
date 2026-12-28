@@ -18,12 +18,19 @@ from .serializers import FeesGroupSerializer, FeesTypeSerializer, FeeAssignmentS
 from .services import FeeService, FeeServiceError
 from config.pagination import ApiPageNumberPagination
 from apps.core.models import AcademicYear, Class
+from apps.access_control.permission_classes import CodeByMethod
 
 # --- Base Views for Reusability ---
 
+ANY_FEES_CODE = ("fees.fees_group.view", "fees.fees_type.view", "fees.fees_master.view",
+    "fees.fees_collection.view", "fees.fees_due.view", "fees.fees_carry_forward.view")
+
+
 class BaseFeeAPIView(APIView):
     """A base view with shared permission and pagination logic."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ANY_FEES_CODE
+    write_code = "fees.fees_master.view"
 
     def get_paginated_response(self, queryset, serializer_class, request):
         paginator = ApiPageNumberPagination()
@@ -37,6 +44,8 @@ class BaseFeeAPIView(APIView):
 # --- FeesGroup Views ---
 
 class FeesGroupListCreateAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_group.view"
+
     def get(self, request):
         groups = FeesGroup.objects.filter(academic_year__school=request.user.school)
 
@@ -55,6 +64,8 @@ class FeesGroupListCreateAPIView(BaseFeeAPIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class FeesGroupDetailAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_group.view"
+
     def get_object(self, pk, user):
         return get_object_or_404(FeesGroup, pk=pk, academic_year__school=user.school)
 
@@ -89,6 +100,8 @@ class FeesGroupDetailAPIView(BaseFeeAPIView):
 # --- FeesType Views (similar pattern) ---
 
 class FeesTypeListCreateAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_type.view"
+
     def get(self, request):
         queryset = FeesType.objects.filter(academic_year__school=request.user.school)
 
@@ -123,6 +136,8 @@ class FeesTypeListCreateAPIView(BaseFeeAPIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class FeesTypeDetailAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_type.view"
+
     def get_object(self, pk, user):
         return get_object_or_404(FeesType, pk=pk, academic_year__school=user.school)
 
@@ -247,6 +262,8 @@ class FeeAssignmentDetailAPIView(BaseFeeAPIView):
 # --- Payment Views ---
 
 class PaymentListCreateAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_collection.view"
+
     def get(self, request):
         payments = Payment.objects.filter(assignment__academic_year__school=request.user.school)
         return self.get_paginated_response(payments, PaymentSerializer, request)
@@ -255,10 +272,14 @@ class PaymentListCreateAPIView(BaseFeeAPIView):
         serializer = PaymentSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             payment = FeeService.post_payment(collected_by=request.user, **serializer.validated_data)
+            from apps.communication import events
+            events.fee_received(payment)
             return Response(PaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class PaymentDetailAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_collection.view"
+
     def get_object(self, pk, user):
         return get_object_or_404(Payment, pk=pk, assignment__academic_year__school=user.school)
 
@@ -436,6 +457,8 @@ def _parse_daily_penalty(penalty_rule):
 
 
 class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_due.view"
+
     """
     Aggregated, fully dynamic payload for the Dues & Reminders screen:
     headline stats, class-wise sections, per-student overdue rows with an
@@ -644,6 +667,8 @@ class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
 
 
 class FeeAssignmentCarryForwardAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_carry_forward.view"
+
     def post(self, request):
         from_year_id = request.data.get("from_academic_year")
         to_year_id = request.data.get("to_academic_year")
@@ -669,6 +694,8 @@ class FeeAssignmentCarryForwardAPIView(BaseFeeAPIView):
         return Response(result)
 
 class PaymentTransitionAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_collection.view"
+
     def post(self, request, pk):
         payment = get_object_or_404(Payment, pk=pk, assignment__academic_year__school=request.user.school)
         to_status = request.data.get('status')
@@ -1063,6 +1090,8 @@ class LateFeeRuleDetailAPIView(BaseFeeAPIView):
 
 
 class PaymentReconciliationListCreateAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_collection.view"
+
     def get(self, request):
         qs = PaymentReconciliation.objects.filter(school=request.user.school)
         return self.get_paginated_response(qs, PaymentReconciliationSerializer, request)
@@ -1076,6 +1105,8 @@ class PaymentReconciliationListCreateAPIView(BaseFeeAPIView):
 
 
 class PaymentReconciliationDetailAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_collection.view"
+
     def get_object(self, pk, user):
         return get_object_or_404(PaymentReconciliation, pk=pk, school=user.school)
 
@@ -1269,6 +1300,8 @@ class DuesByClassAPIView(BaseFeeAPIView):
 
 
 class DueInteractionListCreateAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_due.view"
+
     def get(self, request):
         school = request.user.school
         student_id = request.query_params.get('student')
@@ -1287,6 +1320,8 @@ class DueInteractionListCreateAPIView(BaseFeeAPIView):
 
 
 class DuesResolveAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_due.view"
+
     def post(self, request):
         student_id = request.data.get('student_id')
         if not student_id:
@@ -1306,6 +1341,8 @@ class DuesResolveAPIView(BaseFeeAPIView):
 
 
 class DuesSendReminderAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_due.view"
+
     def post(self, request):
         student_ids = request.data.get('student_ids', [])
         message = request.data.get('message', '')
@@ -1314,8 +1351,10 @@ class DuesSendReminderAPIView(BaseFeeAPIView):
         school = request.user.school
         from apps.students.models import Student
         students = Student.objects.filter(id__in=student_ids, school=school)
+        from apps.communication import events
         created = []
         for student in students:
+            events.fee_reminder(student, message)
             interaction = DueInteraction.objects.create(
                 student=student,
                 interaction_type='reminder',
@@ -1639,6 +1678,8 @@ class YearEndGroupAmountsAPIView(BaseFeeAPIView):
 
 
 class YearEndRolloverAPIView(BaseFeeAPIView):
+    write_code = "fees.fees_carry_forward.view"
+
     """Execute the year-end rollover: creates the next AcademicYear and
     copies selected FeesGroup shells (name + applicable classes) forward.
 

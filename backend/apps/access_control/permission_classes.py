@@ -1,6 +1,6 @@
 from django.db import connection
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from apps.tenancy.context import get_current_tenant
 
@@ -86,3 +86,31 @@ class CanManageRoles(HasPermissionCode):
 
 class CanManageUserRoles(HasPermissionCode):
     required_code = "access_control.user_role.manage"
+
+
+class CodeByMethod(BasePermission):
+    """
+    Permission codes for views that only checked "is signed in".
+
+    The view sets `read_code` and `write_code`: a code, or a tuple meaning "any one of".
+      read_code = None  -> every signed-in user of the school may read
+      write_code unset  -> nobody but a school admin / superuser may write
+    """
+
+    message = "You do not have permission to perform this action."
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        if request.method in SAFE_METHODS:
+            codes = getattr(view, "read_code", None)
+            if codes is None:
+                return True
+        else:
+            codes = getattr(view, "write_code", None)
+            if codes is None:
+                return bool(user.is_superuser or user.is_school_admin)
+        if isinstance(codes, str):
+            codes = (codes,)
+        return any(user.has_permission_code(code) for code in codes)

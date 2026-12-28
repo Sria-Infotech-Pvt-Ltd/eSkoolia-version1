@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { inspireHubStore } from './inspireHubStore';
 
 /**
@@ -13,7 +13,9 @@ import { inspireHubStore } from './inspireHubStore';
  */
 export default function DashboardPanel({ houses = [], clubs = [] }) {
   const [year, setYear] = useState(new Date().getFullYear());
-  const agg = useMemo(() => inspireHubStore.aggregates({ year }), [year]);
+  const version = useSyncExternalStore(inspireHubStore.subscribe, inspireHubStore.version, () => 0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const agg = useMemo(() => inspireHubStore.aggregates({ year }), [year, version]);
 
   const houseColor = (h) => houses.find((x) => x.id === String(h.id) || x.name === h.name)?.color || '#7C3AED';
   const houseEmoji = (h) => houses.find((x) => x.id === String(h.id) || x.name === h.name)?.emoji || '🏛';
@@ -38,6 +40,8 @@ export default function DashboardPanel({ houses = [], clubs = [] }) {
         </div>
         <YearPicker year={year} onChange={setYear} />
       </div>
+
+      <LocalImport />
 
       {/* KPI tiles */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -276,3 +280,23 @@ function EmptyState({ text }) {
 }
 function medalIcon(p) { return p === '1st' ? '🥇' : p === '2nd' ? '🥈' : p === '3rd' ? '🥉' : '🎖'; }
 function fmtDate(d) { try { return new Date(d).toLocaleDateString(undefined, { day: '2-digit', month: 'short' }); } catch { return d; } }
+
+/** Shown only when an older version left events in this browser. */
+function LocalImport() {
+  const [count, setCount] = useState(() => inspireHubStore.localEvents().length);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  if (!count && !note) return null;
+  async function copy() {
+    setBusy(true);
+    const { done, failed } = await inspireHubStore.importLocal();
+    setCount(failed); setBusy(false);
+    setNote(`${done} copied to the school's records.${failed ? ` ${failed} could not be copied and are still in this browser.` : ''}`);
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] text-amber-900">
+      <span className="flex-1">{note || `${count} event${count === 1 ? ' is' : 's are'} saved only in this browser. Other computers cannot see ${count === 1 ? 'it' : 'them'}.`}</span>
+      {count > 0 && <button onClick={copy} disabled={busy} className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-[12px] font-bold text-white disabled:opacity-50">{busy ? 'Copying…' : "Copy to the school's records"}</button>}
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import { TRANSPORT_LIVE_TRACKING_ENABLED } from "@/lib/transport/features";
 import {
   LayoutGrid,
   Users,
@@ -155,7 +156,6 @@ export const MODULES: ModuleRoute[] = [
     sub: [
       { label: 'Command Center', path: '/admissions/command-center', icon: LayoutGrid },
       { label: 'Analytics', path: '/admissions/analytics', icon: BarChart2 },
-      { label: 'Marketing', path: '/admissions/marketing', icon: Send },
     ],
   },
   {
@@ -248,19 +248,16 @@ export const MODULES: ModuleRoute[] = [
     bg: '#FFF1F2',
     ic: '#BE123C',
     sub: [
-      { label: 'Student Report', path: '/reports/student', icon: FileBarChart },
-      { label: 'Student List', path: '/reports/student-list', icon: Users },
-      { label: 'Student Attendance', path: '/reports/student-attendance', icon: UserCheck },
-      { label: 'Exam Result', path: '/reports/exam-result', icon: ClipboardList },
-      { label: 'Exam Merit', path: '/reports/exam-merit', icon: Award },
-      { label: 'Staff List', path: '/reports/staff-list', icon: UserCog },
-      { label: 'Staff Attendance', path: '/reports/staff-attendance', icon: UserCheck },
-      { label: 'Fees Collection', path: '/reports/fees-collection', icon: HandCoins },
-      { label: 'Fees Due', path: '/reports/fees-due', icon: AlertCircle },
-      { label: 'Accounts Ledger', path: '/reports/accounts-ledger', icon: Landmark },
-      { label: 'Library Issue', path: '/reports/library-issue', icon: BookmarkCheck },
-      { label: 'Transport', path: '/reports/transport', icon: Bus },
-      { label: 'Inventory Stock', path: '/reports/inventory-stock', icon: Package },
+      { label: 'Student List', path: '/reports/students/list', icon: Users },
+      { label: 'Student Attendance', path: '/reports/students/attendance', icon: UserCheck },
+      { label: 'Exam Result', path: '/reports/examination/marks', icon: ClipboardList },
+      { label: 'Staff List', path: '/hr/directory', icon: UserCog },
+      { label: 'Staff Attendance', path: '/reports/hr/staff-attendance', icon: UserCheck },
+      { label: 'Fees Collection', path: '/reports/accounts/fee-collection', icon: HandCoins },
+      { label: 'Fees Due', path: '/fees/dues-reminders', icon: AlertCircle },
+      { label: 'Library Issue', path: '/reports/library/issue-return', icon: BookmarkCheck },
+      { label: 'Transport', path: '/reports/transport/student', icon: Bus },
+      { label: 'Inventory Stock', path: '/reports/inventory/stock', icon: Package },
       { label: 'Student Export', path: '/students/export', icon: FileBarChart },
     ],
   },
@@ -317,7 +314,7 @@ export const MODULES: ModuleRoute[] = [
       { label: 'Staff', path: '/transport/drivers', icon: IdCard },
       { label: 'Routes & Pickup Points', path: '/transport/routes', icon: Route },
       { label: 'Allocation & Attendance', path: '/transport/allocation', icon: Users },
-      { label: 'Live Tracking', path: '/transport/live', icon: Navigation },
+      ...(TRANSPORT_LIVE_TRACKING_ENABLED ? [{ label: 'Live Tracking', path: '/transport/live', icon: Navigation }] : []),
       { label: 'Alerts', path: '/transport/alerts', icon: AlertTriangle },
       { label: 'Maintenance & Fuel', path: '/transport/maintenance', icon: Wrench },
       { label: 'Reports', path: '/transport/reports', icon: FileBarChart },
@@ -335,7 +332,7 @@ export const MODULES: ModuleRoute[] = [
     permission: 'inventory',
     sub: [
       { label: 'Inventory', path: '/inventory', icon: Store },
-      { label: 'Stock Report', path: '/reports/inventory-stock', icon: FileBarChart },
+      { label: 'Stock Report', path: '/reports/inventory/stock', icon: FileBarChart },
     ],
   }, */
   // HIDDEN - no backend yet

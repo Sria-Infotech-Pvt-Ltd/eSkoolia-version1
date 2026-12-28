@@ -1,4 +1,5 @@
 "use client";
+import { AuthImage } from "@/components/shared/AuthImage";
 import React, { useRef, useState } from "react";
 import { useDocumentBranding } from "@/hooks/useDocumentBranding";
 
@@ -186,8 +187,7 @@ export function StaffVerificationForm({ onClose, staff, onSavePdf, saving }: Sta
             <h3 className="sv-section-heading">1. Personal Identity</h3>
             <div className="sv-detail-grid">
               {staff.photo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={staff.photo} alt="Staff photo" className="sv-staff-photo" />
+                <AuthImage src={staff.photo} alt="Staff photo" className="sv-staff-photo" />
               ) : (
                 <div className="sv-photo-placeholder">Photo</div>
               )}

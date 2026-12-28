@@ -1,4 +1,5 @@
 'use client';
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useState, useEffect, useCallback } from 'react';
 import { X, Sparkles, RefreshCw, GraduationCap, Calendar, DollarSign, FileText, Award, Shield, Users, Phone, MessageCircle, Mail, Printer, Share2 } from 'lucide-react';
 import { StudentResult } from './StudentLookupResults';
@@ -17,8 +18,6 @@ const TABS: Array<{ key: ProfileTab; label: string; icon: React.ReactNode }> = [
   { key: 'behaviour',    label: 'Behaviour',     icon: <Shield size={12} strokeWidth={2} /> },
   { key: 'family',       label: 'Family',        icon: <Users size={12} strokeWidth={2} /> },
 ];
-
-interface AiBrief { brief: string; tone: string; generatedAt: string; }
 
 // ─── Raw API shapes ────────────────────────────────────────────────────────────
 interface AttRec { id: number; attendance_date: string; attendance_type: 'P' | 'A' | 'L' | 'F' | 'H'; notes?: string; }
@@ -40,32 +39,12 @@ interface ProfileData {
   house: string;
   status: string;
   photoUrl?: string;
-  attendance: { pct: number; present: number; absent: number; late: number; };
+  attendance: { pct: number | null; present: number; absent: number; late: number; };
   fees: { balance: number; lastPaid: string; };
   academic: { avgScore: number; subjects: Array<{ name: string; latest: number; trend: number[] }> };
   pendingDocs: number;
   openItems: number;
 }
-
-const MOCK_PROFILE: ProfileData = {
-  id: 1, fullName: 'Aarav Sharma', admissionNo: '2104', rollNo: '12',
-  className: 'Class 5', section: 'A', joinedYear: '2022', house: 'Phoenix', status: 'Active',
-  attendance: { pct: 92, present: 184, absent: 12, late: 4 },
-  fees: { balance: 0, lastPaid: '2025-12-01' },
-  academic: { avgScore: 81, subjects: [
-    { name: 'Mathematics',  latest: 78, trend: [64, 68, 72, 78] },
-    { name: 'Science',      latest: 91, trend: [85, 88, 91, 91] },
-    { name: 'English',      latest: 84, trend: [80, 82, 84, 84] },
-    { name: 'Social Sci',   latest: 75, trend: [73, 74, 75, 75] },
-    { name: 'Hindi',        latest: 79, trend: [75, 77, 79, 79] },
-  ]},
-  pendingDocs: 1, openItems: 3,
-};
-
-const MOCK_BRIEF: AiBrief = {
-  brief: "Aarav has 92% attendance with 3 medical absences in the last 30 days. Academic performance is steady — Math improved from 64 to 78%, Science strongest at 91%. Behaviour clean, no incidents. Fee account up to date. Concerns: 1 pending document (caste certificate); 2 late arrivals last week.",
-  tone: 'parent-meeting', generatedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-};
 
 function getInitials(name: string) {
   return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
@@ -97,9 +76,6 @@ function ScoreBadge({ score }: { score: number }) {
 export function StudentProfilePopup({ student, onClose }: { student: StudentResult; onClose: () => void }) {
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [brief, setBrief] = useState<AiBrief | null>(null);
-  const [briefLoading, setBriefLoading] = useState(false);
-  const [briefDismissed, setBriefDismissed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Real data state for each tab
@@ -184,7 +160,7 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
 
       const mapped: ProfileData = {
         id: sd?.id ?? student.id,
-        fullName: sd ? `${sd.first_name || ''} ${sd.last_name || ''}`.trim() : student.fullName || MOCK_PROFILE.fullName,
+        fullName: sd ? `${sd.first_name || ''} ${sd.last_name || ''}`.trim() : student.fullName || '',
         admissionNo: sd?.admission_no || student.admissionNo || '—',
         rollNo: sd?.roll_no || student.rollNo || '—',
         className: sd?.current_class_name || (typeof sd?.current_class === 'object' ? sd.current_class?.name : '') || student.className || '',
@@ -193,42 +169,26 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
         house: sd?.student_group_name || sd?.house || '',
         status: sd?.status || 'active',
         photoUrl: sd?.photo || sd?.photo_url || undefined,
-        attendance: { pct: recs.length > 0 ? pct : MOCK_PROFILE.attendance.pct, present, absent, late },
+        attendance: { pct: recs.length > 0 ? pct : null, present, absent, late },
         fees: {
           balance: totalDue,
           lastPaid: lastPay ? new Date(lastPay.paid_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—',
         },
-        academic: { avgScore: avgScore || 0, subjects: subjects.length > 0 ? subjects : MOCK_PROFILE.academic.subjects },
+        academic: { avgScore: avgScore || 0, subjects },
         pendingDocs,
         openItems: (absent > 3 ? 1 : 0) + (totalDue > 0 ? 1 : 0) + pendingDocs,
       };
       setProfile(mapped);
     } catch (e) {
       console.error('StudentProfilePopup fetch error:', e);
-      setProfile({ ...MOCK_PROFILE, id: student.id, fullName: student.fullName || MOCK_PROFILE.fullName });
+      setProfile(null);
     } finally {
       setLoading(false);
     }
   }, [student.id, student.fullName, student.admissionNo, student.rollNo, student.className, student.section]);
 
-  const fetchBrief = useCallback(async (force = false) => {
-    if (brief && !force) return;
-    setBriefLoading(true);
-    const token = getAccessToken();
-    try {
-      const r = await fetch(`${API_BASE_URL}/api/ai/student-brief/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ studentId: student.id, audience: 'parent-meeting' }),
-      });
-      if (r.ok) setBrief(await r.json()); else setBrief(MOCK_BRIEF);
-    } catch { setBrief(MOCK_BRIEF); }
-    setBriefLoading(false);
-  }, [student.id, brief]);
-
   useEffect(() => {
     fetchProfile();
-    fetchBrief();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [student.id]);
 
@@ -239,7 +199,12 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
     return () => document.removeEventListener('keydown', h);
   }, [onClose]);
 
-  const p = profile || MOCK_PROFILE;
+  const p: ProfileData = profile || {
+    id: student.id, fullName: student.fullName || '', admissionNo: student.admissionNo || '—', rollNo: student.rollNo || '—',
+    className: student.className || '', section: student.section || '', joinedYear: '—', house: '—', status: '—',
+    attendance: { pct: null, present: 0, absent: 0, late: 0 }, fees: { balance: 0, lastPaid: '—' },
+    academic: { avgScore: 0, subjects: [] }, pendingDocs: 0, openItems: 0,
+  };
   const name = student.fullName || student.name || p.fullName;
 
   if (loading) return (
@@ -272,7 +237,7 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
         }}>
           {/* Avatar */}
           {student.photoUrl ? (
-            <img src={student.photoUrl} alt={name} style={{ width: 60, height: 60, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }} />
+            <AuthImage src={student.photoUrl} alt={name} style={{ width: 60, height: 60, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }} />
           ) : (
             <div style={{ width: 60, height: 60, borderRadius: 14, background: '#EEEAFF', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <span style={{ fontSize: 20, fontWeight: 700, color: 'var(--pu)' }}>{getInitials(name)}</span>
@@ -302,33 +267,6 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
-          {/* AI Brief banner */}
-          {!briefDismissed && (
-            <div style={{ margin: '14px 24px 0', background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', border: '1px solid #c4b5fd', borderRadius: 14, padding: '12px 14px' }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                <div style={{ width: 28, height: 28, borderRadius: 8, background: 'linear-gradient(135deg, #3a2a82, #150d3a)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Sparkles size={14} color="#a78bfa" strokeWidth={2} />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#7C3AED', marginBottom: 5, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    ✨ Quick brief for parent meeting
-                    <button onClick={() => fetchBrief(true)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: '#7C3AED' }}>
-                      <RefreshCw size={10} strokeWidth={2} className={briefLoading ? 'animate-spin' : ''} />
-                    </button>
-                  </div>
-                  {briefLoading ? (
-                    <div style={{ fontSize: 12, color: '#7C3AED', fontStyle: 'italic' }}>Generating brief…</div>
-                  ) : brief ? (
-                    <p style={{ margin: 0, fontSize: 12.5, color: '#4C1D95', lineHeight: 1.55 }}>{brief.brief}</p>
-                  ) : null}
-                  <div style={{ fontSize: 10, color: '#A78BFA', marginTop: 5 }}>Generated by AI · {brief?.generatedAt}</div>
-                </div>
-                <button onClick={() => setBriefDismissed(true)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>
-                  <X size={13} color="#A78BFA" />
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 0, padding: '0 24px', borderBottom: '1px solid var(--bd)', marginTop: 14, overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 }}>
@@ -411,7 +349,7 @@ function OverviewTab({ profile: p, attRecords, feeAssignments, behaviourData, ra
   return (
     <div>
       <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
-        <StatCard label="Attendance" value={`${p.attendance.pct}%`} color="#059669" bg="#D1FAE5" />
+        <StatCard label="Attendance" value={p.attendance.pct === null ? '—' : `${p.attendance.pct}%`} color="#059669" bg="#D1FAE5" />
         <StatCard label="Avg Score" value={p.academic.avgScore > 0 ? `${p.academic.avgScore}%` : '—'} color="#6D4AFF" bg="#EEEAFF" />
         <StatCard label="Pending Fees" value={p.fees.balance === 0 ? '₹0' : `₹${p.fees.balance.toLocaleString('en-IN')}`} color={p.fees.balance > 0 ? '#E0463A' : '#059669'} bg={p.fees.balance > 0 ? '#FEE2E2' : '#D1FAE5'} />
         <StatCard label="Open Items" value={p.openItems} color="#D97706" bg="#FEF3C7" />
@@ -477,7 +415,7 @@ function AttendanceTab({ profile: p, attRecords }: { profile: ProfileData; attRe
         <StatCard label="Present" value={p.attendance.present} color="#059669" bg="#D1FAE5" />
         <StatCard label="Absent" value={p.attendance.absent} color="#E0463A" bg="#FEE2E2" />
         <StatCard label="Late" value={p.attendance.late} color="#D97706" bg="#FEF3C7" />
-        <StatCard label="Overall" value={`${p.attendance.pct}%`} color="#6D4AFF" bg="#EEEAFF" />
+        <StatCard label="Overall" value={p.attendance.pct === null ? '—' : `${p.attendance.pct}%`} color="#6D4AFF" bg="#EEEAFF" />
       </div>
       {attRecords.length === 0 ? (
         <div style={{ fontSize: 12.5, color: 'var(--ink-3)', padding: '20px 0' }}>No attendance records found for this student.</div>

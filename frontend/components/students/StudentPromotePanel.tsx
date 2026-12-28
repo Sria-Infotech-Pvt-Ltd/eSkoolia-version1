@@ -373,8 +373,8 @@ export function StudentPromotePanel() {
         setLoadingCriteria(true);
         setError("");
         const [yearData, classData, sectionData] = await Promise.all([
-          apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/"),
-          apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/"),
+          apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000"),
+          apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
           apiGet<ApiList<Section>>("/api/v1/core/sections/?page_size=200"),
         ]);
         const loadedYears = listData(yearData);

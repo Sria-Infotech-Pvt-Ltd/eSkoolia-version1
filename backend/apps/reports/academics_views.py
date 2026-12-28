@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.access_control.permission_classes import CodeByMethod
 from apps.academics.models import ClassRoutineSlot, Homework, HomeworkSubmission, Lesson, LessonTopicDetail
 from apps.core.models import Class as SchoolClass
 
@@ -22,7 +23,8 @@ from .export_utils import build_export_response
 
 
 class AcademicsReportsBaseView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CodeByMethod]
+    read_code = ("academics.lesson.view", "academics.homework_evaluation_report.view")
 
     def get_school_id(self, request):
         return getattr(request.user, "school_id", None)

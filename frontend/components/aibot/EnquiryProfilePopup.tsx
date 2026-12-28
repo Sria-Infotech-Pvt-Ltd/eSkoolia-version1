@@ -2,7 +2,6 @@
 import { useState, useEffect } from 'react';
 import { X, Phone, Mail, MapPin, User, Star, ChevronRight } from 'lucide-react';
 import type { EnquiryResult } from './EnquiryLookupResults';
-import { MOCK_ENQUIRIES } from './EnquiryLookupResults';
 
 /* ─── Document label map ─── */
 const DOC_LABELS: Record<string, string> = {
@@ -69,13 +68,7 @@ export function EnquiryProfilePopup({ enquiry: initialEnquiry, onClose }: Props)
   const [activeTab, setActiveTab] = useState<Tab>('Overview');
   const [activeEnquiry, setActiveEnquiry] = useState<EnquiryResult>(initialEnquiry);
 
-  // Resolve family siblings from static data
-  const allFamily: EnquiryResult[] = (() => {
-    const sibIds = initialEnquiry.sibling_ids ?? [];
-    if (sibIds.length === 0) return [initialEnquiry];
-    const siblings = MOCK_ENQUIRIES.filter(e => sibIds.includes(e.id));
-    return [initialEnquiry, ...siblings].sort((a, b) => a.id - b.id);
-  })();
+  const allFamily: EnquiryResult[] = [initialEnquiry];
 
   // Reset to initial enquiry when popup reopens
   useEffect(() => {

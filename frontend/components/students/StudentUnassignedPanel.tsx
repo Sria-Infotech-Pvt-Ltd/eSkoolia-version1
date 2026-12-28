@@ -200,9 +200,9 @@ export function StudentUnassignedPanel() {
       setMetaLoading(true);
       setError("");
       const [guardianResult, categoryResult, classResult, sectionResult] = await Promise.allSettled([
-        apiGet<ListApiResponse<Guardian>>("/api/v1/students/guardians/"),
-        apiGet<ListApiResponse<StudentCategory>>("/api/v1/students/categories/"),
-        apiGet<ListApiResponse<SchoolClass>>("/api/v1/core/classes/"),
+        apiGet<ListApiResponse<Guardian>>("/api/v1/students/guardians/?page_size=10000"),
+        apiGet<ListApiResponse<StudentCategory>>("/api/v1/students/categories/?page_size=10000"),
+        apiGet<ListApiResponse<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
         apiGet<ListApiResponse<Section>>("/api/v1/core/sections/?page_size=500"),
       ]);
 

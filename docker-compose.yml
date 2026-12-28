@@ -55,7 +55,7 @@ services:
     working_dir: /app
     command: >
       sh -c "pip install --no-cache-dir -r requirements.txt && \
-             celery -A config worker -l info -Q default,admissions"
+             celery -A config worker -l info -Q celery,default,admissions"
     volumes:
       - ./backend:/app
     env_file:
@@ -75,7 +75,7 @@ services:
     working_dir: /app
     command: >
       sh -c "pip install --no-cache-dir -r requirements.txt && \
-             celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler"
+             celery -A config beat -l info"
     volumes:
       - ./backend:/app
     env_file:

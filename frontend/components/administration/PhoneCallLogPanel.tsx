@@ -157,7 +157,7 @@ export function PhoneCallLogPanel() {
     try {
       setLoading(true);
       setError("");
-      const data = await apiGet<ApiList<PhoneCallRow>>("/api/v1/admissions/phone-call-logs/");
+      const data = await apiGet<ApiList<PhoneCallRow>>("/api/v1/admissions/phone-call-logs/?page_size=1000");
       const rows = listData(data);
       const count = getTotalCount(data);
       setItems(rows);

@@ -351,7 +351,7 @@ export const feesApi = {
       headers: { "Content-Type": "application/json" },
     }),
   assignmentsSummary: () => apiRequestWithRefresh<FeesSummary>("/api/v1/fees/assignments/summary/"),
-  assignmentsOverdue: () => apiRequestWithRefresh<ApiList<FeesAssignment>>("/api/v1/fees/assignments/overdue/"),
+  assignmentsOverdue: () => apiRequestWithRefresh<ApiList<FeesAssignment>>("/api/v1/fees/assignments/overdue/?page_size=1000"),
   duesReminders: () => apiRequestWithRefresh<DuesRemindersData>("/api/v1/fees/assignments/dues-reminders/"),
   assignmentsCarryForward: (payload: { from_academic_year: number; to_academic_year: number; due_date?: string }) =>
     apiRequestWithRefresh<{ message: string; created: number; updated: number; total_amount: string }>(

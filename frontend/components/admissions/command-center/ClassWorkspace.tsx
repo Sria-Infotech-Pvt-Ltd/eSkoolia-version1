@@ -188,12 +188,6 @@ export function ClassWorkspace({
           })
         )
       );
-      // Fire-and-forget audit log
-      void apiRequestWithRefresh("/api/v1/audit/log/", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "bulk_move_stage", entity: "inquiry", detail: `Moved ${ids.length} inquiries to ${stage}` }),
-      }).catch(() => {});
       showToast(`${ids.length} application${ids.length > 1 ? "s" : ""} moved to ${stage}`);
       setSelectedIds(new Set());
       onReload();

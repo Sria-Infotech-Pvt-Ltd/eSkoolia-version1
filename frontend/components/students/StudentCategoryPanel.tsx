@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { API_BASE_URL } from "@/lib/api";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -445,7 +446,7 @@ export function StudentCategoryPanel() {
       if (statusFilter === "attention") params.set("attention", "1");
 
       const token = typeof window !== "undefined" ? localStorage.getItem("school_erp_access_token") : "";
-      const response = await fetch(`/api/v1/students/categories/export/?${params.toString()}`, {
+      const response = await fetch(`${API_BASE_URL}/api/v1/students/categories/export/?${params.toString()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
 

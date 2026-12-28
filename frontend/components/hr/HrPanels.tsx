@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
@@ -3327,7 +3328,7 @@ export function HrStaffDirectoryPanel() {
 
   const loadLookups = async () => {
     const [roleResult, departmentResult, designationResult] = await Promise.allSettled([
-      apiGet<ApiList<Role>>("/api/v1/access-control/roles/"),
+      apiGet<ApiList<Role>>("/api/v1/access-control/roles/?page_size=1000"),
       apiGet<ApiList<Department>>("/api/v1/hr/departments/?is_active=true"),
       apiGet<ApiList<Designation>>("/api/v1/hr/designations/?is_active=true"),
     ]);
@@ -4373,7 +4374,7 @@ export function HrLeaveDefinePanel() {
   const loadStudents = async () => {
     setStudentLoading(true);
     try {
-      const studentData = await apiGet<ApiList<Student>>("/api/v1/students/students/");
+      const studentData = await apiGet<ApiList<Student>>("/api/v1/students/students/?page_size=10000");
       const items = listData(studentData);
       setStudentRows(items.filter((item) => item.is_active));
     } catch {
@@ -4388,14 +4389,14 @@ export function HrLeaveDefinePanel() {
       setLoading(true);
       setError("");
       const [defineDataResult, roleDataResult, leaveTypeDataResult] = await Promise.allSettled([
-        apiGet<ApiList<LeaveDefine>>("/api/v1/hr/leave-defines/"),
-        apiGet<ApiList<Role>>("/api/v1/access-control/roles/"),
+        apiGet<ApiList<LeaveDefine>>("/api/v1/hr/leave-defines/?page_size=1000"),
+        apiGet<ApiList<Role>>("/api/v1/access-control/roles/?page_size=1000"),
         apiGet<ApiList<LeaveType>>("/api/v1/hr/leave-types/?is_active=true"),
       ]);
 
       const [classDataResult, sectionDataResult] = await Promise.allSettled([
-        apiGet<ApiList<SchoolClassOption>>("/api/v1/core/classes/"),
-        apiGet<ApiList<SectionOption>>("/api/v1/core/sections/"),
+        apiGet<ApiList<SchoolClassOption>>("/api/v1/core/classes/?page_size=1000"),
+        apiGet<ApiList<SectionOption>>("/api/v1/core/sections/?page_size=1000"),
       ]);
 
       if (defineDataResult.status === "fulfilled") {
@@ -7151,8 +7152,8 @@ export function HrPayrollPanel() {
           </div>
           {(payslipLogoUrl || payslipSignatureUrl) ? (
             <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-              {payslipLogoUrl ? <img src={payslipLogoUrl} alt="School logo preview" style={{ maxHeight: 64, border: "1px solid var(--line)", borderRadius: 6, padding: 6, background: "#fff" }} /> : null}
-              {payslipSignatureUrl ? <img src={payslipSignatureUrl} alt="Signature preview" style={{ maxHeight: 48, border: "1px solid var(--line)", borderRadius: 6, padding: 6, background: "#fff" }} /> : null}
+              {payslipLogoUrl ? <AuthImage src={payslipLogoUrl} alt="School logo preview" style={{ maxHeight: 64, border: "1px solid var(--line)", borderRadius: 6, padding: 6, background: "#fff" }} /> : null}
+              {payslipSignatureUrl ? <AuthImage src={payslipSignatureUrl} alt="Signature preview" style={{ maxHeight: 48, border: "1px solid var(--line)", borderRadius: 6, padding: 6, background: "#fff" }} /> : null}
             </div>
           ) : null}
           <div style={{ marginTop: 10 }}>

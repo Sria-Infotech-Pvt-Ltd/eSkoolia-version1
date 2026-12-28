@@ -184,7 +184,7 @@ export function ComplaintPanel() {
       setLoading(true);
       setError("");
       const [complaintData, typeData, sourceData] = await Promise.all([
-        apiGet<ApiList<ComplaintRow>>(`/api/v1/admissions/complaints/`),
+        apiGet<ApiList<ComplaintRow>>(`/api/v1/admissions/complaints/?page_size=1000`),
         apiGet<ApiList<{ id: number; name: string }>>("/api/v1/admissions/complaint-types/?page_size=1000"),
         apiGet<ApiList<{ id: number; name: string }>>("/api/v1/admissions/complaint-sources/?page_size=1000"),
       ]);

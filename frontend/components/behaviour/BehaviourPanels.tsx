@@ -200,7 +200,7 @@ export function BehaviourIncidentPanel() {
   const load = async () => {
     try {
       setError("");
-      const data = await apiGet<ApiList<Incident>>("/api/v1/behaviour/incidents/");
+      const data = await apiGet<ApiList<Incident>>("/api/v1/behaviour/incidents/?page_size=1000");
       setRows(listData(data));
     } catch {
       setError("Unable to load incidents.");
@@ -340,9 +340,9 @@ export function BehaviourAssignIncidentPanel() {
       setError("");
       const [incidentData, classData, sectionData, yearData] = await Promise.all([
         apiGet<ApiList<Incident>>("/api/v1/behaviour/incidents/?active_status=true"),
-        apiGet<ApiList<ClassItem>>("/api/v1/core/classes/"),
-        apiGet<ApiList<SectionItem>>("/api/v1/core/sections/"),
-        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/"),
+        apiGet<ApiList<ClassItem>>("/api/v1/core/classes/?page_size=1000"),
+        apiGet<ApiList<SectionItem>>("/api/v1/core/sections/?page_size=1000"),
+        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000"),
       ]);
       setIncidents(listData(incidentData));
       setClasses(listData(classData));
@@ -612,9 +612,9 @@ function useBehaviourLookups() {
   useEffect(() => {
     const load = async () => {
       const [yearData, classData, sectionData] = await Promise.all([
-        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/"),
-        apiGet<ApiList<ClassItem>>("/api/v1/core/classes/"),
-        apiGet<ApiList<SectionItem>>("/api/v1/core/sections/"),
+        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000"),
+        apiGet<ApiList<ClassItem>>("/api/v1/core/classes/?page_size=1000"),
+        apiGet<ApiList<SectionItem>>("/api/v1/core/sections/?page_size=1000"),
       ]);
       setYears(listData(yearData));
       setClasses(listData(classData));

@@ -84,6 +84,9 @@ def process_gps_update(vehicle, latitude, longitude, speed=0, heading=0, accurac
     now = timezone.now()
     today = timezone.localdate()
 
+    # A vehicle has one live position. Older extra rows would make update_or_create fail.
+    newest = BusLocation.objects.filter(vehicle=vehicle).order_by("-timestamp", "-id").values_list("id", flat=True).first()
+    BusLocation.objects.filter(vehicle=vehicle).exclude(id=newest).delete()
     location, _created = BusLocation.objects.update_or_create(
         vehicle=vehicle,
         defaults={

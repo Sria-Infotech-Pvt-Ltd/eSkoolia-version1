@@ -1,5 +1,6 @@
 'use client';
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -2493,8 +2494,7 @@ export default function SuperAdminSchoolsPage() {
                         <td className="border-b border-[var(--bd)] py-3.5 pl-[18px] pr-3.5 align-middle">
                           <div className="flex min-w-[240px] items-center gap-2.5">
                             {logoSrc ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
+                              <AuthImage
                                 src={logoSrc}
                                 alt={`${school.name} logo`}
                                 className="h-[38px] w-[38px] flex-shrink-0 rounded-[10px] object-cover bg-[var(--bg-2)]"

@@ -20,6 +20,9 @@ from .models import (
 )
 
 
+from apps.core.school_scope import SameSchoolMixin  # noqa: E402
+
+
 class PincodeLookupQuerySerializer(serializers.Serializer):
     pincode = serializers.CharField()
 
@@ -198,7 +201,7 @@ class GuardianSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "created_at"]
 
 
-class StudentDocumentSerializer(serializers.ModelSerializer):
+class StudentDocumentSerializer(SameSchoolMixin, serializers.ModelSerializer):
     uploaded_by_name = serializers.CharField(source="uploaded_by.full_name", read_only=True)
     file_url = serializers.SerializerMethodField(read_only=True)
     
@@ -263,7 +266,7 @@ class StudentTransferHistorySerializer(serializers.ModelSerializer):
     class Meta:
         model = StudentTransferHistory
         fields = ["id", "student", "from_school", "to_school", "note", "created_at"]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "from_school", "created_at"]
 
     def validate(self, attrs):
         request = self.context.get("request")

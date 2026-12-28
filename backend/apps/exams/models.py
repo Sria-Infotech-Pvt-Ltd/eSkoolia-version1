@@ -308,11 +308,10 @@ class ExamRoutine(models.Model):
         if self.end_time <= self.start_time:
             raise ValidationError({"detail": "End time must be later than start time.", "conflict_type": "invalid_time"})
 
-        from apps.core.models import Holiday
+        from apps.attendance.holiday_utils import holidays_for
 
         holiday = (
-            Holiday.objects.filter(active_status=True)
-            .filter(Q(school_id=self.school_id) | Q(school_id__isnull=True))
+            holidays_for(self.school_id)
             .filter(date__lte=self.exam_date)
             .filter(Q(end_date__isnull=True, date__gte=self.exam_date) | Q(end_date__gte=self.exam_date))
             .order_by("date")

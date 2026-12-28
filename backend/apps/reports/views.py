@@ -294,7 +294,7 @@ class StudentAttendanceReportView(BaseReportAPIView):
             ),
             "class_name": getattr(getattr(item.student, "current_class", None), "name", ""),
             "section_name": getattr(getattr(item.student, "current_section", None), "name", ""),
-            "notes": item.note or "",
+            "notes": item.notes or "",
         }
 
 

@@ -253,10 +253,10 @@ export function StudentDisabledPanel() {
       setLoading(true);
       setError("");
       const [classData, sectionData, guardianData, categoryData, meData] = await Promise.all([
-        apiGet<ListApiResponse<SchoolClass>>("/api/v1/core/classes/"),
-        apiGet<ListApiResponse<Section>>("/api/v1/core/sections/"),
-        apiGet<ListApiResponse<Guardian>>("/api/v1/students/guardians/"),
-        apiGet<ListApiResponse<StudentCategory>>("/api/v1/students/categories/"),
+        apiGet<ListApiResponse<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
+        apiGet<ListApiResponse<Section>>("/api/v1/core/sections/?page_size=1000"),
+        apiGet<ListApiResponse<Guardian>>("/api/v1/students/guardians/?page_size=10000"),
+        apiGet<ListApiResponse<StudentCategory>>("/api/v1/students/categories/?page_size=10000"),
         apiGet<MePayload>("/api/v1/auth/me/"),
       ]);
       setClasses(extractListData(classData));
@@ -340,7 +340,7 @@ export function StudentDisabledPanel() {
       const fetchSections = async () => {
         try {
           setLoadingSections(true);
-          const payload = await apiGet<ListApiResponse<Section>>(`/api/v1/core/sections/?school_class=${classId}`);
+          const payload = await apiGet<ListApiResponse<Section>>(`/api/v1/core/sections/?school_class=${classId}&page_size=1000`);
           setSectionOptions(extractListData(payload));
         } catch {
           setSectionOptions(sections.filter((item) => String(item.school_class) === classId));

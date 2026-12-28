@@ -8,6 +8,9 @@ from .models import (
 )
 
 
+from .school_scope import SameSchoolMixin  # noqa: E402
+
+
 class AcademicYearSerializer(serializers.ModelSerializer):
     YEAR_NAME_REGEX = re.compile(r"^\d{4}-\d{4}$")
     MIN_DURATION_DAYS = 270  # ~9 months
@@ -455,7 +458,7 @@ class ClassPeriodSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "created_at", "updated_at"]
 
 
-class LevelScheduleConfigSerializer(serializers.ModelSerializer):
+class LevelScheduleConfigSerializer(SameSchoolMixin, serializers.ModelSerializer):
     class Meta:
         model = LevelScheduleConfig
         fields = [
@@ -623,7 +626,7 @@ class SupplierSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "created_at", "updated_at"]
 
 
-class ItemSerializer(serializers.ModelSerializer):
+class ItemSerializer(SameSchoolMixin, serializers.ModelSerializer):
     category_title = serializers.CharField(source="category.title", read_only=True)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
 
@@ -674,7 +677,7 @@ class ItemReceiveSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ItemIssueSerializer(serializers.ModelSerializer):
+class ItemIssueSerializer(SameSchoolMixin, serializers.ModelSerializer):
     store_title = serializers.CharField(source="store.title", read_only=True)
     issued_by_name = serializers.CharField(source="issued_by.first_name", read_only=True)
 
@@ -714,7 +717,7 @@ class ItemSellSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "created_at", "updated_at"]
 
 
-class HolidaySerializer(serializers.ModelSerializer):
+class HolidaySerializer(SameSchoolMixin, serializers.ModelSerializer):
     type_label = serializers.SerializerMethodField()
     duration_days = serializers.SerializerMethodField()
 

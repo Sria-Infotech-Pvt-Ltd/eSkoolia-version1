@@ -79,7 +79,6 @@ export default function StatsRow({ stats }: StatsRowProps) {
         <div className="font-serif text-[36px] font-medium text-zinc-900 mb-1 leading-none">
           {stats.subjects}
         </div>
-        <p className="text-[12px] text-green-600 font-medium">+3 added this term</p>
       </div>
     </div>
   );

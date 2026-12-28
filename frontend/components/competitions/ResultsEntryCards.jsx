@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AIReviewPanel from './AIReviewPanel';
+import { inspireHubStore } from './inspireHubStore';
 
 /**
  * ResultsEntryCards — the centerpiece composer.
@@ -1407,14 +1408,10 @@ function EncourageSection({ results, allStudents, onChange, competition }) {
   // Find students who have NEVER been in a competition this academic year.
   const inactive = React.useMemo(() => {
     if (!Array.isArray(allStudents) || allStudents.length === 0) return [];
-    let activeIds = new Set();
-    try {
-      const raw = localStorage.getItem('inspirehub:competitions:v1');
-      if (raw) {
+    const activeIds = new Set();
         const yearStart = new Date(); yearStart.setMonth(3, 1); // Apr 1 (Indian academic year start)
         if (yearStart > new Date()) yearStart.setFullYear(yearStart.getFullYear() - 1);
-        const list = JSON.parse(raw);
-        (list || []).forEach((c) => {
+        inspireHubStore.list().forEach((c) => {
           const d = c.date ? new Date(c.date) : null;
           if (d && d >= yearStart) {
             (c.results || []).forEach((r) => {
@@ -1422,8 +1419,6 @@ function EncourageSection({ results, allStudents, onChange, competition }) {
             });
           }
         });
-      }
-    } catch (e) { /* localStorage may be blocked */ }
     // Also count current-event participants
     results.forEach((r) => { if (r.position && r.position !== 'Not Participated') activeIds.add(r.student_id); });
     return allStudents.filter((s) => !activeIds.has(s.id));

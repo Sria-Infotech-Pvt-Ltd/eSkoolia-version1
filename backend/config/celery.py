@@ -12,6 +12,7 @@ app.autodiscover_tasks()
 # Defined here (not in settings) so crontab is only imported by the Celery
 # worker/beat process, never by daphne/Django at ASGI startup time.
 app.conf.beat_schedule = {
+    "daily-greetings": {"task": "communication.send_daily_greetings", "schedule": crontab(hour=8, minute=15)},
     # Run every morning at 8:00 AM (server local time)
     "admissions-morning-followup-digest": {
         "task": "admissions.send_followup_reminders",

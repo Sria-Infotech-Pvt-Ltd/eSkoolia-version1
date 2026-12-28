@@ -152,7 +152,7 @@ export function FinanceChartAccountsPanel() {
 
   const load = async () => {
     try {
-      const data = await apiGet<ApiList<ChartAccount>>("/api/v1/finance/chart-of-accounts/");
+      const data = await apiGet<ApiList<ChartAccount>>("/api/v1/finance/chart-of-accounts/?page_size=1000");
       setRows(listData(data));
       setError("");
     } catch {
@@ -264,7 +264,7 @@ export function FinanceBankAccountsPanel() {
 
   const load = async () => {
     try {
-      const data = await apiGet<ApiList<BankAccount>>("/api/v1/finance/bank-accounts/");
+      const data = await apiGet<ApiList<BankAccount>>("/api/v1/finance/bank-accounts/?page_size=1000");
       setRows(listData(data));
       setError("");
     } catch {
@@ -417,7 +417,7 @@ export function FinanceLedgerPanel() {
       const [entryData, accountData, yearData, summaryData, trialData] = await Promise.all([
         apiGet<ApiList<LedgerEntry>>(`/api/v1/finance/ledger-entries/${query}`),
         apiGet<ApiList<ChartAccount>>("/api/v1/finance/chart-of-accounts/?is_active=true"),
-        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/"),
+        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000"),
         apiGet<LedgerSummary>(`/api/v1/finance/ledger-entries/summary/${query}`),
         apiGet<TrialBalance>(`/api/v1/finance/ledger-entries/trial-balance/${query}`),
       ]);
@@ -589,7 +589,7 @@ export function FinanceFundTransferPanel() {
   const load = async () => {
     try {
       const [transferData, bankData] = await Promise.all([
-        apiGet<ApiList<FundTransfer>>("/api/v1/finance/fund-transfers/"),
+        apiGet<ApiList<FundTransfer>>("/api/v1/finance/fund-transfers/?page_size=1000"),
         apiGet<ApiList<BankAccount>>("/api/v1/finance/bank-accounts/?is_active=true"),
       ]);
       setRows(listData(transferData));

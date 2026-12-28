@@ -20,54 +20,6 @@ const CAT_CONFIG: Record<PolicyCategory, { label: string; desc: string; Icon: Re
   system:         { label: 'System',         desc: 'Infrastructure, backups & tenancy switches',     Icon: Settings, iconBgCls: 'bg-emerald-50', iconColorCls: 'text-emerald-600'},
 };
 
-// -- Demo data -------------------------------------------------------------
-const DEMO_GROUPS: PolicyGroup[] = [
-  {
-    category: 'security',
-    label: 'Security',
-    description: 'Authentication, session & access controls',
-    policies: [
-      { id: 'p1', key: 'password.min_length',    category: 'security',       description: 'Minimum password length for super-admin and platform accounts.', value: 10,   value_type: 'number',  is_toggle: false, is_overridable: false, default_value: 10,    updated_by: 'system' },
-      { id: 'p2', key: 'session.timeout_minutes',category: 'security',       description: 'Session timeout before re-authentication is required.',          value: 30,   value_type: 'number',  is_toggle: false, is_overridable: false, default_value: 30,    updated_by: 'system' },
-      { id: 'p3', key: 'mfa.required',           category: 'security',       description: 'Require MFA for super-admin accounts.',                          value: true, value_type: 'boolean', is_toggle: true,  is_overridable: false, default_value: true,  updated_by: 'system' },
-    ],
-  },
-  {
-    category: 'data_isolation',
-    label: 'Data Isolation',
-    description: 'Tenancy boundaries & audit retention',
-    policies: [
-      { id: 'p4', key: 'tenant.public_schema_only',category: 'data_isolation', description: 'Super-admin APIs are restricted to the public schema.', value: true, value_type: 'boolean', is_toggle: true,  is_overridable: false, default_value: true, updated_by: 'system' },
-      { id: 'p5', key: 'audit.retention_days',     category: 'data_isolation', description: 'Audit log retention window in days.',                   value: 365, value_type: 'number',  is_toggle: false, is_overridable: false, default_value: 365,  updated_by: 'system' },
-    ],
-  },
-  {
-    category: 'billing',
-    label: 'Billing',
-    description: 'GST rates & invoice payment terms',
-    policies: [
-      { id: 'p6', key: 'gst.rate_percent',          category: 'billing', description: 'Default GST rate used for billing calculations.', value: 18, value_type: 'number', is_toggle: false, is_overridable: true, default_value: 18, updated_by: 'system' },
-      { id: 'p7', key: 'invoice.payment_terms_days',category: 'billing', description: 'Payment due window for issued invoices.',         value: 15, value_type: 'number', is_toggle: false, is_overridable: true, default_value: 15, updated_by: 'system' },
-    ],
-  },
-  {
-    category: 'system',
-    label: 'System',
-    description: 'Infrastructure, backups & tenancy switches',
-    policies: [
-      { id: 'p8', key: 'backup.retention_days',  category: 'system', description: 'Daily backup retention window.',                               value: 30,    value_type: 'number',  is_toggle: false, is_overridable: true,  default_value: 30,    updated_by: 'system' },
-      { id: 'p9', key: 'multi_tenancy.enabled',  category: 'system', description: 'Controls whether schema-based multi-tenancy is enabled.',     value: false, value_type: 'boolean', is_toggle: true,  is_overridable: false, default_value: false, updated_by: 'system' },
-    ],
-  },
-];
-
-const DEMO_SETTINGS: Record<string, Record<string, unknown>> = {
-  system:        { name: 'eSkoolia Platform', version: '1.0.0', environment: 'production', multi_tenancy_enabled: false, timezone: 'Asia/Kolkata' },
-  notification:  { email_enabled: true,  sms_enabled: false, push_enabled: true,  webhook_enabled: true  },
-  integrations:  { google_sso: true, microsoft_sso: true, saml_enabled: false, ldap_enabled: false },
-  storage:       { provider: 's3', bucket: 'eskoolia-prod', cdn_enabled: true,  max_file_size_mb: 100 },
-  api:           { rate_limiting: true, api_versioning: 'v1', api_documentation_url: '/api/docs/', swagger_ui_enabled: true },
-};
 
 // -- Toggle ----------------------------------------------------------------
 function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {
@@ -192,8 +144,8 @@ export default function SuperAdminPoliciesPage() {
       setSettings(s);
       setUseLiveData(true);
     } catch {
-      setGroups(DEMO_GROUPS);
-      setSettings(DEMO_SETTINGS);
+      setGroups([]);
+      setSettings({});
       setUseLiveData(false);
     } finally {
       setLoading(false);
@@ -266,9 +218,9 @@ export default function SuperAdminPoliciesPage() {
           <p className="mt-1 text-sm text-[var(--ink-3)]">Platform-wide configuration and feature controls</p>
         </div>
         <div className="flex items-center gap-2">
-          {!useLiveData && (
+          {!loading && !useLiveData && (
             <span className="rounded-full border border-[#FDE68A] bg-[var(--warn-soft)] px-2.5 py-1 text-[11px] font-[550] text-[#92400E]">
-              Demo data
+              Could not load from the server
             </span>
           )}
           <button

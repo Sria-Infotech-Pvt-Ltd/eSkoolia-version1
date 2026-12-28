@@ -142,7 +142,7 @@ export function LibraryCategoriesPanel() {
   const load = async () => {
     try {
       setError("");
-      const data = await apiGet<ApiList<BookCategory>>("/api/v1/library/categories/");
+      const data = await apiGet<ApiList<BookCategory>>("/api/v1/library/categories/?page_size=1000");
       setRows(listData(data));
     } catch {
       setError("Unable to load categories.");
@@ -272,7 +272,7 @@ export function LibraryBooksPanel() {
     try {
       setError("");
       const [bookData, categoryData] = await Promise.all([
-        apiGet<ApiList<Book>>("/api/v1/library/books/"),
+        apiGet<ApiList<Book>>("/api/v1/library/books/?page_size=1000"),
         apiGet<ApiList<BookCategory>>("/api/v1/library/categories/?is_active=true"),
       ]);
       setRows(listData(bookData));
@@ -450,7 +450,7 @@ export function LibraryMembersPanel() {
     try {
       setError("");
       const [memberData, studentData, staffData] = await Promise.all([
-        apiGet<ApiList<LibraryMember>>("/api/v1/library/members/"),
+        apiGet<ApiList<LibraryMember>>("/api/v1/library/members/?page_size=1000"),
         apiGet<ApiList<Student>>("/api/v1/students/students/?is_active=true"),
         apiGet<ApiList<Staff>>("/api/v1/hr/staff/?status=active"),
       ]);
@@ -671,11 +671,11 @@ export function LibraryIssuesPanel() {
     try {
       setError("");
       const [bookData, memberData, studentData, staffData, issueData] = await Promise.all([
-        apiGet<ApiList<Book>>("/api/v1/library/books/"),
+        apiGet<ApiList<Book>>("/api/v1/library/books/?page_size=1000"),
         apiGet<ApiList<LibraryMember>>("/api/v1/library/members/?is_active=true"),
         apiGet<ApiList<Student>>("/api/v1/students/students/?is_active=true"),
         apiGet<ApiList<Staff>>("/api/v1/hr/staff/?status=active"),
-        apiGet<ApiList<BookIssue>>("/api/v1/library/issues/"),
+        apiGet<ApiList<BookIssue>>("/api/v1/library/issues/?page_size=1000"),
       ]);
       setBooks(listData(bookData));
       setMembers(listData(memberData));

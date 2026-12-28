@@ -1,7 +1,8 @@
 "use client";
+import { AuthImage } from "@/components/shared/AuthImage";
 import React, { useState, useEffect, useRef } from "react";
 import { useDocumentBranding } from "@/hooks/useDocumentBranding";
-import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { apiRequestWithRefreshResponse, apiRequestWithRefresh } from "@/lib/api-auth";
 
 const DEFAULT_DECLARATION = `I, the undersigned parent / legal guardian of {studentName}, hereby confirm that all information provided in this admission form is accurate and complete to the best of my knowledge. I consent to the school collecting, storing, and using the student's personal data exclusively for educational, administrative, and legally mandated purposes in accordance with the Digital Personal Data Protection Act, 2023. I understand that any withdrawal of consent must be submitted in writing to the school administration.`;
 
@@ -127,7 +128,7 @@ export function ConsentForm({ onClose, student, openWithSettings, onOcrApply, in
   // Basic school name/phone/email for filenames and share-message text
   // (separate from the header image — those are plain-text-only contexts).
   useEffect(() => {
-    apiRequestWithRefresh<{ name?: string; phone?: string; email?: string }>('/api/tenancy/my-school-info/')
+    apiRequestWithRefresh<{ name?: string; phone?: string; email?: string }>('/api/v1/tenancy/my-school-info/')
       .then((d) => setSchoolBasicInfo({ name: d.name || 'School', phone: d.phone || '', email: d.email || '' }))
       .catch(() => {});
   }, []);
@@ -275,10 +276,9 @@ export function ConsentForm({ onClose, student, openWithSettings, onOcrApply, in
       formData.append('title', `Signed Consent Form — ${student.firstName} ${student.lastName}`);
       formData.append('file', file);
 
-      const res = await fetch('/api/students/documents/upload_document/', {
+      const res = await apiRequestWithRefreshResponse('/api/v1/students/documents/upload_document/', {
         method: 'POST',
         body: formData,
-        credentials: 'include',
       });
 
       if (!res.ok) {
@@ -960,7 +960,7 @@ ${digitalMode ? '' : '<script>window.onload = function(){ window.print(); }</scr
             <h3 className="cf-section-heading" style={{ color: accentColor, borderColor: accentColor + '33' }}>1. Student Identity</h3>
             <div className="cf-detail-grid">
               {student.photo ? (
-                <img src={student.photo} alt="Student photo" className="cf-student-photo" />
+                <AuthImage src={student.photo} alt="Student photo" className="cf-student-photo" />
               ) : (
                 <div className="cf-photo-placeholder">Photo</div>
               )}

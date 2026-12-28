@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { Bell, ChevronRight } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { getAccessToken } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/api';
 
@@ -89,9 +88,6 @@ export function NotificationsInbox() {
           </div>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-1)' }}>Notifications</span>
         </div>
-        <Link href="/notifications" style={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 11, color: 'var(--pu)', textDecoration: 'none' }}>
-          View all <ChevronRight size={11} />
-        </Link>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>

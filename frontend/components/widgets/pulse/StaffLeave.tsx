@@ -11,15 +11,10 @@ interface LeaveEntry {
   substituteName?: string;
 }
 
-const MOCK: LeaveEntry[] = [
-  { staffId: '1', name: 'Mrs. Kavitha R.', role: 'Math Teacher', classCovered: 'Class 9A', substituteAssigned: true, substituteName: 'Mr. Ramesh' },
-  { staffId: '2', name: 'Mr. Anand K.', role: 'Science Teacher', classCovered: 'Class 7B', substituteAssigned: false },
-];
-
 const LS_KEY = 'eskoolia_staff_leave';
 
 function loadLS(): LeaveEntry[] {
-  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(d) && d.length ? d : MOCK; } catch { return MOCK; }
+  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(d) ? d : []; } catch { return []; }
 }
 function saveLS(d: LeaveEntry[]) { try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch {} }
 

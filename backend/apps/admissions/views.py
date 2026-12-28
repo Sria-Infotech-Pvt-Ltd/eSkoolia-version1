@@ -84,6 +84,9 @@ class AdminSetupPagination(ApiPageNumberPagination):
         return max(5, min(50, requested))
 
 
+from apps.access_control.permission_classes import CodeByMethod  # noqa: E402
+
+
 class AdminSectionRBACMixin:
     permission_codes = {}
 
@@ -360,6 +363,12 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         "update": "admin_section.admission_query.edit",
         "partial_update": "admin_section.admission_query.edit",
         "destroy": "admin_section.admission_query.delete",
+        "action_call": "admin_section.admission_query.edit",
+        "action_whatsapp": "admin_section.admission_query.edit",
+        "action_sms": "admin_section.admission_query.edit",
+        "action_email": "admin_section.admission_query.edit",
+        "merge": "admin_section.admission_query.edit",
+        "add_followup": "admin_section.admission_query.edit",
     }
 
     def get_queryset(self):
@@ -532,8 +541,9 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         inquiry = self._get_school_inquiry(pk)
         subject = request.data.get("subject", "")
         body = request.data.get("body", "")
-        if inquiry.email:
-            send_mail(subject=subject, message=body, from_email=None, recipient_list=[inquiry.email])
+        if not inquiry.email:
+            return Response({"success": False, "message": "This enquiry has no email address."}, status=status.HTTP_400_BAD_REQUEST)
+        send_mail(subject=subject, message=body, from_email=None, recipient_list=[inquiry.email])
         self._log_contact(inquiry, "email", body=body, subject=subject)
         return Response({"success": True, "message": "Email sent."}, status=status.HTTP_200_OK)
 
@@ -820,9 +830,13 @@ class VisitorBookEntryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
 
 
 class ComplaintTypeListView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.complaint.view"
+    write_code = ("admin_section.complaint.add", "admin_section.complaint.edit")
 
-    def get(self, request):
+    def get(self, request, pk=None):
+        if pk is not None:
+            return Response(ComplaintTypeSerializer(self._get_object(request, pk)).data)
         user = request.user
         qs = ComplaintType.objects.filter(is_active=True).select_related("school")
 
@@ -863,9 +877,13 @@ class ComplaintTypeListView(APIView):
 
 
 class ComplaintSourceListView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.complaint.view"
+    write_code = ("admin_section.complaint.add", "admin_section.complaint.edit")
 
-    def get(self, request):
+    def get(self, request, pk=None):
+        if pk is not None:
+            return Response(ComplaintSourceSerializer(self._get_object(request, pk)).data)
         user = request.user
         qs = ComplaintSource.objects.filter(is_active=True).select_related("school")
 
@@ -906,7 +924,9 @@ class ComplaintSourceListView(APIView):
 
 
 class StaffLookupListView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("admin_section.admission_query.view", "admin_section.complaint.view")
+    write_code = None
 
     def get(self, request):
         from apps.users.models import User
@@ -1616,7 +1636,9 @@ class PipelineViewSet(viewsets.ReadOnlyModelViewSet):
     GET  /api/v1/admissions/pipeline/{id}/ – stage detail
     """
     serializer_class = PipelineStageSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.admission_query.view"
+    write_code = "admin_section.admission_query.edit"
 
     def get_queryset(self):
         user = self.request.user
@@ -1644,7 +1666,9 @@ class BulkJobViewSet(viewsets.GenericViewSet,
     GET  /api/v1/admissions/bulk/{id}/ – check status
     """
     serializer_class = BulkJobSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.admission_query.view"
+    write_code = "admin_section.admission_query.edit"
 
     def get_queryset(self):
         user = self.request.user
@@ -1694,7 +1718,9 @@ class AIGenerateView(APIView):
     Input:  {lead_id, template_id, tone_preferences?}
     Output: {variant_a, variant_b, prompt_used}
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.admission_query.view"
+    write_code = "admin_section.admission_query.edit"
 
     def post(self, request):
         from apps.admissions.providers import AIMessageService
@@ -1738,7 +1764,9 @@ class ConsentLogView(APIView):
     POST /api/v1/admissions/consent/
     Body: {lead_id, channel, consent_given}
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.admission_query.view"
+    write_code = "admin_section.admission_query.edit"
 
     def post(self, request):
         serializer = ConsentLogSerializer(data=request.data)
@@ -1777,7 +1805,9 @@ class AnalyticsOverviewView(APIView):
     GET /api/v1/admissions/analytics/overview/?period=month|quarter|year|all
     Returns full conversion metrics, monthly trend, counsellor leaderboard, channel breakdown.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "admin_section.admission_query.view"
+    write_code = "admin_section.admission_query.edit"
 
     def get(self, request):
         from django.db.models import Count, Q

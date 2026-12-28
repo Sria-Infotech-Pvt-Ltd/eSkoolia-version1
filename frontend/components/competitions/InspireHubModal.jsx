@@ -12,7 +12,7 @@ import { inspireHubStore } from './inspireHubStore';
 /**
  * InspireHubModal — tabbed canvas with full draft/CRUD lifecycle.
  *  Tabs: Compose · History · Dashboard
- *  Auto-saves to localStorage; explicit Save & Exit / Finalise / Delete.
+ *  Auto-saves to the server; explicit Save & Exit / Finalise / Delete.
  *  Bottom progress bar reflects real workflow completion.
  */
 export default function InspireHubModal({ isOpen, onClose, students = [], houses = [], clubs = [], schoolId }) {
@@ -24,6 +24,8 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
   const [aiBusy, setAiBusy] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmNav, setConfirmNav] = useState(null); // { target, kind: 'tab'|'back'|'forward' }
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -48,6 +50,11 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
       setConfirmClose(false);
       setConfirmNav(null);
       setConfirmDelete(false);
+      setProblem('');
+      setLoading(true);
+      inspireHubStore.load()
+        .catch((e) => setProblem(`Could not load the events. ${e?.message || ''}`))
+        .finally(() => setLoading(false));
     }
     wasOpen.current = isOpen;
   }, [isOpen]);
@@ -68,7 +75,24 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, history, histIdx, dirty, competition]);
 
-  useEffect(() => { if (competition) setDirty(true); }, [results, competition]);
+  const latest = useRef(results);
+  latest.current = results;
+  function editResults(next) { setResults(next); if (competition) setDirty(true); }
+
+  // Saves the open event. Returns the saved record, or null after showing why it failed.
+  async function persist(how = 'saveDraft') {
+    const sent = results;
+    try {
+      const saved = await inspireHubStore[how]({ ...competition, results: sent });
+      setProblem('');
+      setSavedAt(new Date());
+      if (latest.current === sent) setDirty(false);
+      return saved;
+    } catch (e) {
+      setProblem(`Not saved. ${e?.message || 'Check the connection and try again.'}`);
+      return null;
+    }
+  }
 
   useEffect(() => {
     const id = competition?.id || null;
@@ -81,11 +105,9 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
   useEffect(() => {
     if (!competition || !dirty) return;
     clearTimeout(autoSaveTimer.current);
-    autoSaveTimer.current = setTimeout(() => {
-      const saved = inspireHubStore.saveDraft({ ...competition, results });
-      setCompetition(saved);
-      setSavedAt(new Date());
-      setDirty(false);
+    autoSaveTimer.current = setTimeout(async () => {
+      const saved = await persist();
+      if (saved) setCompetition((c) => (c && c.id === saved.id ? saved : c));
     }, 1500);
     return () => clearTimeout(autoSaveTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,10 +157,12 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
   }
 
   // Outcomes from the nav-confirm dialog
-  function navSaveAndContinue() {
+  async function navSaveAndContinue() {
+    clearTimeout(autoSaveTimer.current);
     if (competition) {
-      const saved = inspireHubStore.saveDraft({ ...competition, results });
-      setCompetition(saved); setSavedAt(new Date());
+      const saved = await persist();
+      if (!saved) { setConfirmNav(null); return; }
+      setCompetition(saved);
     }
     setDirty(false);
     const nav = confirmNav; setConfirmNav(null);
@@ -162,11 +186,11 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
     if ((dirty && competition) || hasUnsavedNewCompose) { setConfirmClose(true); return; }
     onClose?.();
   }
-  function saveAndExit() {
+  async function saveAndExit() {
     clearTimeout(autoSaveTimer.current);
     if (competition) {
-      const saved = inspireHubStore.saveDraft({ ...competition, results });
-      setSavedAt(new Date());
+      const saved = await persist();
+      if (!saved) { setConfirmClose(false); return; }
       setCompetition(saved);
     }
     setDirty(false); setConfirmClose(false);
@@ -180,10 +204,12 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
     setCompetition(null); setResults([]);
     onClose?.();
   }
-  function finalizeNow() {
+  async function finalizeNow() {
     if (!competition) return;
-    const finalised = inspireHubStore.finalize({ ...competition, results });
-    setCompetition(finalised); setSavedAt(new Date()); setDirty(false);
+    clearTimeout(autoSaveTimer.current);
+    const finalised = await persist('finalize');
+    if (!finalised) return;
+    setCompetition(finalised); setDirty(false);
     // Bring the teacher back to the Dashboard to admire what they just published.
     commitTab('dashboard');
     // Clear the working copy so reopening the modal is clean too.
@@ -193,9 +219,11 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
     if (!competition?.id) return;
     setConfirmDelete(true);
   }
-  function reallyDelete() {
+  async function reallyDelete() {
+    clearTimeout(autoSaveTimer.current);
     if (!competition?.id) { setConfirmDelete(false); return; }
-    inspireHubStore.remove(competition.id);
+    try { await inspireHubStore.remove(competition.id); }
+    catch (e) { setConfirmDelete(false); setProblem(`Not deleted. ${e?.message || ''}`); return; }
     setCompetition(null); setResults([]); setDirty(false); setConfirmDelete(false);
     // After deleting, take the teacher to the Dashboard (not History) — clean canvas.
     commitTab('dashboard');
@@ -322,16 +350,20 @@ export default function InspireHubModal({ isOpen, onClose, students = [], houses
         </header>
 
         <div ref={bodyRef} className="flex-1 overflow-y-auto bg-slate-50/40">
+          {problem && (
+            <p role="alert" className="mx-5 md:mx-7 mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-[12.5px] font-semibold text-rose-800">{problem}</p>
+          )}
+          {loading && <p className="px-5 md:px-7 pt-4 text-[12.5px] text-slate-500">Loading events…</p>}
           {tab === 'compose' && (
             <div className="px-5 md:px-7 py-5 space-y-5">
-              <CompetitionForm schoolId={schoolId} value={competition} houses={houses} students={students} onSaved={(c) => setCompetition(c)} />
+              <CompetitionForm schoolId={schoolId} value={competition} houses={houses} students={students} onSaved={(c) => { setCompetition(c); if (c) setSavedAt(new Date()); }} />
               {!competition && <EmptyHero onSeeHistory={() => setTab('history')} />}
               {competition && (
                 <>
-                  <ResultsEntryCards competition={competition} students={students} results={results} onChange={setResults} onAiBusyChange={setAiBusy} />
+                  <ResultsEntryCards competition={competition} students={students} results={results} onChange={editResults} onAiBusyChange={setAiBusy} />
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <div className="lg:col-span-2"><MiniDashboard results={results} houses={houses} /></div>
-                    <div className="lg:col-span-1"><ExportControls competition={competition} results={results} /></div>
+                    <div className="lg:col-span-1"><ExportControls competition={competition} results={results} onSave={async () => { clearTimeout(autoSaveTimer.current); const saved = await persist(); if (saved) setCompetition(saved); return !!saved; }} /></div>
                   </div>
                 </>
               )}

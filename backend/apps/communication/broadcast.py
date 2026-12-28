@@ -4,13 +4,11 @@ Kept separate from views.py/tasks.py so both the synchronous (immediate
 send) and Celery (scheduled send) paths call the exact same logic.
 """
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.mail import send_mail
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import BroadcastMessage, CommunicationNotification, EmailMessageLog, EmailSmsLog
+from .models import BroadcastMessage, CommunicationNotification, CommunicationPreference, EmailSmsLog
 
 
 def resolve_recipient_user_ids(school, audience_type, class_ids):
@@ -94,28 +92,13 @@ def dispatch_broadcast(broadcast_id):
         CommunicationNotification.objects.bulk_create(notifications)
 
         if "email" in broadcast.channels:
-            from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or getattr(settings, "EMAIL_HOST_USER", "")
+            from .school_mail import mail_address
+
+            no_email = set(CommunicationPreference.objects.filter(Q(allow_email=False) | Q(mute_all=True), user__in=recipients).values_list("user_id", flat=True))
             for user in recipients:
-                if not user.email:
-                    continue
-                log = EmailMessageLog.objects.create(
-                    school=broadcast.school,
-                    created_by=broadcast.created_by,
-                    recipient=user,
-                    to_email=user.email,
-                    subject=title,
-                    body=broadcast.message,
-                    status=EmailMessageLog.STATUS_QUEUED,
-                )
-                try:
-                    send_mail(subject=title, message=broadcast.message, from_email=from_email,
-                               recipient_list=[user.email], fail_silently=False)
-                    log.status = EmailMessageLog.STATUS_SENT
-                    log.sent_at = timezone.now()
-                except Exception as exc:
-                    log.status = EmailMessageLog.STATUS_FAILED
-                    log.error_message = str(exc)[:500]
-                log.save()
+                if user.email and user.pk not in no_email:
+                    mail_address(broadcast.school, user.email, title, broadcast.message, event="broadcast", user=user,
+                                 created_by=broadcast.created_by, dedupe_key=f"broadcast:{broadcast.pk}")
 
         if "sms" in broadcast.channels:
             # No SMS provider is wired up for general broadcast — log intent

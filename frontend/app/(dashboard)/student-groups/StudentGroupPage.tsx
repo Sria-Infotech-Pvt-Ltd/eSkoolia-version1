@@ -229,7 +229,6 @@ export default function StudentGroupPage() {
   const [toastOn,  setToastOn] = useState(false)
   const toastTmr = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const scrollPosRef = useRef<number>(0)
-  const didSeedDefaults = useRef(false)
   const filterJumpReady = useRef(false)
   const houseListRef = useRef<HTMLDivElement | null>(null)
   const clubListRef = useRef<HTMLDivElement | null>(null)
@@ -282,13 +281,6 @@ export default function StudentGroupPage() {
       if (pathname.startsWith('/api/student-groups/') && method === 'PATCH') {
         if (obj.bgColor !== undefined && obj.bg_color === undefined) obj.bg_color = obj.bgColor
         delete obj.bgColor
-      }
-
-      if (pathname === '/api/student-groups/bulk-assign' && method === 'POST') {
-        if (obj.studentIds !== undefined && obj.student_ids === undefined) obj.student_ids = obj.studentIds
-        if (obj.groupId !== undefined && obj.group_id === undefined) obj.group_id = obj.groupId
-        delete obj.studentIds
-        delete obj.groupId
       }
 
       return obj
@@ -364,7 +356,7 @@ export default function StudentGroupPage() {
   const loadAll = useCallback(async () => {
     // Load groups + stats first — fast, small payloads. Show the page immediately.
     const [g, st] = await Promise.all([
-      apiFetch('/api/student-groups').then(r => r.json()),
+      apiFetch('/api/student-groups?page_size=1000').then(r => r.json()),
       apiFetch('/api/student-groups/stats').then(r => r.json()),
     ])
     setGroups(asList<any>(g).map(normalizeGroup))
@@ -379,7 +371,7 @@ export default function StudentGroupPage() {
 
   const rGroups = async () => {
     const [g, st] = await Promise.all([
-      apiFetch('/api/student-groups').then(r => r.json()),
+      apiFetch('/api/student-groups?page_size=1000').then(r => r.json()),
       apiFetch('/api/student-groups/stats').then(r => r.json()),
     ])
     setGroups(asList<any>(g).map(normalizeGroup))
@@ -393,36 +385,29 @@ export default function StudentGroupPage() {
 
   useEffect(() => { void loadAll() }, [loadAll])
 
-  useEffect(() => {
-    if (loading || didSeedDefaults.current) return
-    didSeedDefaults.current = true
+  const addDefaultGroups = async () => {
+    const keyOf = (t: GroupType, n: string) => `${t}:${n.trim().toLowerCase()}`
+    const existing = new Set(groups.map(g => keyOf(g.type, g.name)))
+    const missing = [...DEFAULT_HOUSES, ...DEFAULT_CLUBS].filter(g => !existing.has(keyOf(g.type, g.name)))
+    if (!missing.length) return
 
-    const run = async () => {
-      const keyOf = (t: GroupType, n: string) => `${t}:${n.trim().toLowerCase()}`
-      const existing = new Set(groups.map(g => keyOf(g.type, g.name)))
-      const missing = [...DEFAULT_HOUSES, ...DEFAULT_CLUBS].filter(g => !existing.has(keyOf(g.type, g.name)))
-      if (!missing.length) return
-
-      let created = 0
-      for (const g of missing) {
-        try {
-          await apiFetch('/api/student-groups', { method:'POST', body: JSON.stringify(g) })
-          created += 1
-        } catch (e) {
-          const msg = e instanceof Error ? e.message.toLowerCase() : ''
-          if (!(msg.includes('duplicate') || msg.includes('unique') || msg.includes('already'))) {
-            // non-duplicate errors are ignored here to avoid blocking page usage
-          }
+    let created = 0
+    for (const g of missing) {
+      try {
+        await apiFetch('/api/student-groups', { method:'POST', body: JSON.stringify(g) })
+        created += 1
+      } catch (e) {
+        const msg = e instanceof Error ? e.message.toLowerCase() : ''
+        if (!(msg.includes('duplicate') || msg.includes('unique') || msg.includes('already'))) {
+          // non-duplicate errors are ignored here to avoid blocking page usage
         }
       }
-      if (created > 0) {
-        await rGroups()
-        showToast(`Added ${created} default groups`)
-      }
     }
-
-    void run()
-  }, [loading, groups, apiFetch])
+    if (created > 0) {
+      await rGroups()
+      showToast(`Added ${created} default groups`)
+    }
+  }
 
   useEffect(() => {
     if (!swOpen) return
@@ -650,10 +635,16 @@ export default function StudentGroupPage() {
     const ids = Array.from(sel[groupId]||[])
     if (!ids.length) return
     setBulkSaving(groupId)
-    await apiFetch('/api/student-groups/bulk-assign', {
-      method:'POST',
-      body: JSON.stringify({ studentIds: ids, groupId: targetGroupId }),
-    })
+    try {
+      await apiFetch('/api/student-groups/bulk-assign', {
+        method:'POST',
+        body: JSON.stringify({ studentIds: ids, groupId: targetGroupId }),
+      })
+    } catch {
+      showToast('Save failed - please try again')
+      setBulkSaving(null)
+      return
+    }
     const g = groups.find(x=>x.id===targetGroupId)
     clearSel(groupId)
     await Promise.all([rGroups(), rStudents()])
@@ -808,6 +799,7 @@ export default function StudentGroupPage() {
               by random shuffle, alphabetical order, class rotation, or gender balance. One click, done.
             </div>
           </div>
+          {!loading && groups.length===0 && <button className="btn-new" onClick={()=>{void addDefaultGroups()}}>Add usual houses and clubs</button>}
           <button className="btn-new" onClick={()=>{setEditTgt(null);setAGOpen(true)}}>
             <Ico.Plus /> Add Group
           </button>

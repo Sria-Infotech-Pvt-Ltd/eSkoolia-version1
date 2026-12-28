@@ -2,7 +2,7 @@ from datetime import date as date_cls, timedelta
 
 from django.db.models import Q
 
-from apps.attendance.holiday_utils import get_calendar_holiday
+from apps.attendance.holiday_utils import get_calendar_holiday, holidays_for
 
 
 def compute_leave_days(school_id, leave_type, from_date, to_date):
@@ -17,17 +17,13 @@ def compute_leave_days(school_id, leave_type, from_date, to_date):
     inside an approved leave shows as "H" or "L" on the attendance record;
     here it decides whether that day is deducted from the balance.
     """
-    from apps.core.models import Holiday
-
     total_days = (to_date - from_date).days + 1
     if leave_type.count_holidays_as_leave:
         return total_days
 
-    holidays = Holiday.objects.filter(
-        Q(school_id=school_id) | Q(school__isnull=True),
-        active_status=True,
-        date__lte=to_date,
-    ).filter(Q(end_date__isnull=True, date__gte=from_date) | Q(end_date__gte=from_date))
+    holidays = holidays_for(school_id, staff=True).filter(date__lte=to_date).filter(
+        Q(end_date__isnull=True, date__gte=from_date) | Q(end_date__gte=from_date)
+    )
 
     holiday_dates = set()
     for h in holidays:
@@ -78,7 +74,7 @@ def resolve_staff_holiday_attendance(school_id, staff_id, target_date):
     """
     from .models import LeaveRequest, StaffAttendance
 
-    holiday = get_calendar_holiday(school_id, target_date)
+    holiday = get_calendar_holiday(school_id, target_date, staff=True)
     if holiday is None:
         return None
 

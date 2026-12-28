@@ -44,6 +44,9 @@ from .serializers import (
 )
 
 
+from apps.access_control.permission_classes import CodeByMethod  # noqa: E402
+
+
 class SchoolScopedModelViewSet(viewsets.ModelViewSet):
     class HRPagination(PageNumberPagination):
         page_size = 25
@@ -157,7 +160,7 @@ class DepartmentViewSet(SchoolScopedModelViewSet):
 
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
     def create(self, request, *args, **kwargs):
         try:
@@ -346,7 +349,7 @@ class DesignationViewSet(SchoolScopedModelViewSet):
 
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
     def create(self, request, *args, **kwargs):
         try:
@@ -401,6 +404,9 @@ class DesignationReorderView(APIView):
     Body: { "items": [{"id": 1, "sort_order": 0}, {"id": 2, "sort_order": 1}, ...] }
     Updates sort_order for each designation (school-scoped).
     """
+
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def post(self, request):
         items = request.data.get("items", [])
@@ -530,7 +536,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
 
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
     def _validate_related_ids(self, request):
         from apps.access_control.models import Role
@@ -779,6 +785,9 @@ class StaffViewSet(SchoolScopedModelViewSet):
             # Find user by email; if they already have a different staff profile, don't reuse
             matched_user = User.objects.filter(email__iexact=staff.email).order_by("id").first()
             if matched_user:
+                if matched_user.school_id != staff.school_id:
+                    # Never touch another school's login.
+                    raise ValidationError({"email": "This email address is already in use. Please enter a different one."})
                 if hasattr(matched_user, "staff_profile") and matched_user.staff_profile.id != staff.id:
                     # Email collision: existing user has a different staff profile
                     raise ValidationError({
@@ -802,22 +811,19 @@ class StaffViewSet(SchoolScopedModelViewSet):
                     must_change_password=True,
                 )
                 matched_user.set_password(initial_password)
-                matched_user.save()
+                with transaction.atomic():
+                    matched_user.save()
                 self._staff_creds = {"username": username, "password": initial_password}
+                from apps.communication import events
+                events.login_created(staff.school, matched_user, created_by=self.request.user)
             except IntegrityError as exc:
                 # Likely a race condition or unique constraint violation
                 import logging
                 logging.getLogger(__name__).warning(
                     "User creation failed for staff %s (email=%s): %s", staff.staff_no, staff.email, exc
                 )
-                # Try to recover by finding the conflicting user
-                if staff.email:
-                    matched_user = User.objects.filter(email__iexact=staff.email).order_by("id").first()
-                if not matched_user:
-                    # Username conflict? Try by username
-                    matched_user = User.objects.filter(username=username).order_by("id").first()
-                if not matched_user:
-                    raise ValidationError({"email": "Unable to create user account. Email or username may already exist."})
+                # Never fall back to whichever account happens to match: it can be someone else's.
+                raise ValidationError({"email": "Unable to create user account. Email or username may already exist."})
 
         staff.user_id = matched_user.id
         staff.save(update_fields=["user", "updated_at"])
@@ -887,8 +893,9 @@ class StaffViewSet(SchoolScopedModelViewSet):
             school,
             join_date_value=serializer.validated_data.get("join_date"),
         )
-        staff = serializer.save(school=school, staff_no=staff_no)
-        self._ensure_staff_user(staff)
+        with transaction.atomic():  # no staff record without its login
+            staff = serializer.save(school=school, staff_no=staff_no)
+            self._ensure_staff_user(staff)
         # Uploads made while onboarding a brand-new hire have no staff to attach
         # to yet, so they're tagged related_staff=None at upload time.
         self._copy_onboard_documents(staff, user, related_staff_id=None)
@@ -1075,7 +1082,7 @@ class StaffDocumentViewSet(SchoolScopedModelViewSet):
 
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -1178,7 +1185,7 @@ class LeaveTypeViewSet(SchoolScopedModelViewSet):
 
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -1452,7 +1459,7 @@ class LeaveDefineViewSet(SchoolScopedModelViewSet):
 
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
     def _validate_related_ids(self, request):
         from apps.access_control.models import Role
@@ -1653,6 +1660,8 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         from .approval_chain import start_chain
         leave_request = serializer.save(school=school, staff=staff)
         start_chain(leave_request)
+        from apps.communication import events
+        events.leave_requested(leave_request)
 
     def _deduct_leave_balance(self, leave_request):
         # Deduct the actual day count from the staff's leave balance — holiday
@@ -1795,7 +1804,9 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         step.acted_by = request.user
         step.save(update_fields=["status", "acted_at", "note", "acted_by"])
 
+        from apps.communication import events
         if not advance_after_step_approval(leave_request, step):
+            events.leave_requested(leave_request)  # now waiting for the next approver
             return Response({"id": leave_request.id, "status": leave_request.status, "next_step": True})
 
         leave_request.status = LeaveRequest.STATUS_APPROVED
@@ -1805,6 +1816,7 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         leave_request.save(update_fields=["status", "approval_note", "approved_by", "approved_at", "updated_at"])
 
         days_by_year, balances_by_year = self._deduct_leave_balance(leave_request)
+        events.leave_decided(leave_request)
 
         return Response({
             "id": leave_request.id,
@@ -1837,6 +1849,8 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         leave_request.approved_by = request.user
         leave_request.approved_at = timezone.now()
         leave_request.save(update_fields=["status", "approval_note", "approved_by", "approved_at", "updated_at"])
+        from apps.communication import events
+        events.leave_decided(leave_request)
         return Response({"id": leave_request.id, "status": leave_request.status})
 
     @action(detail=True, methods=["post"], url_path="admin-approve")
@@ -1860,6 +1874,8 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
             raise ValidationError({"reason": "A reason is required to use Admin Approved."})
 
         days_by_year, balances_by_year = self._bypass_approval_chain(leave_request, request.user, reason)
+        from apps.communication import events
+        events.leave_decided(leave_request)
 
         return Response({
             "id": leave_request.id,
@@ -2574,6 +2590,8 @@ class PayrollRecordViewSet(SchoolScopedModelViewSet):
         payroll.status = PayrollRecord.STATUS_PAID
         payroll.paid_at = timezone.now()
         payroll.save(update_fields=["status", "paid_at", "updated_at"])
+        from apps.communication import events
+        events.salary_paid(payroll)
         return Response({"id": payroll.id, "status": payroll.status, "paid_at": payroll.paid_at})
 
     @action(detail=True, methods=["post"], url_path="mark-processed")
@@ -2633,7 +2651,8 @@ class StaffOnboardDocumentListView(APIView):
     pool (no staff_id) so documents pending for a different staff member being
     concurrently onboarded/edited don't leak in."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def get(self, request):
         staff_id = request.query_params.get("staff_id")
@@ -2655,7 +2674,8 @@ class StaffOnboardDocumentUploadView(APIView):
     (no Staff row exists yet). This keeps concurrent onboarding/edit sessions
     by the same HR user from clobbering or misattaching each other's files."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
@@ -2721,7 +2741,8 @@ class StaffOnboardDocumentUploadView(APIView):
 class StaffOnboardDocumentPreviewView(APIView):
     """GET /api/v1/hr/onboard/documents/{pk}/preview/ — serve the document file."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def get(self, request, pk=None):
         try:
@@ -2739,7 +2760,8 @@ class StaffOnboardDocumentPreviewView(APIView):
 class StaffOnboardDocumentDeleteView(APIView):
     """DELETE /api/v1/hr/onboard/documents/{pk}/ — delete an onboard document."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def delete(self, request, pk=None):
         try:
@@ -2755,7 +2777,8 @@ class StaffOnboardDocumentDeleteView(APIView):
 class StaffOnboardDocumentStatusView(APIView):
     """PATCH /api/v1/hr/onboard/documents/{pk}/status/ — update document status."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def patch(self, request, pk=None):
         try:
@@ -2778,7 +2801,8 @@ class StaffOnboardDocumentStatusView(APIView):
 class StaffOnboardDraftListView(APIView):
     """GET /api/v1/hr/onboard/drafts/ — list all drafts for the current user."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def get(self, request):
         drafts = StaffOnboardDraft.objects.filter(created_by=request.user).order_by("-updated_at")
@@ -2803,7 +2827,8 @@ class StaffOnboardDraftSaveView(APIView):
       - At most MAX_DRAFTS_PER_USER drafts per user (enforced on create)
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def post(self, request):
         user = request.user
@@ -2885,7 +2910,8 @@ class StaffOnboardDraftSaveView(APIView):
 class StaffOnboardDraftDeleteView(APIView):
     """DELETE /api/v1/hr/onboard/drafts/{pk}/ — delete a draft owned by the current user."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def delete(self, request, pk=None):
         try:
@@ -2942,7 +2968,8 @@ class StaffOnboardBlankFormView(APIView):
       - `copies` must be an integer between 1 and 5.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     # Maximum printable copies allowed in one request
     _MAX_COPIES = 5
@@ -3392,7 +3419,8 @@ class StaffOnboardFilledFormView(APIView):
       - `form_data.first_name` must be a non-empty string.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = write_code = "human_resource.staff.view"
 
     def post(self, request):
         # ── Input validation ───────────────────────────────────────────────

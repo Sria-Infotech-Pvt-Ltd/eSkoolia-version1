@@ -55,6 +55,9 @@ from .serializers import (
 )
 
 
+from apps.access_control.permission_classes import CodeByMethod  # noqa: E402
+
+
 class TenantScopedModelViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = ApiPageNumberPagination
@@ -1930,7 +1933,9 @@ class LessonPlannerViewSet(TenantScopedModelViewSet):
 class LessonPlanApprovalLogViewSet(viewsets.ReadOnlyModelViewSet):
     """Read-only activity feed backing the Planning Studio Workflow tab's Audit Log panel."""
     serializer_class = LessonPlanApprovalLogSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = "academics.lesson_planner.view"
+    write_code = None
 
     def get_queryset(self):
         user = self.request.user
@@ -1949,7 +1954,9 @@ class LessonPlanApprovalLogViewSet(viewsets.ReadOnlyModelViewSet):
 
 class StaffTeachersView(viewsets.ViewSet):
     """GET /api/v1/academics/staff/teachers/ — list active teaching staff."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("academics.assign_class_teacher.view", "academics.assign_subject.view")
+    write_code = None
 
     def list(self, request):
         user = request.user
@@ -2051,7 +2058,9 @@ class StaffTeachersView(viewsets.ViewSet):
 
 class StaffClassTeachersView(viewsets.ViewSet):
     """Manage ClassTeacherAssignment with lock/unlock workflow."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("academics.assign_class_teacher.view", "academics.assign_subject.view")
+    write_code = "academics.assign_class_teacher.view"
 
     def _school_id(self, request):
         return getattr(request.user, "school_id", None)
@@ -2254,7 +2263,9 @@ class StaffClassTeachersView(viewsets.ViewSet):
 
 class StaffSubjectAssignmentsView(viewsets.ViewSet):
     """Manage ClassSubjectAssignment teacher assignments."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("academics.assign_class_teacher.view", "academics.assign_subject.view")
+    write_code = "academics.assign_subject.view"
 
     def _school_id(self, request):
         return getattr(request.user, "school_id", None)
@@ -2504,7 +2515,9 @@ class StaffSubjectAssignmentsView(viewsets.ViewSet):
 
 class StaffWorkloadView(viewsets.ViewSet):
     """GET /api/v1/academics/staff/workload/ — workload per teacher."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("academics.assign_class_teacher.view", "academics.assign_subject.view")
+    write_code = None
 
     MAX_PERIODS = 28  # default, can be overridden by query param
 
@@ -2579,7 +2592,9 @@ class StaffWorkloadView(viewsets.ViewSet):
 
 class StaffAuditLogView(viewsets.ViewSet):
     """GET /api/v1/academics/staff/audit-log/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("academics.assign_class_teacher.view", "academics.assign_subject.view")
+    write_code = None
 
     def list(self, request):
         school_id = getattr(request.user, "school_id", None)
@@ -2616,7 +2631,9 @@ class StaffAuditLogView(viewsets.ViewSet):
 
 class StaffDashboardKPIView(viewsets.ViewSet):
     """GET /api/v1/academics/staff/kpi/ — dashboard KPI stats."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CodeByMethod]
+    read_code = ("academics.assign_class_teacher.view", "academics.assign_subject.view")
+    write_code = None
 
     MAX_PERIODS = 28
 

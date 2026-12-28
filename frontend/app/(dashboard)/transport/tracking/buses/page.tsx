@@ -61,7 +61,7 @@ export default function BusListPage() {
     <div className="space-y-6 p-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-slate-900">Bus Management</h1>
-        <Link href="/transport/tracking/buses/add" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
+        <Link href="/transport/vehicles" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
           + Add Bus
         </Link>
       </div>
@@ -97,10 +97,10 @@ export default function BusListPage() {
               )}
 
               <div className="flex gap-2 pt-2">
-                <Link href={`/transport/tracking/buses/${bus.id}`} className="flex-1 rounded-lg bg-slate-100 px-3 py-2 text-center text-sm font-semibold text-slate-700 hover:bg-slate-200">
+                <Link href="/transport/vehicles" className="flex-1 rounded-lg bg-slate-100 px-3 py-2 text-center text-sm font-semibold text-slate-700 hover:bg-slate-200">
                   View
                 </Link>
-                <Link href={`/transport/tracking/buses/${bus.id}/edit`} className="flex-1 rounded-lg bg-blue-50 px-3 py-2 text-center text-sm font-semibold text-blue-600 hover:bg-blue-100">
+                <Link href="/transport/vehicles" className="flex-1 rounded-lg bg-blue-50 px-3 py-2 text-center text-sm font-semibold text-blue-600 hover:bg-blue-100">
                   Edit
                 </Link>
               </div>

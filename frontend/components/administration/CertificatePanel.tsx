@@ -157,8 +157,8 @@ export function CertificatePanel() {
       setLoading(true);
       setError("");
       const [templateData, roleData] = await Promise.all([
-        apiGet<ApiList<CertificateRow>>("/api/v1/admissions/certificate-templates/"),
-        apiGet<ApiList<RoleOption>>("/api/v1/access-control/roles/"),
+        apiGet<ApiList<CertificateRow>>("/api/v1/admissions/certificate-templates/?page_size=1000"),
+        apiGet<ApiList<RoleOption>>("/api/v1/access-control/roles/?page_size=1000"),
       ]);
       setItems(listData(templateData));
       setRoles(listData(roleData));

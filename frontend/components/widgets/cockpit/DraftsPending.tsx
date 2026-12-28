@@ -12,11 +12,6 @@ interface Draft {
   updatedAt: string;
 }
 
-const MOCK: Draft[] = [
-  { id: '1', title: 'Fee Reminder — December 2025', preview: 'Dear Parent, this is a reminder that the fee for…', type: 'sms', updatedAt: new Date(Date.now() - 2 * 3600000).toISOString() },
-  { id: '2', title: 'Annual Day Programme — Final', preview: 'We are pleased to inform you that the Annual Day…', type: 'email', updatedAt: new Date(Date.now() - 86400000).toISOString() },
-];
-
 const TYPE_COLORS: Record<string, { color: string; bg: string }> = {
   sms:    { color: '#3B82F6', bg: '#DBEAFE' },
   email:  { color: '#6D4AFF', bg: '#EEEAFF' },
@@ -32,7 +27,7 @@ function relAge(iso: string) {
 }
 
 export function DraftsPending() {
-  const [drafts, setDrafts] = useState<Draft[]>(MOCK);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
 
   useEffect(() => {
     const token = getAccessToken();

@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { TopToast } from "@/components/common/TopToast";
@@ -147,7 +148,7 @@ export function IdCardPanel() {
     try {
       setLoading(true);
       setError("");
-      const templateData = await apiGet<ApiList<IdCardRow>>("/api/v1/admissions/id-card-templates/");
+      const templateData = await apiGet<ApiList<IdCardRow>>("/api/v1/admissions/id-card-templates/?page_size=1000");
       setItems(listData(templateData));
 
       let loadedRoles: RoleOption[] = [];
@@ -932,7 +933,7 @@ export function IdCardPanel() {
                       </>
                     ) : backgroundUrl ? (
                       <>
-                        <img src={backgroundUrl} alt="Current background" className="file-preview-img" />
+                        <AuthImage src={backgroundUrl} alt="Current background" className="file-preview-img" />
                         <div className="file-preview-replace">Current image · click to replace</div>
                       </>
                     ) : (
@@ -961,7 +962,7 @@ export function IdCardPanel() {
                       </>
                     ) : profileUrl ? (
                       <>
-                        <img src={profileUrl} alt="Current background back" className="file-preview-img" />
+                        <AuthImage src={profileUrl} alt="Current background back" className="file-preview-img" />
                         <div className="file-preview-replace">Current image · click to replace</div>
                       </>
                     ) : (
@@ -990,7 +991,7 @@ export function IdCardPanel() {
                       </>
                     ) : logoUrl ? (
                       <>
-                        <img src={logoUrl} alt="Current logo" className="file-preview-img" />
+                        <AuthImage src={logoUrl} alt="Current logo" className="file-preview-img" />
                         <div className="file-preview-replace">Current image · click to replace</div>
                       </>
                     ) : (
@@ -1019,7 +1020,7 @@ export function IdCardPanel() {
                       </>
                     ) : signatureUrl ? (
                       <>
-                        <img src={signatureUrl} alt="Current signature" className="file-preview-img" />
+                        <AuthImage src={signatureUrl} alt="Current signature" className="file-preview-img" />
                         <div className="file-preview-replace">Current image · click to replace</div>
                       </>
                     ) : (

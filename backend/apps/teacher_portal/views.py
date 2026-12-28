@@ -734,6 +734,8 @@ class HomeworkListCreateView(APIView):
 
         academic_year = serializer.validated_data.get('academic_year') or get_current_academic_year(user.school)
         homework = serializer.save(school=user.school, academic_year=academic_year, created_by=user)
+        from apps.communication import events
+        events.homework_added(homework)
         return Response(
             HomeworkSerializer(homework, context={'request': request}).data, status=http_status.HTTP_201_CREATED,
         )
@@ -1141,8 +1143,10 @@ class TeacherNoticesView(APIView):
 
     def get(self, request):
         from apps.communication.models import NoticeBoard
+        from apps.communication.notices import notice_is_for
 
         user = request.user
+        role_ids = set(user.user_roles.values_list('role_id', flat=True))
         today = date_type.today()
         notices_qs = NoticeBoard.objects.filter(
             school=user.school,
@@ -1152,8 +1156,7 @@ class TeacherNoticesView(APIView):
 
         result = []
         for n in notices_qs:
-            inform_to = n.inform_to or []
-            if inform_to and 'teacher' not in [str(x).lower() for x in inform_to]:
+            if not notice_is_for(n, role_ids, 'teacher'):
                 continue
             result.append({
                 'id': n.id,

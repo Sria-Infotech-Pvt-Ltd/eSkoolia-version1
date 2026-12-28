@@ -42,10 +42,14 @@ class Club(models.Model):
 
 
 class Competition(models.Model):
+    STATUS_DRAFT = "draft"
+    STATUS_FINAL = "final"
+    STATUS_CHOICES = [(STATUS_DRAFT, "Draft"), (STATUS_FINAL, "Final")]
     LEVEL_CHOICES = [
         ("intra_class", "Intra-Class"),
         ("inter_class", "Inter-Class"),
         ("intra_school", "Intra-School"),
+        ("inter_house", "Inter-House"),
         ("inter_school", "Inter-School"),
         ("district", "District"),
         ("state", "State"),
@@ -72,6 +76,9 @@ class Competition(models.Model):
     location = models.CharField(max_length=200, blank=True)
     opponent = models.CharField(max_length=200, blank=True)
     notes = models.TextField(blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True)
+    finalised_at = models.DateTimeField(null=True, blank=True)
+    details = models.JSONField(default=dict, blank=True)  # houses, classes, sport chosen in InspireHub
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -130,7 +137,7 @@ class Result(models.Model):
     team = models.ForeignKey(Team, on_delete=models.SET_NULL, null=True, blank=True, related_name="results")
     house = models.ForeignKey(House, on_delete=models.SET_NULL, null=True, blank=True, related_name="results")
     club = models.ForeignKey(Club, on_delete=models.SET_NULL, null=True, blank=True, related_name="results")
-    position = models.CharField(max_length=20, choices=POSITION_CHOICES)
+    position = models.CharField(max_length=20, choices=POSITION_CHOICES, blank=True)
     points = models.IntegerField(default=0)
     personal_contribution = models.TextField(blank=True)
     performance_notes = models.TextField(blank=True)
@@ -139,6 +146,7 @@ class Result(models.Model):
     ai_prompt_hash = models.CharField(max_length=64, blank=True, db_index=True)
     ai_response = models.TextField(blank=True)
     ai_timestamp = models.DateTimeField(null=True, blank=True)
+    details = models.JSONField(default=dict, blank=True)  # team and role chosen in InspireHub
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

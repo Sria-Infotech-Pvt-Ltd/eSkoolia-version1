@@ -27,18 +27,6 @@ function getSlot(): string {
   return '';
 }
 
-const MOCK_BRIEF: Brief = {
-  headline: 'School running smoothly — 2 items need your attention today.',
-  bullets: [
-    'Attendance at 92.4% · 2 sections yet to mark (Class 6B, 7A)',
-    '₹2.14L collected today · 18% above Tuesday average',
-    'Term 1 exams in 12 days · Syllabus at 64% for Class 10',
-    '1 active sick bay case · Parent contacted for Aarav Sharma',
-  ],
-  generatedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-  slot: 'morning',
-};
-
 export function MorningBrief() {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -53,8 +41,8 @@ export function MorningBrief() {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
       .then(r => r.ok ? r.json() : null)
-      .then(d => { setBrief(d || MOCK_BRIEF); setLoading(false); })
-      .catch(() => { setBrief(MOCK_BRIEF); setLoading(false); });
+      .then(d => { setBrief(d); setLoading(false); })
+      .catch(() => { setBrief(null); setLoading(false); });
   };
 
   useEffect(() => {
@@ -70,16 +58,13 @@ export function MorningBrief() {
     if (typeof window !== 'undefined') {
       localStorage.setItem('eskoolia_brief_dismissed', new Date().toDateString());
     }
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/user/dismissed-briefs/today/`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    }).catch(() => {});
   };
 
   if (!slot || dismissed || (!brief && !loading)) return null;
   const colors = SLOT_COLORS[slot] || SLOT_COLORS.morning;
   const slotLabel = slot === 'morning' ? 'Morning Brief' : slot === 'midday' ? 'Midday Sync' : 'End-of-Day Wrap';
+
+  if (!loading && !brief) return null;
 
   return (
     <div style={{

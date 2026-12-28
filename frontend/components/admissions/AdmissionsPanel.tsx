@@ -369,7 +369,7 @@ export function AdmissionsPanel() {
     const [sourceData, referenceData, classData] = await Promise.all([
       apiRequestWithRefresh<ApiList<AdminSetup>>("/api/v1/admissions/admin-setups/?type=3&page=1&page_size=50"),
       apiRequestWithRefresh<ApiList<AdminSetup>>("/api/v1/admissions/admin-setups/?type=4&page=1&page_size=50"),
-      apiRequestWithRefresh<ApiList<SchoolClass>>("/api/v1/core/classes/"),
+      apiRequestWithRefresh<ApiList<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
     ]);
 
     setSources(listData(sourceData));

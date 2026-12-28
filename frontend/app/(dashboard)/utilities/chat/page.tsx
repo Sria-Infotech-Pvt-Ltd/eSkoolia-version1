@@ -223,7 +223,7 @@ const ChatPage = () => {
     try {
       const data: any = await chatRequest({
         method: 'get',
-        url: `${API_BASE_URL}/api/v1/core/classes/`,
+        url: `${API_BASE_URL}/api/v1/core/classes/?page_size=1000`,
       });
       setClasses(data?.results || data || []);
     } catch {

@@ -276,7 +276,7 @@ export function LeavePolicyPanel() {
     setError(null);
     try {
       const [policiesData, deptData, desigData] = await Promise.all([
-        apiRequestWithRefresh<ListApiResponse<LeavePolicy>>("/api/v1/settings/leave-policy/"),
+        apiRequestWithRefresh<ListApiResponse<LeavePolicy>>("/api/v1/settings/leave-policy/?page_size=1000"),
         apiRequestWithRefresh<ListApiResponse<LookupItem>>("/api/v1/hr/departments/?page_size=200").catch(() => []),
         apiRequestWithRefresh<ListApiResponse<LookupItem>>("/api/v1/hr/designations/?page_size=200").catch(() => []),
       ]);
@@ -849,7 +849,7 @@ function CarryForwardSection() {
 
   const loadHistory = async () => {
     try {
-      const data = await apiRequestWithRefresh<ListApiResponse<CarryForwardLogRow>>("/api/v1/settings/leave-carry-forward/history/");
+      const data = await apiRequestWithRefresh<ListApiResponse<CarryForwardLogRow>>("/api/v1/settings/leave-carry-forward/history/?page_size=1000");
       setHistory(extractListData(data));
     } catch {
       // non-fatal — history is supplementary

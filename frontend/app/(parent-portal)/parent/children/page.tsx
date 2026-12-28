@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -191,7 +192,7 @@ export default function ChildrenPage() {
                 }}
               >
                 {c.photo_url ? (
-                  <img src={c.photo_url} alt={c.name} style={{ width: 20, height: 20, borderRadius: "50%", objectFit: "cover" }} />
+                  <AuthImage src={c.photo_url} alt={c.name} style={{ width: 20, height: 20, borderRadius: "50%", objectFit: "cover" }} />
                 ) : (
                   <div style={{ width: 20, height: 20, borderRadius: "50%", background: isSelected ? "var(--pu)" : "var(--pu-soft)", color: isSelected ? "#fff" : "var(--pu)", display: "grid", placeItems: "center", fontSize: 9, fontWeight: 700, flexShrink: 0 }}>
                     {initials}
@@ -242,7 +243,7 @@ export default function ChildrenPage() {
             <div style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden" }}>
               <div style={{ background: "linear-gradient(135deg, var(--pu) 0%, var(--pu-deep) 100%)", padding: "20px 22px", display: "flex", alignItems: "center", gap: 16 }}>
                 {detail.photo_url ? (
-                  <img src={detail.photo_url} alt={detail.name} style={{ width: 60, height: 60, borderRadius: "50%", objectFit: "cover", border: "2px solid rgba(255,255,255,0.4)", flexShrink: 0 }} />
+                  <AuthImage src={detail.photo_url} alt={detail.name} style={{ width: 60, height: 60, borderRadius: "50%", objectFit: "cover", border: "2px solid rgba(255,255,255,0.4)", flexShrink: 0 }} />
                 ) : (
                   <div style={{ width: 60, height: 60, borderRadius: "50%", background: "rgba(255,255,255,0.18)", color: "#fff", display: "grid", placeItems: "center", fontWeight: 700, fontSize: 20, border: "2px solid rgba(255,255,255,0.35)", flexShrink: 0 }}>
                     {detail.name.split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}

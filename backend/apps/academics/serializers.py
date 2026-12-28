@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 from apps.access_control.models import UserRole
+from apps.core.school_scope import SameSchoolMixin
 from apps.hr.models import Staff
 from apps.users.models import User
 from .models import (
@@ -37,7 +38,7 @@ class ClassSubjectEntrySerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "created_at"]
 
 
-class LegacyAliasMixin(serializers.ModelSerializer):
+class LegacyAliasMixin(SameSchoolMixin, serializers.ModelSerializer):
     """Expose legacy PHP-style *_id keys while keeping FK-backed models."""
 
 

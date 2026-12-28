@@ -38,14 +38,6 @@ function timeAgo(iso: string) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-const MOCK_NOTES: Note[] = [
-  { id: 1, route: '/students/list', color: 'blue', text: 'Follow up with Class 5A attendance next week', pinned: true, archived: false, created_at: new Date(Date.now() - 3e6).toISOString(), updated_at: new Date(Date.now() - 3e6).toISOString() },
-  { id: 2, route: '/fees/payments', color: 'pink', text: 'Check overdue fees for Class 8 — 5 parents to call', pinned: true, archived: false, created_at: new Date(Date.now() - 7e6).toISOString(), updated_at: new Date(Date.now() - 7e6).toISOString() },
-  { id: 3, route: '/attendance/student', color: 'yellow', text: 'Annual Day prep meeting scheduled for Friday 4pm', pinned: false, archived: false, created_at: new Date(Date.now() - 1.5e7).toISOString(), updated_at: new Date(Date.now() - 1.5e7).toISOString() },
-  { id: 4, route: '/transport/bus-tracking', color: 'green', text: 'Route 7 maintenance done ✓', pinned: false, archived: false, created_at: new Date(Date.now() - 4e7).toISOString(), updated_at: new Date(Date.now() - 4e7).toISOString() },
-  { id: 5, route: '/hr/staff', color: 'purple', text: 'AI: 3 staff leave requests pending approval', pinned: false, archived: false, created_at: new Date(Date.now() - 2e7).toISOString(), updated_at: new Date(Date.now() - 2e7).toISOString() },
-];
-
 export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const [notes, setNotes] = useState<Note[]>([]);
@@ -65,8 +57,8 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
         signal: AbortSignal.timeout(8000),
       });
       if (r.ok) setNotes(await r.json());
-      else setNotes(MOCK_NOTES);
-    } catch { setNotes(MOCK_NOTES); }
+      else setNotes([]);
+    } catch { setNotes([]); }
     setLoading(false);
   }, [showArchived]);
 

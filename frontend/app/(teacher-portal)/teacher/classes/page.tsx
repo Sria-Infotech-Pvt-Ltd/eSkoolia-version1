@@ -20,6 +20,7 @@
  * attendance_pct and avg_score are null until Sprint 5 & 6 respectively.
  */
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -133,7 +134,7 @@ function StudentAvatar({
 
   if (photo_url) {
     return (
-      <img
+      <AuthImage
         src={photo_url}
         alt={name}
         style={{

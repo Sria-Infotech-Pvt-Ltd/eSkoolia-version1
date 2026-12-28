@@ -217,9 +217,9 @@ export function StudentDeleteRecordPanel() {
     try {
       setLoading(true);
       const [classData, sectionData, guardianData, me] = await Promise.all([
-        apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/"),
-        apiGet<ApiList<Section>>("/api/v1/core/sections/"),
-        apiGet<ApiList<Guardian>>("/api/v1/students/guardians/"),
+        apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
+        apiGet<ApiList<Section>>("/api/v1/core/sections/?page_size=1000"),
+        apiGet<ApiList<Guardian>>("/api/v1/students/guardians/?page_size=10000"),
         apiGet<MePayload>("/api/v1/auth/me/"),
       ]);
       setClasses(listData(classData));

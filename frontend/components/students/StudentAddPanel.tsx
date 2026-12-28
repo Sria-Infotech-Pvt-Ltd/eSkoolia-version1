@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -4369,7 +4370,7 @@ export function StudentAddPanel() {
 
               <div className="photo-upload-block">
                 <button type="button" className={photo ? "photo-circle has-photo" : "photo-circle"} onClick={openStudentFilePicker}>
-                  {photo && photoSrc ? <img src={photoSrc} alt="Student" /> : <><span className="camera-icon">+</span><span className="photo-label">ADD PHOTO</span></>}
+                  {photo && photoSrc ? <AuthImage src={photoSrc} alt="Student" /> : <><span className="camera-icon">+</span><span className="photo-label">ADD PHOTO</span></>}
                 </button>
                 <div className="photo-meta">
                   <p className="photo-title">Student photo</p>
@@ -5562,7 +5563,7 @@ export function StudentAddPanel() {
                 try {
                   const [imgRes, info] = await Promise.all([
                     apiRequestWithRefreshResponse('/api/v1/settings/document-branding/header-image/'),
-                    apiRequestWithRefresh<{ name?: string }>('/api/tenancy/my-school-info/').catch(() => null),
+                    apiRequestWithRefresh<{ name?: string }>('/api/v1/tenancy/my-school-info/').catch(() => null),
                   ]);
                   if (info?.name) schoolName = info.name;
                   if (imgRes.ok) {
@@ -5639,9 +5640,7 @@ export function StudentAddPanel() {
             <button type="button" onClick={() => setPhotoPreviewOpen(false)} aria-label="Close photo preview" className="photo-preview-close">
               X
             </button>
-            {photoSrc
-              ? <img src={photoSrc} alt="Student full preview" className="photo-preview-image" />
-              : <p className="photo-preview-image" style={{ color: "#64748b", textAlign: "center", padding: 24, margin: 0 }}>Photo could not be loaded.</p>}
+            <AuthImage src={photoSrc} alt="Student full preview" className="photo-preview-image" fallback={<p className="photo-preview-image" style={{ color: "#64748b", textAlign: "center", padding: 24, margin: 0 }}>Photo could not be loaded.</p>} />
           </div>
         </div>
       ) : null}
@@ -5745,7 +5744,7 @@ export function StudentAddPanel() {
                 onClick={() => {
                   setNoSectionModalOpen(false);
                   if (typeof window !== 'undefined') {
-                    window.location.href = '/settings/sections';
+                    window.location.href = '/academics/core-setup';
                   }
                 }}
                 style={{
@@ -5960,8 +5959,8 @@ export function StudentAddPanel() {
                     fd.append('document_type', 'consent_form');
                     fd.append('title', `Signed Consent Form — ${firstName} ${lastName}`.trim());
                     fd.append('file', signedUploadFile);
-                    const res = await fetch('/api/students/documents/upload_document/', {
-                      method: 'POST', body: fd, credentials: 'include',
+                    const res = await apiRequestWithRefreshResponse('/api/v1/students/documents/upload_document/', {
+                      method: 'POST', body: fd,
                     });
                     if (!res.ok) {
                       const errBody = await res.json().catch(() => ({}));

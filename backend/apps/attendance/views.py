@@ -194,12 +194,8 @@ class StudentAttendanceChatbotMarkAPIView(AttendanceTenantMixin, APIView):
     Simplified upsert endpoint for chatbot call-logging.
     POST: { student_id, attendance_type (default A), notes, attendance_date (default today) }
     Creates or updates attendance record for a single student.
-    Uses a relaxed permission (any attendance or admin permission) since chatbot
-    is an admin-facing tool used across roles.
+    Needs the same attendance permission as the attendance screen.
     """
-
-    def _required_permission_code(self):
-        return None  # chatbot mark is allowed for any authenticated school staff
 
     def post(self, request):
         from datetime import date as _date, datetime as _dt

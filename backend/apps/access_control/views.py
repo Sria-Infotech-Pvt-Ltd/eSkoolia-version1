@@ -18,6 +18,7 @@ from rest_framework.response import Response
 
 from apps.core.models import Class, Section
 from apps.fees.models import FeeAssignment
+from apps.fees.models import Payment as FeePayment
 from apps.hr.models import Staff
 from apps.students.models import Student, StudentMultiClassRecord
 from config.pagination import ApiPageNumberPagination
@@ -108,7 +109,7 @@ class StandardizedAccessControlResponseMixin:
             return self.error_response(message, status.HTTP_400_BAD_REQUEST, errors=errors)
 
         # 500: fallback for unexpected errors in critical paths.
-        return self.error_response("Internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)  # keeps 405 as 405, and logs real errors
 
 
 def _coerce_bool(value):
@@ -827,11 +828,20 @@ class DueFeesLoginPermissionViewSet(viewsets.ViewSet):
                 name_filter |= Q(first_name__icontains=first_name, last_name__icontains=last_name)
             students_qs = students_qs.filter(name_filter)
 
-        outstanding_qs = FeeAssignment.objects.filter(
-            student_id__in=students_qs.values_list("id", flat=True),
-        ).exclude(status=FeeAssignment.STATUS_PAID)
-        due_rows = outstanding_qs.values("student_id").annotate(total_due=Sum("amount") - Sum("discount_amount"))
-        due_map = {row["student_id"]: row["total_due"] for row in due_rows}
+        # `status` is calculated, not stored: owed = charged - discount - concession - posted payments.
+        # Two separate queries, because joining payments would count each charge several times.
+        student_ids = list(students_qs.values_list("id", flat=True))
+        due_map = {
+            row["student_id"]: row["charged"] - row["discount"] - row["concession"]
+            for row in FeeAssignment.objects.filter(student_id__in=student_ids).values("student_id").annotate(
+                charged=Sum("amount"), discount=Sum("discount_amount"), concession=Sum("concession_amount")
+            ).order_by()
+        }
+        for row in FeePayment.objects.filter(assignment__student_id__in=student_ids, status="posted").values(
+            "assignment__student_id"
+        ).annotate(paid=Sum("amount_paid")).order_by():
+            due_map[row["assignment__student_id"]] -= row["paid"]
+        due_map = {student_id: due for student_id, due in due_map.items() if due > 0}
 
         student_role = None
         parent_role = None

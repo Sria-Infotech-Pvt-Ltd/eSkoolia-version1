@@ -23,6 +23,7 @@
  *  notes         — placeholder (no backing model yet — future work)
  */
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -1012,7 +1013,7 @@ function StudentHeader({
       <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
         {/* Avatar */}
         {overview.photo_url ? (
-          <img
+          <AuthImage
             src={overview.photo_url}
             alt={overview.name}
             style={{

@@ -247,8 +247,8 @@ export function StudentExportPanel() {
 
   const loadBaseMeta = async () => {
     const [classData, sectionData] = await Promise.all([
-      apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/"),
-      apiGet<ApiList<Section>>("/api/v1/core/sections/"),
+      apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
+      apiGet<ApiList<Section>>("/api/v1/core/sections/?page_size=1000"),
     ]);
     setClasses(listData(classData));
     const allSections = listData(sectionData);

@@ -1,5 +1,6 @@
 "use client";
 
+import { API_BASE_URL } from "@/lib/api";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import styles from "./page.module.css";
 
@@ -147,8 +148,8 @@ export default function BehaviourIncidentWiseReportPage() {
         };
 
         const [yearRes, classRes] = await Promise.all([
-          fetch("/api/v1/core/academic-years/", { headers }),
-          fetch("/api/v1/core/classes/", { headers }),
+          fetch(`${API_BASE_URL}/api/v1/core/academic-years/?page_size=1000`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/core/classes/?page_size=1000`, { headers }),
         ]);
 
         if (!yearRes.ok || !classRes.ok) {
@@ -272,7 +273,7 @@ export default function BehaviourIncidentWiseReportPage() {
       if (classId) params.set("class_id", classId);
       if (sectionId) params.set("section_id", sectionId);
 
-      const response = await fetch(`/api/v1/behaviour/assignments/incident-wise-report/?${params.toString()}`, { headers });
+      const response = await fetch(`${API_BASE_URL}/api/v1/behaviour/assignments/incident-wise-report/?${params.toString()}`, { headers });
       if (!response.ok) {
         throw new Error("Unable to load incident-wise report.");
       }

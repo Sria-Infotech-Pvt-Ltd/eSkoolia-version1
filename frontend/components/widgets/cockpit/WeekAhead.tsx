@@ -38,12 +38,6 @@ const ACAD_COLORS = {
   ops:        '#F59E0B',
 } as const;
 
-interface ExamReadiness { daysLeft: number; pct: number; label: string; checks: Array<{ label: string; ok: boolean }>; }
-// No exam-readiness backend exists yet (/api/exams/readiness/ 404s below) —
-// empty state (rendered conditionally where this is used) rather than a
-// fabricated stat, per CLAUDE.md: no mock mode.
-const EMPTY_READINESS: ExamReadiness = { daysLeft: 0, pct: 0, label: '', checks: [] };
-
 // One clearly-labeled example event — not real data (see CLAUDE.md: no mock
 // mode). Real academic-calendar events come from /api/calendar/week-ahead/
 // once that endpoint exists; until then this widget shows the user's own
@@ -112,8 +106,6 @@ export function WeekAhead() {
   const [weekOffset, setWeekOffset] = useState(0);
   const [events, setEvents] = useState<WeekEvent[]>([]);
   const [showPlanner, setShowPlanner] = useState(false);
-  const [acadWeek, setAcadWeek]       = useState<AcadDay[]>([]);
-  const [readiness, setReadiness]     = useState<ExamReadiness>(EMPTY_READINESS);
 
   const weekStart = getWeekStart(weekOffset);
   const wk = weekKey(weekStart);
@@ -128,20 +120,6 @@ export function WeekAhead() {
     };
     window.addEventListener('eskoolia-planner-updated', handler);
     return () => window.removeEventListener('eskoolia-planner-updated', handler);
-  }, [wk]);
-
-  // Load academic events for current week
-  useEffect(() => {
-    setAcadWeek([]);
-    const token = getAccessToken();
-    Promise.all([
-      fetch(`${API_BASE_URL}/api/calendar/week-ahead/`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).then(r => r.ok ? r.json() : null),
-      fetch(`${API_BASE_URL}/api/exams/readiness/`,     { headers: token ? { Authorization: `Bearer ${token}` } : {} }).then(r => r.ok ? r.json() : null),
-    ]).then(([w, r]) => {
-      if (Array.isArray(w)) setAcadWeek(w);
-      if (r) setReadiness(r);
-    }).catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wk]);
 
   // PlannerModal owns the actual create/delete/toggle API calls (it
@@ -191,8 +169,6 @@ export function WeekAhead() {
             const pending = total - doneCount;
             const isPast = getDayDate(weekStart, idx) < new Date() && !today;
             const barColor = total === 0 ? 'var(--bd)' : (doneCount === total ? '#22C55E' : (isPast && pending > 0 ? '#E0463A' : '#F59E0B'));
-            const acadDay = acadWeek[idx];
-            const acadEvents = acadDay?.events ?? [];
             return (
               <button
                 key={idx}
@@ -207,14 +183,6 @@ export function WeekAhead() {
                 <div style={{ width: '100%', height: 3, borderRadius: 3, background: 'var(--bd)', overflow: 'hidden' }}>
                   <div style={{ height: '100%', borderRadius: 3, background: barColor, width: total === 0 ? '0%' : `${(doneCount / total) * 100}%`, transition: 'width 0.3s' }} />
                 </div>
-                {/* academic event dots */}
-                {acadEvents.length > 0 && (
-                  <div style={{ display: 'flex', gap: 2, marginTop: 2, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {acadEvents.slice(0, 3).map((ev, j) => (
-                      <span key={j} title={ev.title} style={{ width: 5, height: 5, borderRadius: '50%', background: ACAD_COLORS[ev.type], flexShrink: 0 }} />
-                    ))}
-                  </div>
-                )}
                 {total > 0 && (
                   <span style={{ fontSize: 9, color: barColor, fontWeight: 600 }}>{doneCount}/{total}</span>
                 )}
@@ -265,25 +233,6 @@ export function WeekAhead() {
             </div>
           )}
         </div>
-
-        {/* Academic readiness section — only shown once a real exam-readiness API supplies it */}
-        {readiness.label && (
-          <div style={{ margin: '0 12px 12px', padding: '10px 12px', background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 10 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-1)', marginBottom: 5 }}>
-              📋 {readiness.label} in {readiness.daysLeft} days
-            </div>
-            <div style={{ height: 4, background: '#EEEAFF', borderRadius: 3, overflow: 'hidden', marginBottom: 6 }}>
-              <div style={{ height: '100%', width: `${readiness.pct}%`, background: 'var(--pu)', borderRadius: 3, transition: 'width 0.8s ease' }} />
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {readiness.checks.map((c, i) => (
-                <span key={i} style={{ fontSize: 10, display: 'flex', alignItems: 'center', gap: 3, color: c.ok ? '#059669' : '#E0463A' }}>
-                  {c.ok ? '✓' : '✗'} {c.label}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
 
       </div>
 

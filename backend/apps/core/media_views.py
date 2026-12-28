@@ -42,13 +42,20 @@ def _school_owns_path(user, rel_path: str) -> bool:
     attribute to a model. Unrecognized locations return True
     (authenticated-only fallback) — see module docstring.
     """
+    if user.is_superuser and rel_path.startswith("school_logos/"):
+        return True  # the platform owner's list of schools shows every logo
+
     school_id = getattr(user, "school_id", None)
     if not school_id:
         return False
 
     if rel_path.startswith("staff_onboard_docs/"):
-        from apps.hr.models import StaffOnboardDocument
-        return StaffOnboardDocument.objects.filter(file=rel_path, school_id=school_id).exists()
+        from apps.hr.models import StaffDocument, StaffOnboardDocument
+        return (StaffOnboardDocument.objects.filter(file=rel_path, school_id=school_id).exists()
+                # the onboarding row is removed when the person joins; the staff file keeps the same path
+                or StaffDocument.objects.filter(file_path=rel_path, staff__school_id=school_id).exists()
+                and not StaffDocument.objects.filter(file_path=rel_path).exclude(staff__school_id=school_id).exists()
+                and not StaffOnboardDocument.objects.filter(file=rel_path).exists())
 
     if rel_path.startswith("staff/photos/"):
         from apps.hr.models import Staff
@@ -109,6 +116,27 @@ def _school_owns_path(user, rel_path: str) -> bool:
     return True
 
 
+def _may_open(user, rel_path: str) -> bool:
+    """Inside the school: families see only their own child, staff papers only the office and their owner."""
+    if user.is_superuser or getattr(user, "is_school_admin", False):
+        return True
+
+    if rel_path.startswith("staff_onboard_docs/"):
+        from apps.hr.models import StaffDocument
+        return user.has_permission_code("human_resource.staff.view") or StaffDocument.objects.filter(
+            file_path=rel_path, staff__user=user
+        ).exists()
+
+    if rel_path.startswith(("student_documents/", "student_photos/")) and user.resolve_portal_type() in ("parent", "student"):
+        from apps.students.models import Student
+        own = Student.objects.filter(Q(user=user) | Q(guardian__user=user), school_id=user.school_id)
+        if rel_path.startswith("student_photos/"):
+            return own.filter(photo__icontains=rel_path).exists()
+        return own.filter(documents__file=rel_path).exists()
+
+    return True
+
+
 def serve_media(request, path):
     """Drop-in replacement for django.views.static.serve, gated by auth + school ownership."""
     user = _authenticate(request)
@@ -116,7 +144,7 @@ def serve_media(request, path):
         return HttpResponseForbidden("Authentication required.")
 
     rel_path = path.replace("\\", "/").lstrip("/")
-    if not _school_owns_path(user, rel_path):
+    if not _school_owns_path(user, rel_path) or not _may_open(user, rel_path):
         raise Http404("File not found.")
 
     return _django_serve(request, path, document_root=settings.MEDIA_ROOT)

@@ -22,17 +22,12 @@ const NOTE_COLORS = {
   purple: { bg: '#EDE9FE', border: '#7C3AED' },
 };
 
-const MOCK: NoteItem[] = [
-  { id: '1', route: '/fees/payments', color: 'blue', text: 'Follow up with accounts on the Dec batch remittance before Friday', updated_at: new Date(Date.now() - 3600000).toISOString(), pinned: true },
-  { id: '2', route: '/students/list', color: 'pink', text: 'Aarav Sharma parent meeting scheduled — bring syllabus report', updated_at: new Date(Date.now() - 7200000).toISOString(), pinned: true },
-];
-
 function routeLabel(route: string) {
   return route.replace(/^\//, '').replace(/\//g, ' › ') || 'Home';
 }
 
 export function PinnedNotes() {
-  const [notes, setNotes] = useState<NoteItem[]>(MOCK);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
 
   useEffect(() => {
     const token = getAccessToken();

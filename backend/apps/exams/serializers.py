@@ -27,6 +27,9 @@ from .models import (
 )
 
 
+from apps.core.school_scope import SameSchoolMixin  # noqa: E402
+
+
 class ExamTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExamType
@@ -733,7 +736,7 @@ class ReportCardSettingSerializer(serializers.ModelSerializer):
         ]
 
 
-class ExamResultModerationFlagSerializer(serializers.ModelSerializer):
+class ExamResultModerationFlagSerializer(SameSchoolMixin, serializers.ModelSerializer):
     student_name = serializers.SerializerMethodField()
     class_name = serializers.CharField(source="school_class.name", read_only=True)
     section_name = serializers.CharField(source="section.name", read_only=True)

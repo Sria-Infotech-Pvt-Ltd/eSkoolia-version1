@@ -6,6 +6,9 @@ import logging
 
 from celery import shared_task
 
+from .greetings import send_daily_greetings  # noqa: E402,F401  (registers the task)
+from .school_mail import send_school_mail  # noqa: E402,F401  (registers the task)
+
 logger = logging.getLogger(__name__)
 
 

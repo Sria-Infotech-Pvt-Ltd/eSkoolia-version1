@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2, Loader2, AlertTriangle, Image as ImageIcon, UploadCloud,
@@ -428,8 +429,7 @@ export function DocumentBrandingPanel() {
                       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                         <div style={{ width: 30, height: 30, borderRadius: 7, background: "#fff", border: "1px solid var(--bd)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
                           {schoolLogoUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={schoolLogoUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                            <AuthImage src={schoolLogoUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
                           ) : (
                             <ImageIcon size={14} style={{ color: "var(--ink-4)" }} />
                           )}

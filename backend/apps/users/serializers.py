@@ -89,10 +89,10 @@ class LoginTokenObtainPairSerializer(TokenObtainPairSerializer):
             raise AuthenticationFailed(blocked_reason)
 
         if candidates.exists() and not user:
-            raise AuthenticationFailed("Invalid password.")
+            raise AuthenticationFailed("Incorrect username or password.")
 
         if not user:
-            raise AuthenticationFailed("No account was found for the provided username, email, phone, or name.")
+            raise AuthenticationFailed("Incorrect username or password.")
 
         # ── Tenant-scope check ────────────────────────────────────────────────
         # When on a school subdomain the authenticated user MUST belong to

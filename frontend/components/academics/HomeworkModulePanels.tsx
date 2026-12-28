@@ -193,11 +193,11 @@ function useHomeworkLookups() {
   useEffect(() => {
     const load = async () => {
       const [yearData, classData, sectionData, subjectData, studentData] = await Promise.all([
-        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/"),
-        apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/"),
-        apiGet<ApiList<Section>>("/api/v1/core/sections/"),
-        apiGet<ApiList<Subject>>("/api/v1/core/subjects/"),
-        apiGet<ApiList<Student>>("/api/v1/students/students/"),
+        apiGet<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000"),
+        apiGet<ApiList<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
+        apiGet<ApiList<Section>>("/api/v1/core/sections/?page_size=1000"),
+        apiGet<ApiList<Subject>>("/api/v1/core/subjects/?page_size=1000"),
+        apiGet<ApiList<Student>>("/api/v1/students/students/?page_size=10000"),
       ]);
       setYears(listData(yearData));
       setClasses(sortAcademicsClasses(listData(classData)));

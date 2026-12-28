@@ -8,7 +8,9 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.mail import send_mail
 from django.conf import settings
-import random
+import hashlib
+import logging
+import secrets
 from .serializers import LoginTokenObtainPairSerializer
 
 
@@ -31,6 +33,9 @@ class LoginView(TokenObtainPairView):
             ip_address = request.META.get("REMOTE_ADDR")
         user_agent = request.META.get("HTTP_USER_AGENT", "")[:1000]
         login_value = (request.data.get("username") or "").strip()
+        attempt = hashlib.sha256(f"{login_value.lower()}|{ip_address}".encode()).hexdigest()
+        if cache.get(f"login-miss:{attempt}", 0) >= 10:
+            return Response({"detail": "Too many attempts. Please try again in 15 minutes."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         try:
             response = super().post(request, *args, **kwargs)
@@ -55,6 +60,11 @@ class LoginView(TokenObtainPairView):
                 logging.getLogger(__name__).exception("Failed to log successful login")
             return response
         except Exception as e:
+            cache.add(f"login-miss:{attempt}", 0, timeout=900)
+            try:
+                cache.incr(f"login-miss:{attempt}")
+            except ValueError:
+                pass
             try:
                 from .models import UserLoginLog
                 UserLoginLog.objects.create(
@@ -211,6 +221,32 @@ class ChangePasswordView(APIView):
 User = get_user_model()
 _OTP_TTL = 600  # 10 minutes
 _OTP_KEY = "pwd_reset_otp_{email}"
+_OTP_MAX_MISSES = 5
+_RESET_SENT = "If an account uses this email address, a reset code has been sent to it."
+
+
+def _hit(kind, value, limit, seconds):
+    """Count one event. True when the limit has been passed."""
+    key = f"{kind}:{hashlib.sha256(str(value).lower().encode()).hexdigest()}"
+    cache.add(key, 0, timeout=seconds)
+    try:
+        return cache.incr(key) > limit
+    except ValueError:  # expired between the two calls
+        cache.set(key, 1, timeout=seconds)
+        return False
+
+
+def _code_is_valid(email, code):
+    """Compare the reset code; after 5 misses the code is cancelled."""
+    key = _OTP_KEY.format(email=email)
+    stored = cache.get(key)
+    if not stored:
+        return False
+    if secrets.compare_digest(str(stored).encode(), str(code).encode()):
+        return True
+    if _hit("otp-miss", f"{email}|{stored}", _OTP_MAX_MISSES - 1, _OTP_TTL):
+        cache.delete(key)
+    return False
 
 
 class ForgotPasswordView(APIView):
@@ -227,14 +263,14 @@ class ForgotPasswordView(APIView):
         if not email:
             return Response({"detail": "Email is required."}, status=status.HTTP_400_BAD_REQUEST)
 
+        if _hit("otp-request", email, 5, 3600):
+            return Response({"detail": "Too many requests. Please try again in an hour."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if not user:
-            return Response(
-                {"detail": "No account is registered with that email address."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"ok": True, "message": _RESET_SENT}, status=status.HTTP_200_OK)
 
-        otp = str(random.randint(100000, 999999))
+        otp = str(secrets.randbelow(900000) + 100000)
         cache.set(_OTP_KEY.format(email=email), otp, timeout=_OTP_TTL)
 
         from_email = settings.EMAIL_HOST_USER or settings.DEFAULT_FROM_EMAIL
@@ -249,15 +285,11 @@ class ForgotPasswordView(APIView):
         )
         try:
             send_mail(subject, message, from_email, [user.email], fail_silently=False)
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).exception("SMTP error for %s", email)
-            return Response(
-                {"detail": f"Could not send email. Please try again later. ({exc})"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        except Exception:
+            # Same reply as for an unknown address; the cause is in the server log.
+            logging.getLogger(__name__).exception("Password reset email failed for user %s", user.pk)
 
-        return Response({"ok": True, "message": "Reset code sent to your email."}, status=status.HTTP_200_OK)
+        return Response({"ok": True, "message": _RESET_SENT}, status=status.HTTP_200_OK)
 
 
 class VerifyResetCodeView(APIView):
@@ -276,8 +308,7 @@ class VerifyResetCodeView(APIView):
         if not email or not code:
             return Response({"detail": "email and code are required."}, status=status.HTTP_400_BAD_REQUEST)
 
-        stored = cache.get(_OTP_KEY.format(email=email))
-        if not stored or stored != code:
+        if not _code_is_valid(email, code):
             return Response(
                 {"detail": "Invalid or expired code. Please request a new one."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -308,8 +339,7 @@ class ResetPasswordView(APIView):
         if len(new_password) < 6:
             return Response({"detail": "Password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
 
-        stored = cache.get(_OTP_KEY.format(email=email))
-        if not stored or stored != code:
+        if not _code_is_valid(email, code):
             return Response(
                 {"detail": "Invalid or expired code. Please request a new one."},
                 status=status.HTTP_400_BAD_REQUEST,

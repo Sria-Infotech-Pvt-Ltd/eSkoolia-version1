@@ -82,7 +82,7 @@ export function FeesGroupPanel() {
 
   const loadAcademicYears = async () => {
     try {
-      const data = await apiRequestWithRefresh<ListApiResponse<AcademicYear>>("/api/v1/core/academic-years/");
+      const data = await apiRequestWithRefresh<ListApiResponse<AcademicYear>>("/api/v1/core/academic-years/?page_size=1000");
       const items = extractListData(data);
       setAcademicYears(items);
       if (items.length > 0 && !formAcademicYear) {

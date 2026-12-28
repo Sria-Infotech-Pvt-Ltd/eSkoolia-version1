@@ -8,8 +8,8 @@ export async function POST(req: Request) {
   const upstream = await proxyRequest(req, "/api/v1/students/groups/bulk-assign/", {
     method: "POST",
     body: {
-      student_ids: ids,
-      group_id: body.groupId,
+      studentIds: ids,
+      groupId: body.groupId,
     },
   });
 

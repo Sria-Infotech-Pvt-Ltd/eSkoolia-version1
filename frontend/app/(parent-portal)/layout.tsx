@@ -11,6 +11,7 @@
  * name without a dropdown.
  */
 
+import { AuthImage } from "@/components/shared/AuthImage";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -91,7 +92,7 @@ function ChildSwitcher() {
       >
         {/* Avatar */}
         {selectedChild.photo_url ? (
-          <img
+          <AuthImage
             src={selectedChild.photo_url}
             alt={selectedChild.name}
             style={{ width: 26, height: 26, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
@@ -176,7 +177,7 @@ function ChildSwitcher() {
                 }}
               >
                 {c.photo_url ? (
-                  <img src={c.photo_url} alt={c.name} style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} />
+                  <AuthImage src={c.photo_url} alt={c.name} style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} />
                 ) : (
                   <div style={{ width: 28, height: 28, borderRadius: "50%", background: isSelected ? "linear-gradient(135deg, var(--pu) 0%, var(--pu-deep) 100%)" : "var(--pu-soft)", color: isSelected ? "#fff" : "var(--pu)", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
                     {ci}

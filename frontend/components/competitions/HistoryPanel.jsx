@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { inspireHubStore } from './inspireHubStore';
 
 /**
@@ -9,14 +9,16 @@ import { inspireHubStore } from './inspireHubStore';
  *  Each row: title + date + level + chips for participants/wins · click to edit.
  */
 export default function HistoryPanel({ onEdit, onNew }) {
-  const all = inspireHubStore.list();
+  const version = useSyncExternalStore(inspireHubStore.subscribe, inspireHubStore.version, () => 0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const all = useMemo(() => inspireHubStore.list(), [version]);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
   const [type, setType] = useState('');
   const [level, setLevel] = useState('');
   const [month, setMonth] = useState('');
   const [sort, setSort] = useState('date_desc');
-  const [tick, setTick] = useState(0); // force-refresh after delete
+  const [problem, setProblem] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const filtered = useMemo(() => {
@@ -44,7 +46,7 @@ export default function HistoryPanel({ onEdit, onNew }) {
     });
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, q, status, type, level, month, sort, tick]);
+  }, [all, q, status, type, level, month, sort]);
 
   const types = uniqVals(all, 'comp_type');
   const levels = uniqVals(all, 'level');
@@ -53,18 +55,18 @@ export default function HistoryPanel({ onEdit, onNew }) {
   function del(id, e) {
     e.stopPropagation();
     if (!window.confirm('Delete this event?')) return;
-    inspireHubStore.remove(id); setTick((x) => x + 1);
+    inspireHubStore.remove(id).then(() => setProblem(''), (err) => setProblem(`Not deleted. ${err?.message || ''}`));
   }
   function dup(c, e) {
     e.stopPropagation();
     const copy = { ...c, id: undefined, name: (c.name || '') + ' (copy)', status: 'draft' };
-    delete copy.finalised_at;
-    inspireHubStore.saveDraft(copy);
-    setTick((x) => x + 1);
+    delete copy.finalised_at; delete copy.updated_at;
+    inspireHubStore.saveDraft(copy).then(() => setProblem(''), (err) => setProblem(`Not copied. ${err?.message || ''}`));
   }
 
   return (
     <div className="px-5 md:px-7 py-5 space-y-4">
+      {problem && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-[12.5px] font-semibold text-rose-800">{problem}</p>}
       {/* Header strip */}
       <div className="flex flex-wrap items-end gap-3 pb-1">
         <div className="flex-1 min-w-[200px]">
@@ -205,7 +207,7 @@ export default function HistoryPanel({ onEdit, onNew }) {
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="text-[14px] font-extrabold text-slate-900 truncate">{prettyName(c.name) || 'Untitled event'}</h4>
                         {isDraft
-                          ? <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">DRAFT</span>
+                          ? <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">{c.date > new Date().toISOString().slice(0, 10) && r.length === 0 ? 'UPCOMING' : 'DRAFT'}</span>
                           : <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">FINAL</span>}
                       </div>
                       <div className="mt-0.5 text-[11.5px] text-slate-500 flex items-center gap-2 flex-wrap">
