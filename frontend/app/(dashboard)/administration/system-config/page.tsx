@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAdminTabScrollReset } from "@/components/administration/useAdminTabScrollReset";
 import { Settings, BookMarked } from "lucide-react";
 import { AdminSetupPanel } from "@/components/administration/AdminSetupPanel";
 import { StudentCategoryManagerPanel } from "@/components/students/StudentCategoryManagerPanel";
@@ -14,6 +15,7 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function SystemConfigPage() {
   const [active, setActive] = useState<TabId>("admin-setup");
+  const contentRef = useAdminTabScrollReset(active);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -59,7 +61,7 @@ export default function SystemConfigPage() {
       </div>
 
       {/* Panel content */}
-      <div style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
+      <div ref={contentRef} style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
         {active === "admin-setup"        && <AdminSetupPanel />}
         {active === "student-categories" && <StudentCategoryManagerPanel />}
       </div>

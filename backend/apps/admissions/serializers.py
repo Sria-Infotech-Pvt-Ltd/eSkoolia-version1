@@ -111,6 +111,24 @@ def _normalize_phone(value, field_name, required=False):
     return phone
 
 
+def _normalize_indian_mobile(value, field_name, required=False):
+    """Visitor Book / Phone Call Log only: accept a 10-digit Indian mobile
+    number, optionally prefixed with +91, and store the 10-digit form so it
+    stays compatible with existing saved numbers and duplicate checks."""
+    phone = re.sub(r"[\s-]", "", str(value or "").strip())
+    if not phone:
+        if required:
+            raise serializers.ValidationError({field_name: "This field is required."})
+        return ""
+    if phone.startswith("+91"):
+        phone = phone[3:]
+    if not re.fullmatch(r"[6-9]\d{9}", phone):
+        raise serializers.ValidationError(
+            {field_name: "Enter a valid 10-digit Indian mobile number (starting with 6-9), optionally prefixed with +91."}
+        )
+    return phone
+
+
 def _parse_time_value(value):
     time_str = str(value or "").strip()
     if not time_str:
@@ -415,6 +433,8 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
     file_upload = serializers.FileField(write_only=True, required=False, allow_null=True)
     file_url = serializers.SerializerMethodField(read_only=True)
     purpose = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    # Out time is optional: it can be recorded later when the visitor leaves.
+    out_time = serializers.CharField(max_length=32, required=False, allow_blank=True)
 
     class Meta:
         model = VisitorBookEntry
@@ -497,7 +517,6 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
             "name": "Name is required.",
             "date": "Date is required.",
             "in_time": "In time is required.",
-            "out_time": "Out time is required.",
             "no_of_person": "Enter a valid number of persons",
         }
 
@@ -524,7 +543,7 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
             elif not NAME_PATTERN.match(name_value):
                 errors["name"] = "Name must contain only letters, spaces, and hyphens"
 
-        phone = _normalize_phone(
+        phone = _normalize_indian_mobile(
             _sanitize_text(_incoming_or_instance("phone", "")),
             "phone",
             required=False,
@@ -1162,8 +1181,8 @@ class PostalDispatchEntrySerializer(serializers.ModelSerializer):
             errors["reference_no"] = "Reference No must be at least 3 characters."
         elif len(reference_no) > 20:
             errors["reference_no"] = "Reference No must not exceed 20 characters."
-        elif not re.fullmatch(r"[A-Za-z0-9\-]+", reference_no):
-            errors["reference_no"] = "Reference No must be alphanumeric (letters, numbers, hyphens only)."
+        elif not re.fullmatch(r"[A-Za-z0-9\-/]+", reference_no):
+            errors["reference_no"] = "Reference No may contain only letters, numbers, hyphens (-) and slashes (/)."
 
         if not address:
             errors["address"] = "Address is required."
@@ -1290,7 +1309,7 @@ class PhoneCallLogEntrySerializer(serializers.ModelSerializer):
         elif not _is_meaningful_text(caller_name):
             errors["name"] = "Please enter a meaningful name."
 
-        phone = _normalize_phone(
+        phone = _normalize_indian_mobile(
             attrs.get("phone", getattr(self.instance, "phone", "")),
             "phone",
             required=True,

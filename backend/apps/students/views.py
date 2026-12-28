@@ -235,6 +235,22 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
         exists = queryset.exists()
         return Response({"success": True, "exists": exists, "message": "Category exists." if exists else "Category available."})
 
+    @action(detail=False, methods=["get"], url_path="check-code")
+    def check_code(self, request):
+        # Pre-submit duplicate-code warning for the category form. Mirrors the
+        # serializer's validate_code() rule (same school, not deleted,
+        # case-insensitive); exclude_id lets an edit keep its own code.
+        code = str(request.query_params.get("code") or "").strip()
+        if not code:
+            return Response({"success": False, "message": "Category code is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        queryset = self.get_queryset().filter(is_deleted=False, code__iexact=code)
+        exclude_id = str(request.query_params.get("exclude_id") or "").strip()
+        if exclude_id.isdigit():
+            queryset = queryset.exclude(id=int(exclude_id))
+        exists = queryset.exists()
+        return Response({"success": True, "exists": exists, "message": "Category code exists." if exists else "Category code available."})
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         if not serializer.is_valid():
@@ -1562,6 +1578,7 @@ class StudentViewSet(TenantScopedModelViewSet):
                         "inactive_count": 0,
                         "archived_count": 0,
                         "new_count": 0,
+                        "new_last_7_days_count": 0,
                         "docs_pending_count": 0,
                     },
                 },
@@ -1596,6 +1613,8 @@ class StudentViewSet(TenantScopedModelViewSet):
         docs_pending = live.filter(is_disabled=True).count()
         cutoff = timezone.now() - timedelta(days=30)
         new_count = live.filter(created_at__gte=cutoff).count()
+        # "Total enrolled" card hint: students added in the last 7 days.
+        new_last_7_days = live.filter(created_at__gte=timezone.now() - timedelta(days=7)).count()
 
         return Response(
             {
@@ -1607,6 +1626,7 @@ class StudentViewSet(TenantScopedModelViewSet):
                     "inactive_count": inactive,
                     "archived_count": archived,
                     "new_count": new_count,
+                    "new_last_7_days_count": new_last_7_days,
                     "docs_pending_count": docs_pending,
                 },
             },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAdminTabScrollReset } from "@/components/administration/useAdminTabScrollReset";
 import { UserSearch, AlertCircle, Phone } from "lucide-react";
 import { VisitorBookPanel } from "@/components/administration/VisitorBookPanel";
 import { ComplaintPanel } from "@/components/administration/ComplaintPanel";
@@ -16,6 +17,7 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function CommunicationHubPage() {
   const [active, setActive] = useState<TabId>("visitors");
+  const contentRef = useAdminTabScrollReset(active);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -61,7 +63,7 @@ export default function CommunicationHubPage() {
       </div>
 
       {/* Panel content */}
-      <div style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
+      <div ref={contentRef} style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
         {active === "visitors"   && <VisitorBookPanel />}
         {active === "complaints" && <ComplaintPanel />}
         {active === "calls"      && <PhoneCallLogPanel />}

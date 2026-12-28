@@ -137,12 +137,11 @@ export function PostalReceivePanel() {
     try {
       setLoading(true);
       setError("");
-      const data = await apiGet<ApiList<PostalReceiveRow>>("/api/v1/admissions/postal-receive/");
+      const data = await apiGet<ApiList<PostalReceiveRow>>("/api/v1/admissions/postal-receive/?page_size=10000");
       const rows = listData(data);
       const count = getTotalCount(data);
       setItems(rows);
       setTotalRecords(count);
-      setTotalPages(Math.max(1, Math.ceil(count / pageSize)));
     } catch (err: unknown) {
       const message = getErrorMessage(err, "Unable to load postal receive records.");
       setError(message);
@@ -325,6 +324,7 @@ export function PostalReceivePanel() {
     setSearch("");
     setFilterDate("");
     setFilterChips([]);
+    setPage(1);
   };
 
   const filteredSorted = useMemo(() => {
@@ -346,6 +346,12 @@ export function PostalReceivePanel() {
     });
     return next;
   }, [items, search, sortKey, sortDir, filterDate]);
+
+  // Page count follows the search/date-filtered rows, not the unfiltered server count.
+  const filteredCount = filteredSorted.length;
+  useEffect(() => {
+    setTotalPages(Math.max(1, Math.ceil(filteredCount / pageSize)));
+  }, [filteredCount, pageSize]);
 
   const safePage = Math.min(page, totalPages);
   const pageStart = (safePage - 1) * pageSize;
@@ -468,11 +474,11 @@ export function PostalReceivePanel() {
                 <div className={s.filterGrid8} style={{ gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))" }}>
                   <label className={s.fLbl}>
                     <span>Search</span>
-                    <input className={s.filterInput} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Title, Reference No..." />
+                    <input className={s.filterInput} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Title, Reference No..." />
                   </label>
                   <label className={s.fLbl}>
                     <span>Date</span>
-                    <input type="date" className={s.filterInput} value={filterDate} onChange={(e) => setFilterDate(e.target.value)} />
+                    <input type="date" className={s.filterInput} value={filterDate} onChange={(e) => { setFilterDate(e.target.value); setPage(1); }} />
                   </label>
                 </div>
                 <div className={s.filterBottom}>
@@ -531,7 +537,7 @@ export function PostalReceivePanel() {
                 
                 <div className={s.tblFooter}>
                   <span className={s.tblFooterTxt}>
-                    Showing page {page} of {totalPages} ({totalRecords} total records)
+                    Showing {filteredCount} of {totalRecords} total records · page {safePage} of {totalPages}
                   </span>
                   
                   <div style={{ display: "flex", gap: 12, alignItems: "center" }}>

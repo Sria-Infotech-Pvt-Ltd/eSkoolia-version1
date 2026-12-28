@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAdminTabScrollReset } from "@/components/administration/useAdminTabScrollReset";
 import { Mail, Send } from "lucide-react";
 import { PostalReceivePanel } from "@/components/administration/PostalReceivePanel";
 import { PostalDispatchPanel } from "@/components/administration/PostalDispatchPanel";
@@ -14,6 +15,7 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function PostalManagementPage() {
   const [active, setActive] = useState<TabId>("receive");
+  const contentRef = useAdminTabScrollReset(active);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -59,7 +61,7 @@ export default function PostalManagementPage() {
       </div>
 
       {/* Panel content */}
-      <div style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
+      <div ref={contentRef} style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
         {active === "receive"  && <PostalReceivePanel />}
         {active === "dispatch" && <PostalDispatchPanel />}
       </div>
