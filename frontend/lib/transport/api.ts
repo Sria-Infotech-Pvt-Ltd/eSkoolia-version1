@@ -8,6 +8,7 @@
  */
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { minutesOf, pad, TODAY, toISO } from "./format";
+import { FEE_REPORT_KEYS, TRANSPORT_FEES_ENABLED } from "./features";
 import type {
   AlertSeverity, AlertState, AlertType, AllocationStatus, Attendant, AttendanceEntry, AttendanceShift,
   DashboardSummary, Driver, FuelEntry, FuelSummary, GeneratedReport, ReportDef, RouteShift, RouteStop,
@@ -395,13 +396,14 @@ export async function loadTransportData(): Promise<TransportData> {
     trend: (fuelSummaryRaw.trend ?? []).map((row: Raw) => ({ month: row.month, spend: num(row.spend), litres: num(row.litres) })),
   } : null;
 
-  const reports: ReportDef[] = reportsRaw.map((r) => ({
+  // The "Transport fee collection" report is hidden while TRANSPORT_FEES_ENABLED is off (fees live in the Fees module).
+  const reports: ReportDef[] = reportsRaw.filter((r) => TRANSPORT_FEES_ENABLED || !FEE_REPORT_KEYS.includes(r.key)).map((r) => ({
     key: r.key, name: r.name, rhythm: r.rhythm, icon: REPORT_ICON[r.key] ?? "FileBarChart", category: r.category,
     dot: r.last_generated ? "ok" : "warn", lastGenerated: r.last_generated ? String(r.last_generated).slice(0, 10) : "",
     description: r.description,
   }));
   const reportName = new Map(reports.map((r) => [r.key, r.name]));
-  const recentReports: GeneratedReport[] = recentRaw.map((r) => ({
+  const recentReports: GeneratedReport[] = recentRaw.filter((r) => TRANSPORT_FEES_ENABLED || !FEE_REPORT_KEYS.includes(r.report)).map((r) => ({
     report: reportName.get(r.report) ?? r.report, period: r.period, scope: r.scope,
     format: r.file_format === "excel" ? "Excel" : "PDF",
     generated: r.created_at ? new Date(r.created_at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—",
@@ -455,6 +457,10 @@ export async function loadRegister(date: string, shift: AttendanceShift): Promis
     out[ids.student(row.student)] = {
       boarded: !!row.boarded, late: !!row.late, ...(row.note ? { note: row.note } : {}),
       marked: !!row.marked, scannedAt: row.scanned_at ?? null, source: row.source ?? null,
+      row: {
+        routePk: row.route ?? null, stopPk: row.stop ?? null, name: row.student_name ?? "", admission: row.admission_no ?? "",
+        cls: row.class_name ?? "", section: row.section_name ?? "",
+      },
     };
   });
   return out;

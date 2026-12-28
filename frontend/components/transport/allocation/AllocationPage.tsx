@@ -6,6 +6,7 @@ import { classLabel, classLine, sortClasses } from "@/lib/transport/catalog";
 import { useTransport, useVehicles } from "@/lib/transport/store";
 import { fmtTime, initials, inr, plural } from "@/lib/transport/format";
 import { downloadCsv, type CsvColumn } from "@/lib/transport/csv";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import type { AllocationStatus, Student } from "@/lib/transport/types";
 import {
   Avatar, Badge, BulkBar, Button, Chip, ConfirmDialog, ContextBar, Drawer, DrawerActions, DrawerHeader, DrawerHighlight,
@@ -101,7 +102,8 @@ export function AllocationPage() {
     { header: "Student ID", value: (s) => s.id }, { header: "Admission no.", value: (s) => s.admission }, { header: "Name", value: (s) => s.name },
     { header: "Class", value: (s) => `${s.cls}${s.section ? `-${s.section}` : ""}` }, { header: "Roll", value: (s) => s.roll }, { header: "Route", value: (s) => routeName(s.routeCode) },
     { header: "Pickup point", value: (s) => stopOf(s)?.name ?? "—" }, { header: "Bus", value: (s) => s.busReg ?? "—" },
-    { header: "Fare / month", value: (s) => s.fare }, { header: "Status", value: (s) => s.status },
+    // Fee column hidden while TRANSPORT_FEES_ENABLED is off (fees live in the Fees module).
+    ...(FEES ? [{ header: "Fare / month", value: (s: Student) => s.fare }] : []), { header: "Status", value: (s) => s.status },
   ];
   const exportVisible = () => { downloadCsv("transport-allocation.csv", csv, visible); toast(`Exported ${plural(visible.length, "student")} to CSV`); };
 
@@ -140,11 +142,11 @@ export function AllocationPage() {
   const confirmText = (() => {
     if (!confirm) return null;
     if (confirm.kind === "bulkRemove") {
-      return { title: `Remove ${plural(selection.count, "student")} from transport?`, message: "Their seats are released and their monthly transport fare is cleared. They stay listed as Pending.", label: "Remove all" };
+      return { title: `Remove ${plural(selection.count, "student")} from transport?`, message: FEES ? "Their seats are released and their monthly transport fare is cleared. They stay listed as Pending." : "Their seats are released. They stay listed as Pending.", label: "Remove all" };
     }
     const s = byId(confirm.id);
     if (!s) return null;
-    return { title: `Remove ${s.name} from transport?`, message: `Their seat on ${s.routeCode ? routeName(s.routeCode) : "their route"} is released and their monthly transport fare is cleared. They stay listed as Pending.`, label: "Remove" };
+    return { title: `Remove ${s.name} from transport?`, message: `Their seat on ${s.routeCode ? routeName(s.routeCode) : "their route"} is released${FEES ? " and their monthly transport fare is cleared" : ""}. They stay listed as Pending.`, label: "Remove" };
   })();
 
   const drawer = byId(drawerId);
@@ -163,17 +165,19 @@ export function AllocationPage() {
       ]} />
 
       <PageHero eyebrow="Transport · Students" title="Student" accent="allocation"
-        sub="Who rides which bus, from which stop, at what fare. Resolve pending requests and the waitlist before the term fee run."
+        sub={FEES
+          ? "Who rides which bus, from which stop, at what fare. Resolve pending requests and the waitlist before the term fee run."
+          : "Who rides which bus, from which stop. Resolve pending requests and the waitlist."}
         actions={<>
           <HeroSecondary onClick={exportVisible}>Export CSV</HeroSecondary>
           <HeroPrimary icon={false} onClick={() => openWizard()}>Bulk Allocate</HeroPrimary>
         </>} />
 
-      <KpiGrid>
+      <KpiGrid cols={FEES ? 4 : 3}>
         <KpiCard loading={loading} label="Allocated" value={allocated.length} sub="Students with a seat this term" color={T.green} />
         <KpiCard loading={loading} label="Pending" value={pending} sub="Awaiting a pickup point" color={T.amber} />
         <KpiCard loading={loading} label="Waitlisted" value={waitlisted} sub="Routes at full capacity" />
-        <KpiCard loading={loading} label="Monthly fees" value={inr(fees)} sub="Sum of allocated monthly fares" color={T.pu} />
+        {FEES && <KpiCard loading={loading} label="Monthly fees" value={inr(fees)} sub="Sum of allocated monthly fares" color={T.pu} />}
       </KpiGrid>
 
       <SmartFilter chips={chips} groupingChip="Grouped by class" onReset={resetFilters} fields={[
@@ -183,8 +187,8 @@ export function AllocationPage() {
           options: [{ value: ALL, label: "All routes" }, ...routes.map((r) => ({ value: r.code, label: `${r.code} · ${r.name}` }))] },
         { key: "bus", label: "Bus", value: fBus, onChange: setFBus,
           options: [{ value: ALL, label: "All buses" }, ...busOptions.map((b) => ({ value: b, label: b }))] },
-        { key: "fare", label: "Fare", value: fFare, onChange: setFFare,
-          options: [{ value: ALL, label: "Any fare" }, { value: "upto1800", label: "Up to ₹1,800" }, { value: "above1800", label: "Above ₹1,800" }] },
+        ...(FEES ? [{ key: "fare", label: "Fare", value: fFare, onChange: setFFare,
+          options: [{ value: ALL, label: "Any fare" }, { value: "upto1800", label: "Up to ₹1,800" }, { value: "above1800", label: "Above ₹1,800" }] }] : []),
       ]} />
 
       <SearchRow value={query} onChange={setQuery} onSubmit={runSearch} placeholder="Search by student, admission no. or stop…"
@@ -220,7 +224,7 @@ export function AllocationPage() {
                     <thead>
                       <tr>
                         <th style={{ width: 42 }}><span className="sr-only">Select</span></th>
-                        <th>Student</th><th>Admission no.</th><th>Route</th><th>Pickup point</th><th>Bus</th><th>Fare / month</th><th>Status</th>
+                        <th>Student</th><th>Admission no.</th><th>Route</th><th>Pickup point</th><th>Bus</th>{FEES && <th>Fare / month</th>}<th>Status</th>
                         <th style={{ textAlign: "right" }}>Actions</th>
                       </tr>
                     </thead>
@@ -235,7 +239,7 @@ export function AllocationPage() {
                             <td>{routeName(s.routeCode)}</td>
                             <td>{stopOf(s)?.name ?? "—"}</td>
                             <td className="tp-mono" style={{ fontSize: 12 }}>{s.busReg ?? "—"}</td>
-                            <td style={{ fontWeight: 700 }}>{s.fare ? inr(s.fare) : "—"}</td>
+                            {FEES && <td style={{ fontWeight: 700 }}>{s.fare ? inr(s.fare) : "—"}</td>}
                             <td><StatusBadge status={s.status} /></td>
                             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                               <RowIconButton label={`View ${s.name}`} onClick={() => setDrawerId(s.id)}><Eye size={15} strokeWidth={1.8} /></RowIconButton>
@@ -245,7 +249,7 @@ export function AllocationPage() {
                           </tr>
                         );
                       })}
-                      <ShowMoreRow colSpan={9} remaining={rows.length - limit} step={PAGE} noun="students"
+                      <ShowMoreRow colSpan={FEES ? 9 : 8} remaining={rows.length - limit} step={PAGE} noun="students"
                         onMore={() => setLimits((l) => ({ ...l, [key]: limit + PAGE }))} />
                     </tbody>
                   </table>
@@ -271,7 +275,7 @@ export function AllocationPage() {
           <Drawer open onClose={() => setDrawerId(null)} label={`Student ${drawer.name}`}>
             <DrawerHeader avatar={initials(drawer.name)} title={drawer.name} sub={classLine(drawer)} idLabel={drawer.admission}
               badges={<><StatusBadge status={drawer.status} /><Badge tone="purple">{drawer.routeCode ?? "No route"}</Badge></>} />
-            <DrawerHighlight items={[{ label: "Monthly fare", value: drawer.fare ? inr(drawer.fare) : "—" }, { label: "Boarded (30d)", value: drawer.attendance30d === null ? "—" : `${drawer.attendance30d}%` }]} />
+            <DrawerHighlight items={[...(FEES ? [{ label: "Monthly fare", value: drawer.fare ? inr(drawer.fare) : "—" }] : []), { label: "Boarded (30d)", value: drawer.attendance30d === null ? "—" : `${drawer.attendance30d}%` }]} />
             <DrawerSection title="Allocation">
               <InfoRow label="Route">{routeName(drawer.routeCode)}</InfoRow>
               <InfoRow label="Pickup point">{st?.name ?? "—"}</InfoRow>

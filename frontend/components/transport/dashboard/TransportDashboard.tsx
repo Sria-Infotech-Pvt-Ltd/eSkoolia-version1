@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useTransport, useVehicles } from "@/lib/transport/store";
 import { capacityOf } from "@/lib/transport/catalog";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import { TODAY, clockOf, daysLeft, inr, num, plural, toISO } from "@/lib/transport/format";
 import type { AlertSeverity, AlertType, TransportAlert } from "@/lib/transport/types";
 import {
@@ -146,7 +147,9 @@ export function TransportDashboard() {
             description={`Fuel spend ${inr(fuelMtd)} MTD · ${overdue.length ? `${plural(overdue.length, "service")} overdue on ${overduePlates}.` : "no services overdue."}`}
             ctas={[{ label: "Maintenance", href: "/transport/maintenance", variant: "outline" }, { label: "Fuel log", href: "/transport/maintenance?section=fuel", variant: "outline" }]} />
           <ModuleCard icon={FileBarChart} rhythm="Live" title="Reports" dot="ok" span2
-            description="Route-wise strength, vehicle utilisation, fee collection, duty roster, boarding register and cost reports — generated as PDF or Excel."
+            description={FEES
+              ? "Route-wise strength, vehicle utilisation, fee collection, duty roster, boarding register and cost reports — generated as PDF or Excel."
+              : "Route-wise strength, vehicle utilisation, duty roster, boarding register and cost reports — generated as PDF or Excel."}
             ctas={[{ label: "Open reports", href: "/transport/reports", variant: "outline" }]} />
         </div>
 

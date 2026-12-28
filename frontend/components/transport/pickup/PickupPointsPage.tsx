@@ -9,6 +9,7 @@ import { useTransport } from "@/lib/transport/store";
 import { defaultStopFare } from "@/lib/transport/fares";
 import { fmtTime, inr, num, plural } from "@/lib/transport/format";
 import { downloadCsv, type CsvColumn } from "@/lib/transport/csv";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import type { RouteStop, TransportRoute } from "@/lib/transport/types";
 import {
   Badge, BulkBar, Button, SaveButton, Chip, ConfirmDialog, Drawer, DrawerActions, DrawerHeader, DrawerHighlight, DrawerSection, Field,
@@ -87,7 +88,8 @@ export function PickupPointsPage() {
     { header: "Landmark", value: (p) => p.stop.landmark }, { header: "Route", value: (p) => `${p.route.code} · ${p.route.name}` },
     { header: "Seq", value: (p) => p.stop.seq }, { header: "Latitude", value: (p) => p.stop.lat.toFixed(4) },
     { header: "Longitude", value: (p) => p.stop.lng.toFixed(4) }, { header: "Students", value: (p) => p.stop.students },
-    { header: "Monthly fare", value: (p) => p.stop.fare },
+    // Fee column hidden while TRANSPORT_FEES_ENABLED is off (fees live in the Fees module).
+    ...(FEES ? [{ header: "Monthly fare", value: (p: Point) => p.stop.fare }] : []),
   ];
   const exportVisible = () => {
     downloadCsv("transport-pickup-points.csv", csv, visible);
@@ -113,7 +115,8 @@ export function PickupPointsPage() {
   const submitForm = async (v: FormValues) => {
     if (!form) return;
     const input = {
-      name: v.name, landmark: v.landmark.trim(), fare: Math.max(0, Number(v.fare) || 0),
+      // Fare is only sent while fees are enabled; otherwise the stop keeps its saved fare.
+      name: v.name, landmark: v.landmark.trim(), ...(FEES ? { fare: Math.max(0, Number(v.fare) || 0) } : {}),
       lat: Number(v.lat), lng: Number(v.lng), pickupTime: v.pickupTime, dropTime: v.dropTime,
     };
     if (form.mode === "add") {
@@ -162,16 +165,18 @@ export function PickupPointsPage() {
   return (
     <TransportPage>
       <PageHero eyebrow="Transport · Stops" title="Pickup" accent="points"
-        sub="Every boarding point with its coordinates, the students who board there and the monthly fare. Select a row to see it on the map."
+        sub={FEES
+          ? "Every boarding point with its coordinates, the students who board there and the monthly fare. Select a row to see it on the map."
+          : "Every boarding point with its coordinates and the students who board there. Select a row to see it on the map."}
         actions={<>
           <HeroSecondary onClick={exportVisible}>Export CSV</HeroSecondary>
           <HeroPrimary onClick={() => setForm({ mode: "add" })}>Add Pickup Point</HeroPrimary>
         </>} />
 
-      <KpiGrid>
+      <KpiGrid cols={FEES ? 4 : 3}>
         <KpiCard loading={loading} label="Pickup points" value={points.length} sub={`Across ${plural(routes.length, "route")}`} />
         <KpiCard loading={loading} label="Students served" value={num(students)} sub="Boarding at a mapped point" color={T.green} />
-        <KpiCard loading={loading} label="Avg monthly fare" value={inr(avgFare)} sub="Distance-slab pricing" color={T.pu} />
+        {FEES && <KpiCard loading={loading} label="Avg monthly fare" value={inr(avgFare)} sub="Distance-slab pricing" color={T.pu} />}
         <KpiCard loading={loading} label="Low-strength stops" value={lowStrength} sub="Fewer than 4 students — review" color={T.amber} />
       </KpiGrid>
 
@@ -182,8 +187,8 @@ export function PickupPointsPage() {
           options: [{ value: ALL, label: "All zones" }, ...[...new Set(routes.map((r) => r.zone).filter(Boolean))].sort().map((z) => ({ value: z, label: z }))] },
         { key: "strength", label: "Strength", value: fStrength, onChange: setFStrength,
           options: [{ value: ALL, label: "Any strength" }, { value: "6plus", label: "6+ students" }, { value: "under6", label: "Under 6 students" }] },
-        { key: "fare", label: "Monthly fare", value: fFare, onChange: setFFare,
-          options: [{ value: ALL, label: "Any fare" }, { value: "upto1800", label: "Up to ₹1,800" }, { value: "above1800", label: "Above ₹1,800" }] },
+        ...(FEES ? [{ key: "fare", label: "Monthly fare", value: fFare, onChange: setFFare,
+          options: [{ value: ALL, label: "Any fare" }, { value: "upto1800", label: "Up to ₹1,800" }, { value: "above1800", label: "Above ₹1,800" }] }] : []),
       ]} />
 
       <SearchRow value={query} onChange={setQuery} onSubmit={runSearch} placeholder="Search by stop, landmark or route…"
@@ -207,7 +212,7 @@ export function PickupPointsPage() {
                 <thead>
                   <tr>
                     <th style={{ width: 42 }}><span className="sr-only">Select</span></th>
-                    <th>Stop</th><th>Route</th><th>Coordinates</th><th>Students</th><th>Monthly fare</th>
+                    <th>Stop</th><th>Route</th><th>Coordinates</th><th>Students</th>{FEES && <th>Monthly fare</th>}
                     <th style={{ textAlign: "right" }}>Actions</th>
                   </tr>
                 </thead>
@@ -231,7 +236,7 @@ export function PickupPointsPage() {
                         <td><Chip tone="purple">{r.code}</Chip></td>
                         <td className="tp-mono" style={{ fontSize: 11.5, color: T.inkChip, whiteSpace: "nowrap" }}>{s.lat.toFixed(4)}, {s.lng.toFixed(4)}</td>
                         <td>{s.students}</td>
-                        <td style={{ fontWeight: 700 }}>{inr(s.fare)}</td>
+                        {FEES && <td style={{ fontWeight: 700 }}>{inr(s.fare)}</td>}
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <RowIconButton label={`View ${s.name}`} onClick={() => { focus(s.id, false); setDrawerId(s.id); }}><Eye size={15} strokeWidth={1.8} /></RowIconButton>
                           <RowIconButton label={`Edit ${s.name}`} onClick={() => setForm({ mode: "edit", id: s.id })}><Pencil size={14} strokeWidth={1.8} /></RowIconButton>
@@ -280,7 +285,7 @@ export function PickupPointsPage() {
         <Drawer open onClose={() => setDrawerId(null)} label={`Pickup point ${drawer.stop.name}`}>
           <DrawerHeader avatar={String(drawer.stop.seq)} title={drawer.stop.name} sub={`${drawer.route.code} · ${drawer.route.name} · Stop ${drawer.stop.seq}`}
             idLabel={drawer.stop.pickupId} badges={<><Badge tone="green">Active</Badge>{drawer.route.zone && <Badge tone="purple">{drawer.route.zone} zone</Badge>}</>} />
-          <DrawerHighlight items={[{ label: "Students boarding", value: String(drawer.stop.students) }, { label: "Monthly fare", value: inr(drawer.stop.fare) }]} />
+          <DrawerHighlight items={[{ label: "Students boarding", value: String(drawer.stop.students) }, ...(FEES ? [{ label: "Monthly fare", value: inr(drawer.stop.fare) }] : [])]} />
           <DrawerSection title="Location">
             <InfoRow label="Landmark">{drawer.stop.landmark || "—"}</InfoRow>
             <InfoRow label="Latitude"><span className="tp-mono">{drawer.stop.lat.toFixed(4)}</span></InfoRow>
@@ -344,7 +349,7 @@ function PointForm({
     onSubmit({ ...v, name: v.name.trim() });
   };
   return (
-    <Modal open onClose={onClose} size="md" title={mode === "add" ? "Add pickup point" : "Edit pickup point"} subtitle="Location, route and monthly fare"
+    <Modal open onClose={onClose} size="md" title={mode === "add" ? "Add pickup point" : "Edit pickup point"} subtitle={FEES ? "Location, route and monthly fare" : "Location and route"}
       footer={<>
         <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <SaveButton onClick={submit}>{mode === "add" ? "Add pickup point" : "Save changes"}</SaveButton>
@@ -364,7 +369,7 @@ function PointForm({
         <Field label="Longitude" required error={errors.lng}><Input type="number" step="0.000001" value={v.lng} onChange={(e) => set("lng", e.target.value)} className="tp-mono" placeholder="e.g. 78.3908" /></Field>
         <Field label="Pickup time"><Input type="time" value={v.pickupTime} onChange={(e) => set("pickupTime", e.target.value)} /></Field>
         <Field label="Drop time"><Input type="time" value={v.dropTime} onChange={(e) => set("dropTime", e.target.value)} /></Field>
-        <Field label="Monthly fare (₹)" hint="Per student per month"><Input type="number" min={0} value={v.fare} onChange={(e) => set("fare", e.target.value)} /></Field>
+        {FEES && <Field label="Monthly fare (₹)" hint="Per student per month"><Input type="number" min={0} value={v.fare} onChange={(e) => set("fare", e.target.value)} /></Field>}
       </div>
     </Modal>
   );

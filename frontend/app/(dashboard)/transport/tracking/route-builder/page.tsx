@@ -3,6 +3,7 @@
 import { API_BASE_URL } from '@/lib/api';
 import { useEffect, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import { TRANSPORT_FEES_ENABLED } from '@/lib/transport/features';
 
 const RouteBuilderMap = dynamic(() => import('@/components/transport/RouteBuilderMap'), {
   ssr: false,
@@ -170,7 +171,8 @@ export default function RouteBuilderPage() {
             />
           </div>
 
-          <div>
+          {/* Fare input hidden while TRANSPORT_FEES_ENABLED is off; the route still saves the default fare the backend requires. */}
+          {TRANSPORT_FEES_ENABLED && <div>
             <label className="block text-sm font-semibold text-slate-700 mb-1">Fare (Rs.)</label>
             <input
               type="number"
@@ -179,7 +181,7 @@ export default function RouteBuilderPage() {
               placeholder="100"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
             />
-          </div>
+          </div>}
 
           <button
             onClick={saveRoute}

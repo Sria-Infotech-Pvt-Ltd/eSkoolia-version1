@@ -247,6 +247,8 @@ export interface AttendanceEntry {
   marked?: boolean;
   scannedAt?: string | null;
   source?: "manual" | "gps" | "rfid" | null;
+  /** Register row details (read-only): lets a past register list students no longer allocated. */
+  row?: { routePk: number | null; stopPk: number | null; name: string; admission: string; cls: string; section: string };
 }
 export type AttendanceShift = "morning" | "afternoon";
 

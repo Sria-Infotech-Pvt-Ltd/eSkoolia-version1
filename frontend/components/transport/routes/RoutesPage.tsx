@@ -9,6 +9,7 @@ import { useTransport, useVehicles } from "@/lib/transport/store";
 import { defaultStopFare } from "@/lib/transport/fares";
 import { addMinutes, fmtTime, inr, num, pad, plural } from "@/lib/transport/format";
 import { downloadCsv, type CsvColumn } from "@/lib/transport/csv";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import type { RouteStop, TransportRoute } from "@/lib/transport/types";
 import {
   Badge, BulkBar, Button, Chip, ConfirmDialog, Drawer, DrawerActions, DrawerHeader, DrawerHighlight, DrawerSection,
@@ -105,7 +106,8 @@ export function RoutesPage() {
     { header: "Seq", value: (x) => x.stop.seq }, { header: "Stop ID", value: (x) => x.stop.id }, { header: "Stop", value: (x) => x.stop.name },
     { header: "Landmark", value: (x) => x.stop.landmark }, { header: "Pickup time", value: (x) => fmtTime(x.stop.pickupTime) },
     { header: "Drop time", value: (x) => fmtTime(x.stop.dropTime) }, { header: "Students", value: (x) => x.stop.students },
-    { header: "Monthly fare", value: (x) => x.stop.fare },
+    // Fee column hidden while TRANSPORT_FEES_ENABLED is off (fees live in the Fees module).
+    ...(FEES ? [{ header: "Monthly fare", value: (x: StopRow) => x.stop.fare }] : []),
   ];
   const rowsFor = (ids?: Set<string>) => shown.flatMap((g) => g.stops.filter((s) => !ids || ids.has(s.id)).map((stop) => ({ route: g.route, stop })));
   const exportAll = () => {
@@ -138,7 +140,8 @@ export function RoutesPage() {
   const submitStop = async (v: StopFormValues) => {
     if (!stopForm) return;
     const input = {
-      name: v.name, landmark: v.landmark.trim(), fare: Math.max(0, Number(v.fare) || 0),
+      // Fare is only sent while fees are enabled; otherwise the stop keeps its saved fare.
+      name: v.name, landmark: v.landmark.trim(), ...(FEES ? { fare: Math.max(0, Number(v.fare) || 0) } : {}),
       lat: Number(v.lat), lng: Number(v.lng), pickupTime: v.pickupTime, dropTime: v.dropTime,
     };
     const ok = stopForm.mode === "add"
@@ -194,7 +197,9 @@ export function RoutesPage() {
   return (
     <TransportPage>
       <PageHero eyebrow="Transport · Routes" title="Route" accent="planner"
-        sub="Nine routes, seventy stops. Set the stop order, pickup and drop times and the monthly fare for each stop, then assign a vehicle and crew."
+        sub={FEES
+          ? "Nine routes, seventy stops. Set the stop order, pickup and drop times and the monthly fare for each stop, then assign a vehicle and crew."
+          : "Nine routes, seventy stops. Set the stop order and the pickup and drop times for each stop, then assign a vehicle and crew."}
         actions={<>
           <HeroSecondary onClick={exportAll}>Export CSV</HeroSecondary>
           <HeroPrimary onClick={() => setWizardOpen(true)}>Add Route</HeroPrimary>
@@ -251,7 +256,7 @@ export function RoutesPage() {
                   <thead>
                     <tr>
                       <th style={{ width: 42 }}><span className="sr-only">Select</span></th>
-                      <th>Seq</th><th>Stop</th><th>Pickup time</th><th>Drop time</th><th>Students</th><th>Monthly fare</th>
+                      <th>Seq</th><th>Stop</th><th>Pickup time</th><th>Drop time</th><th>Students</th>{FEES && <th>Monthly fare</th>}
                       <th style={{ textAlign: "right" }}>Actions</th>
                     </tr>
                   </thead>
@@ -272,7 +277,7 @@ export function RoutesPage() {
                           <td className="tp-mono" style={{ fontSize: 12.5 }}>{fmtTime(s.pickupTime)}</td>
                           <td className="tp-mono" style={{ fontSize: 12.5 }}>{fmtTime(s.dropTime)}</td>
                           <td>{s.students}</td>
-                          <td style={{ fontWeight: 700 }}>{inr(s.fare)}</td>
+                          {FEES && <td style={{ fontWeight: 700 }}>{inr(s.fare)}</td>}
                           <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                             <RowIconButton label="Move up" disabled={saving || idx === 0} onClick={() => { void move(r, s, -1); }}><ChevronUp size={15} strokeWidth={2} /></RowIconButton>
                             <RowIconButton label="Move down" disabled={saving || idx === r.stops.length - 1} onClick={() => { void move(r, s, 1); }}><ChevronDown size={15} strokeWidth={2} /></RowIconButton>
@@ -308,7 +313,7 @@ export function RoutesPage() {
           <Drawer open onClose={() => setDrawerCode(null)} label={`Route ${r.code}`}>
             <DrawerHeader avatar={r.code} title={`${r.code} · ${r.name}`} sub={`${r.zone ? `${r.zone} zone · ` : ""}${r.shift}`} idLabel={`RT-${pad(r.pk, 3)}`}
               badges={<><Badge tone="green">Published</Badge><Badge tone="purple">{plural(r.stops.length, "stop")}</Badge></>} />
-            <DrawerHighlight items={[{ label: "Seats occupied", value: `${studentsOf(r)} / ${r.capacity}` }, { label: "Fare range", value: fareRange }]} />
+            <DrawerHighlight items={[{ label: "Seats occupied", value: `${studentsOf(r)} / ${r.capacity}` }, ...(FEES ? [{ label: "Fare range", value: fareRange }] : [])]} />
             <DrawerSection title="Crew & vehicle">
               <InfoRow label="Vehicle"><span className="tp-mono">{r.busReg || "—"}</span></InfoRow>
               <InfoRow label="Driver">{r.driverName || "—"}</InfoRow>

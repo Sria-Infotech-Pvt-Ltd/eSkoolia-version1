@@ -30,7 +30,6 @@ const REGISTER_DATES = Array.from({ length: 7 }, (_, i) => {
   const label = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   return { iso: toISO(d), date: label, label: i === 0 ? `${label} · Today` : `${label} · ${d.toLocaleDateString("en-IN", { weekday: "short" })}` };
 });
-const UNMARKED: AttendanceEntry = { boarded: false, late: false, marked: false };
 
 interface Line { student: Student; route: TransportRoute; stop: RouteStop | null; entry: AttendanceEntry }
 
@@ -69,19 +68,27 @@ export function AttendancePage() {
   useEffect(() => { if (status === "ready") void loadRegister(date, shift); }, [date, shift, status, loadRegister]);
   const register = state.attendance[registerKey(shift, date)];
 
-  // Register lines for the students allocated right now.
+  // Register lines for this date / shift, as the backend lists them: students allocated on that
+  // date (from their start date) plus lines already recorded for it (kept after a release).
   const lines: Line[] = useMemo(() => {
     const out: Line[] = [];
+    if (!register) return out;
+    const byId = new Map(students.map((s) => [s.id, s]));
+    const entries = Object.entries(register);
     routes.forEach((route) => {
-      // A route that doesn't run this shift has no register lines for it (same rule as the backend).
-      if ((shift === "morning" && route.shift === "Afternoon only") || (shift === "afternoon" && route.shift === "Morning only")) return;
-      students.forEach((s) => {
-        if (s.status !== "Allocated" || s.routeCode !== route.code) return;
-        out.push({ student: s, route, stop: route.stops.find((x) => x.id === s.stopId) ?? null, entry: register?.[s.id] ?? UNMARKED });
+      entries.forEach(([id, entry]) => {
+        const row = entry.row;
+        if (!row || row.routePk !== route.pk) return;
+        const student: Student = byId.get(id) ?? {
+          id, pk: Number(id.replace(/^ST/, "")), allocationId: null, admission: row.admission, name: row.name,
+          cls: row.cls, section: row.section, roll: "", routeCode: route.code, stopId: null, busReg: route.busReg || null,
+          fare: 0, status: "Pending", parentName: "—", mobile: "—", attendance30d: null,
+        };
+        out.push({ student, route, stop: route.stops.find((x) => x.pk === row.stopPk) ?? null, entry });
       });
     });
     return out;
-  }, [routes, students, register, shift]);
+  }, [routes, students, register]);
   const classes = useMemo(() => sortClasses([...new Set(lines.map((l) => l.student.cls))]), [lines]);
 
   const byId = useCallback((id: string | null) => lines.find((l) => l.student.id === id) ?? null, [lines]);

@@ -19,7 +19,8 @@ export type NewVehicleInput = Pick<Vehicle, "reg" | "model" | "type" | "routeCod
   & Partial<Pick<Vehicle, "permit" | "puc">>;
 
 export interface StopInput {
-  name: string; landmark: string; fare: number;
+  /** Optional: left out while TRANSPORT_FEES_ENABLED is off, so a stop's saved fare is never changed. */
+  name: string; landmark: string; fare?: number;
   /** Required by the backend for a new stop; the screens' stop forms collect it. */
   lat?: number; lng?: number;
   pickupTime?: string; dropTime?: string;

@@ -97,8 +97,9 @@ export function KpiCard({
   );
 }
 
-export function KpiGrid({ children }: { children: React.ReactNode }) {
-  return <div className="tp-kpi-grid">{children}</div>;
+/** `cols={3}` when a page shows three cards (e.g. a hidden fee card), so no empty slot is left. */
+export function KpiGrid({ children, cols = 4 }: { children: React.ReactNode; cols?: 3 | 4 }) {
+  return <div className={cols === 3 ? "tp-kpi-grid tp-kpi-grid--3" : "tp-kpi-grid"}>{children}</div>;
 }
 
 /** Centred empty/notice line (§4.13). */

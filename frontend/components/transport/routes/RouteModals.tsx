@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import { daysLeft, fmtTime } from "@/lib/transport/format";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import type { NewRouteInput, RoutePatch } from "@/lib/transport/actions";
 import type { Attendant, Driver, RouteShift, TransportRoute } from "@/lib/transport/types";
 import {
@@ -38,7 +39,7 @@ export function StopFormModal({
     onSubmit({ ...v, name: v.name.trim() });
   };
   return (
-    <Modal open onClose={onClose} size="md" title={mode === "add" ? "Add stop" : "Edit stop"} subtitle={`${routeLabel} · stop details and monthly fare`}
+    <Modal open onClose={onClose} size="md" title={mode === "add" ? "Add stop" : "Edit stop"} subtitle={FEES ? `${routeLabel} · stop details and monthly fare` : `${routeLabel} · stop details`}
       footer={<>
         <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <SaveButton onClick={submit}>{mode === "add" ? "Add stop" : "Save changes"}</SaveButton>
@@ -56,9 +57,12 @@ export function StopFormModal({
         </Field>
         <Field label="Pickup time"><Input type="time" value={v.pickupTime} onChange={(e) => setV({ ...v, pickupTime: e.target.value })} /></Field>
         <Field label="Drop time"><Input type="time" value={v.dropTime} onChange={(e) => setV({ ...v, dropTime: e.target.value })} /></Field>
-        <Field label="Monthly fare (₹)" hint="Charged per student per month">
-          <Input type="number" min={0} value={v.fare} onChange={(e) => setV({ ...v, fare: e.target.value })} />
-        </Field>
+        {/* Fare field hidden while TRANSPORT_FEES_ENABLED is off (fees live in the Fees module). */}
+        {FEES && (
+          <Field label="Monthly fare (₹)" hint="Charged per student per month">
+            <Input type="number" min={0} value={v.fare} onChange={(e) => setV({ ...v, fare: e.target.value })} />
+          </Field>
+        )}
       </div>
     </Modal>
   );

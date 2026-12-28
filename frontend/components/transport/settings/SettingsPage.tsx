@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Bell, Coins, Settings as SettingsIcon, ShieldCheck, X } from "lucide-react";
 import { useTransport } from "@/lib/transport/store";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import type { FareSlab, TransportSettings } from "@/lib/transport/types";
 import {
   Badge, Button, SaveButton, Field, HeroPrimary, HeroSecondary, Input, KpiCard, KpiGrid, OutlineButton, PageHero, SearchRow, Select, SimpleAccordion,
@@ -18,7 +19,7 @@ type SectionKey = "general" | "alerts" | "notifications" | "fares" | "documents"
 const KEYS: Record<SectionKey, (keyof TransportSettings)[]> = {
   general: ["geofence", "shifts"], alerts: ["thresholds"], notifications: ["notifications"], fares: ["fees", "fareSlabs"], documents: ["reminders"],
 };
-const SECTIONS: { key: SectionKey; title: string; description: string; category: string; icon: React.ElementType; fields: string[] }[] = [
+const ALL_SECTIONS: { key: SectionKey; title: string; description: string; category: string; icon: React.ElementType; fields: string[] }[] = [
   { key: "general", title: "General", description: "School geofence and default shift times", category: "Operations", icon: SettingsIcon,
     fields: ["School latitude", "School longitude", "Geofence radius (m)", "Morning pickup starts", "School arrival by", "Afternoon drop starts"] },
   { key: "alerts", title: "Alerts & thresholds", description: "Overspeed, late arrival and route deviation limits", category: "Safety", icon: AlertTriangle,
@@ -30,6 +31,9 @@ const SECTIONS: { key: SectionKey; title: string; description: string; category:
   { key: "documents", title: "Documents", description: "Expiry reminders for vehicle and staff documents", category: "Compliance", icon: ShieldCheck,
     fields: ["Vehicle document reminder (days)", "Driver licence reminder (days)", "First-aid certificate reminder (days)", "Block expired vehicles from routes"] },
 ];
+// "Fare rules" (fee settings + fare slabs) is hidden while TRANSPORT_FEES_ENABLED is off. Its saved
+// values stay stored and are never sent: saves only send the sections that were edited.
+const SECTIONS = FEES ? ALL_SECTIONS : ALL_SECTIONS.filter((s) => s.key !== "fares");
 const ALL = "all";
 
 function pick(s: TransportSettings, key: SectionKey): Partial<TransportSettings> {
@@ -119,7 +123,9 @@ export function SettingsPage() {
     else { justSaved.current = new Set(); toast(`Not saved: ${errorText()}`, "error"); }
   };
   const exportJson = () => {
-    const blob = new Blob([JSON.stringify(saved, null, 2)], { type: "application/json" });
+    // Fee settings are left out of the export while fees are hidden.
+    const exported = FEES ? saved : Object.fromEntries(Object.entries(saved).filter(([k]) => k !== "fees" && k !== "fareSlabs"));
+    const blob = new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = "transport-settings.json"; document.body.appendChild(a); a.click(); a.remove();
@@ -281,7 +287,9 @@ export function SettingsPage() {
   return (
     <TransportPage>
       <PageHero eyebrow="Transport · Configuration" title="Transport" accent="settings"
-        sub="Geofence, shift timings, safety thresholds, parent notifications, fare slabs and document reminders for this campus."
+        sub={FEES
+          ? "Geofence, shift timings, safety thresholds, parent notifications, fare slabs and document reminders for this campus."
+          : "Geofence, shift timings, safety thresholds, parent notifications and document reminders for this campus."}
         actions={<>
           <HeroSecondary onClick={exportJson}>Export JSON</HeroSecondary>
           <HeroPrimary icon={false} disabled={saving} aria-busy={saving || undefined} onClick={() => { void saveAll(); }}>{saving ? "Saving…" : "Save all changes"}</HeroPrimary>
@@ -296,7 +304,7 @@ export function SettingsPage() {
 
       <SmartFilter chips={chips} onReset={resetFilters} fields={[
         { key: "cat", label: "Category", value: fCat, onChange: setFCat,
-          options: [{ value: ALL, label: "All" }, ...["Operations", "Safety", "Parents", "Finance", "Compliance"].map((x) => ({ value: x, label: x }))] },
+          options: [{ value: ALL, label: "All" }, ...["Operations", "Safety", "Parents", ...(FEES ? ["Finance"] : []), "Compliance"].map((x) => ({ value: x, label: x }))] },
         { key: "show", label: "Show", value: fShow, onChange: setFShow, options: [{ value: ALL, label: "All sections" }, { value: "unsaved", label: "Unsaved only" }] },
         { key: "sections", label: "Sections", value: fSections, onChange: (v) => { setFSections(v); if (v === "collapsed") setOpen(new Set()); if (v === "expanded") setOpen(new Set(allKeys)); },
           options: [{ value: "custom", label: "As set" }, { value: "collapsed", label: "Collapsed" }, { value: "expanded", label: "Expanded" }] },

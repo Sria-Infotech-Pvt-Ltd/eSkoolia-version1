@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { capacityOf, classLine } from "@/lib/transport/catalog";
 import { initials, inr, plural } from "@/lib/transport/format";
+import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
 import type { AllocationStatus, Student, TransportRoute, Vehicle } from "@/lib/transport/types";
 import {
   Button, SaveButton, Field, InfoRow, LAYER, Modal, Select, StatusBadge, StepPills, T, useTpToast,
@@ -49,7 +50,7 @@ export function EditAllocationModal({
             {routes.map((r) => <option key={r.code} value={r.code}>{r.code} · {r.name}</option>)}
           </Select>
         </Field>
-        <Field label="Pickup point" required error={errors.stop} hint={route ? `Fare ${inr(route.stops.find((s) => s.id === stopId)?.fare ?? 0)} per month · ${route.busReg}` : undefined}>
+        <Field label="Pickup point" required error={errors.stop} hint={route ? (FEES ? `Fare ${inr(route.stops.find((s) => s.id === stopId)?.fare ?? 0)} per month · ${route.busReg}` : route.busReg) : undefined}>
           <Select value={stopId} onChange={(e) => setStopId(e.target.value)}>
             {(route?.stops ?? []).map((s) => <option key={s.id} value={s.id}>{s.seq}. {s.name}</option>)}
           </Select>
@@ -148,7 +149,7 @@ export function BulkAllocateWizard({
               {routes.map((r) => <option key={r.code} value={r.code}>{r.code} · {r.name}</option>)}
             </Select>
           </Field>
-          <Field label="Pickup point" required hint={stop ? `Fare ${inr(stop.fare)} per month` : undefined}>
+          <Field label="Pickup point" required hint={FEES && stop ? `Fare ${inr(stop.fare)} per month` : undefined}>
             <Select value={stopId} onChange={(e) => setStopId(e.target.value)}>
               {(route?.stops ?? []).map((s) => <option key={s.id} value={s.id}>{s.seq}. {s.name}</option>)}
             </Select>
@@ -159,7 +160,7 @@ export function BulkAllocateWizard({
       {step === 3 && (
         <div>
           <div style={{ display: "flex", gap: 12, background: T.hlBg, border: `1px solid ${T.hlBd}`, borderRadius: 12, padding: 12, marginBottom: 14 }}>
-            {[{ l: "Students", v: String(picked.size) }, { l: "Monthly fees", v: inr((stop?.fare ?? 0) * picked.size) }].map((x) => (
+            {[{ l: "Students", v: String(picked.size) }, ...(FEES ? [{ l: "Monthly fees", v: inr((stop?.fare ?? 0) * picked.size) }] : [])].map((x) => (
               <div key={x.l} style={{ flex: 1 }}>
                 <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: T.muted }}>{x.l}</div>
                 <div style={{ fontSize: 22, fontWeight: 900, color: T.pu, marginTop: 4 }}>{x.v}</div>
