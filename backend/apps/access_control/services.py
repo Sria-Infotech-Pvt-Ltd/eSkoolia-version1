@@ -81,3 +81,36 @@ def infer_tier_for_role_module(role, module: str) -> str:
             best_tier = tier_config.tier
 
     return best_tier
+
+
+# Role names that belong to non-staff portals. They are never offered when
+# assigning a role to a staff member (HR onboarding / staff directory).
+NON_STAFF_ROLE_NAMES = {"parent", "student", "guardian"}
+
+
+def is_non_staff_role(role) -> bool:
+    return (role.portal_type or "") in ("parent", "student") or (
+        (role.name or "").strip().lower() in NON_STAFF_ROLE_NAMES
+    )
+
+
+def unique_roles_for_school(roles, school_id):
+    """Collapse roles that share a name (case/space-insensitive) into one entry.
+
+    Role lists for a school combine the school's own roles with global
+    (school=NULL) roles, so a deployment that has both a global "Teacher" and the
+    school's own "Teacher" would list it twice. Keeps the school's own role when
+    both exist, otherwise the first one seen; input order is preserved. Display
+    only: no role record is changed, merged or deleted.
+    """
+    picked = {}
+    order = []
+    for role in roles:
+        key = (role.name or "").strip().lower()
+        current = picked.get(key)
+        if current is None:
+            picked[key] = role
+            order.append(key)
+        elif current.school_id != school_id and role.school_id == school_id:
+            picked[key] = role
+    return [picked[k] for k in order]

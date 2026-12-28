@@ -124,7 +124,7 @@ export type StudentRow = {
   roll_no?: string;
 };
 
-export type AcademicYear = { id: number; name: string; is_current?: boolean; start_date?: string; end_date?: string };
+export type AcademicYear = { id: number; name: string; is_current?: boolean; start_date?: string; end_date?: string; number_of_terms?: string | null };
 export type SchoolClass = { id: number; name: string };
 
 export type TermSettings = {

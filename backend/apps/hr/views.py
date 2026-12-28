@@ -422,6 +422,38 @@ class DesignationReorderView(APIView):
         return Response({"success": True, "message": f"{updated} designations reordered."})
 
 
+# Identifiers masked in the self-service profile (GET /hr/staff/me/, used by the
+# Teacher Portal "My Profile" page). Admin endpoints are unchanged. The staff
+# serializer flattens custom_field keys onto the response and also returns
+# custom_field itself, so both places are masked.
+SELF_SERVICE_MASKED_KEYS = ("bank_account_no", "nin", "aadhaar", "aadhaar_no", "pan", "pan_no")
+
+
+def mask_tail(value, visible=4):
+    """Show only the last `visible` characters, e.g. 'XXXXXXXX1234'."""
+    text = str(value or "").strip()
+    if not text:
+        return text
+    if len(text) <= visible:
+        return "X" * len(text)
+    return "X" * (len(text) - visible) + text[-visible:]
+
+
+def mask_self_service_staff_data(data):
+    data = dict(data)
+    for key in SELF_SERVICE_MASKED_KEYS:
+        if data.get(key):
+            data[key] = mask_tail(data[key])
+    custom = data.get("custom_field")
+    if isinstance(custom, dict):
+        custom = dict(custom)
+        for key in SELF_SERVICE_MASKED_KEYS:
+            if custom.get(key):
+                custom[key] = mask_tail(custom[key])
+        data["custom_field"] = custom
+    return data
+
+
 class StaffViewSet(SchoolScopedModelViewSet):
     queryset = Staff.objects.select_related("school", "user", "role", "department", "designation").all()
     serializer_class = StaffSerializer
@@ -638,6 +670,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
     @action(detail=False, methods=["get"], url_path="form-options")
     def form_options(self, request):
         from apps.access_control.models import Role
+        from apps.access_control.services import is_non_staff_role, unique_roles_for_school
 
         school_id = request.user.school_id
 
@@ -659,7 +692,12 @@ class StaffViewSet(SchoolScopedModelViewSet):
                 "success": True,
                 "message": "Staff form options fetched successfully",
                 "data": {
-                    "roles": list(role_qs.values("id", "name")),
+                    "roles": [
+                        {"id": r.id, "name": r.name}
+                        for r in unique_roles_for_school(
+                            [r for r in role_qs if not is_non_staff_role(r)], school_id
+                        )
+                    ],
                     "departments": list(dept_qs.values("id", "name", "description", "is_active")),
                     "designations": list(desg_qs.values("id", "name", "department", "is_active")),
                     "staff_members": [
@@ -944,7 +982,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
         if not staff:
             return Response({"detail": "No staff profile linked to this account."}, status=status.HTTP_404_NOT_FOUND)
 
-        return Response(self.get_serializer(staff).data)
+        return Response(mask_self_service_staff_data(self.get_serializer(staff).data))
 
     @action(detail=False, methods=["get"], url_path="next-staff-no")
     def next_staff_no(self, request):

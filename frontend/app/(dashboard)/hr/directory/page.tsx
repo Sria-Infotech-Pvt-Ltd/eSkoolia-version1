@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   Eye,
@@ -12,7 +12,25 @@ import {
   X,
 } from "lucide-react";
 import { useAllDepartments, useStaff, downloadStaffCSV } from "@/hooks/useHrApi";
+import { apiRequestWithRefreshResponse } from "@/lib/api-auth";
 import type { Department, Staff } from "@/types/hr";
+
+// Fields as the staff API actually returns them (StaffSerializer): the model
+// field is `join_date`, the photo is `staff_photo`, money values are decimal
+// strings, and custom_field keys (hra, custom_earnings, employment_type, ...)
+// are flattened onto the row. The shared `Staff` type uses older names.
+type StaffApiRow = Staff & {
+  join_date?: string | null;
+  staff_photo?: string | null;
+  contract_type?: string | null;
+  employment_type_other?: string | null;
+  hra_input?: unknown;
+  da_input?: unknown;
+  travel_allowance_input?: unknown;
+  medical_allowance_input?: unknown;
+  special_allowance_input?: unknown;
+  custom_earnings?: unknown;
+};
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 function initials(s: Staff): string {
@@ -37,9 +55,84 @@ function formatSalary(n?: number): string {
   return `₹${Math.round(n).toLocaleString("en-IN")}`;
 }
 
-function rupeeTotalFromStaff(s: Staff): number {
-  return (s.basic_salary ?? 0) + (s.hra ?? 0) + (s.da ?? 0)
-    + (s.travel_allowance ?? 0) + (s.medical_allowance ?? 0) + (s.special_allowance ?? 0);
+function toAmount(value: unknown): number {
+  const n = parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+// Saved value first, then the onboarding form's *_input copy.
+function component(saved: unknown, input: unknown): number {
+  return saved !== undefined && saved !== null && String(saved).trim() !== "" ? toAmount(saved) : toAmount(input);
+}
+
+function customEarningsTotal(raw: unknown): number {
+  let rows: unknown = raw;
+  if (typeof raw === "string") {
+    try { rows = JSON.parse(raw); } catch { rows = []; }
+  }
+  if (!Array.isArray(rows)) return 0;
+  return rows.reduce((sum: number, row) => sum + toAmount((row as { amount?: unknown })?.amount), 0);
+}
+
+// Gross monthly = basic + HRA + DA + travel + medical + special + custom earnings,
+// the same components the onboarding Payroll step adds up. The API returns these
+// as strings, so they must be converted before adding (adding the raw strings
+// concatenated them, which displayed only the basic salary).
+function rupeeTotalFromStaff(staff: Staff): number {
+  const s = staff as StaffApiRow;
+  return toAmount(s.basic_salary)
+    + component(s.hra, s.hra_input)
+    + component(s.da, s.da_input)
+    + component(s.travel_allowance, s.travel_allowance_input)
+    + component(s.medical_allowance, s.medical_allowance_input)
+    + component(s.special_allowance, s.special_allowance_input)
+    + customEarningsTotal(s.custom_earnings);
+}
+
+function joiningDateOf(staff: Staff): string | undefined {
+  const s = staff as StaffApiRow;
+  return s.join_date || s.joining_date || undefined;
+}
+
+// Employment type as entered at onboarding; older records only have the
+// contract_type key ("permanent" / "contract"), shown by its label.
+function employmentTypeOf(staff: Staff): string {
+  const s = staff as StaffApiRow;
+  const typed = String(s.employment_type || "").trim();
+  if (typed) {
+    return typed.toLowerCase() === "other" && s.employment_type_other ? String(s.employment_type_other) : typed;
+  }
+  const contract = String(s.contract_type || "").trim().toLowerCase();
+  if (contract === "permanent") return "Permanent";
+  if (contract === "contract") return "Contract";
+  return "—";
+}
+
+/** /media is served with JWT auth, so an <img src> can't load it directly. */
+function useStaffPhotoUrl(photo?: string | null): string {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!photo) { setUrl(""); return; }
+    let objectUrl = "";
+    let cancelled = false;
+    let path = photo;
+    if (/^https?:\/\//i.test(photo)) {
+      try { const u = new URL(photo); path = u.pathname + u.search; } catch { /* keep as-is */ }
+    }
+    apiRequestWithRefreshResponse(path, { silent401: true })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => setUrl(""));
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [photo]);
+  return url;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -180,7 +273,7 @@ function DepartmentAccordion({
                       </td>
                       <td className="py-3 text-[#15172A]">{s.designation_name || "—"}</td>
                       <td className="py-3 text-[#15172A]">{s.classes_subjects || "—"}</td>
-                      <td className="py-3 text-[#15172A]">{formatJoining(s.joining_date)}</td>
+                      <td className="py-3 text-[#15172A]">{formatJoining(joiningDateOf(s))}</td>
                       <td className="py-3">
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-[700] capitalize ${STATUS_STYLES[statusKey] ?? "text-slate-600 bg-slate-100"}`}
@@ -263,6 +356,7 @@ function IconBtn({
 
 // ─── profile drawer ──────────────────────────────────────────────────────────
 function ProfileDrawer({ staff, onClose }: { staff: Staff | null; onClose: () => void }) {
+  const photoUrl = useStaffPhotoUrl(staff ? (staff as StaffApiRow).staff_photo : null);
   if (!staff) return null;
   return (
     <div
@@ -283,9 +377,14 @@ function ProfileDrawer({ staff, onClose }: { staff: Staff | null; onClose: () =>
             <X size={16} />
           </button>
           <div className="flex items-center gap-3">
-            <div className="w-14 h-14 rounded-full bg-[var(--brand,#6D4AFF)] text-white grid place-items-center text-[16px] font-[800]">
-              {initials(staff)}
-            </div>
+            {photoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={photoUrl} alt={fullName(staff)} className="w-14 h-14 rounded-full object-cover" />
+            ) : (
+              <div className="w-14 h-14 rounded-full bg-[var(--brand,#6D4AFF)] text-white grid place-items-center text-[16px] font-[800]">
+                {initials(staff)}
+              </div>
+            )}
             <div className="min-w-0">
               <div className="text-[16px] font-[800] text-[#15172A] truncate">{fullName(staff)}</div>
               <div className="text-[12px] text-[#64748B] truncate">
@@ -304,8 +403,8 @@ function ProfileDrawer({ staff, onClose }: { staff: Staff | null; onClose: () =>
         </Section>
 
         <Section title="Employment">
-          <Info label="Joining" value={formatJoining(staff.joining_date)} />
-          <Info label="Type" value={staff.employment_type || "—"} />
+          <Info label="Joining" value={formatJoining(joiningDateOf(staff))} />
+          <Info label="Type" value={employmentTypeOf(staff)} />
           <Info label="Status" value={staff.status || "—"} />
           <Info label="Reports to" value={staff.reporting_manager_name || "—"} />
         </Section>

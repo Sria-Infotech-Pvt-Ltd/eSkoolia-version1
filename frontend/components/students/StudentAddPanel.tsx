@@ -4,7 +4,7 @@ import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
-import { StudentDocumentsUpload, type DocumentType as DocumentTypeKey, type CustomDocMeta, type MarksheetMeta } from "./StudentDocumentsUpload";
+import { StudentDocumentsUpload, getMissingRequiredDocuments, type DocumentType as DocumentTypeKey, type CustomDocMeta, type MarksheetMeta, type DocumentPendingMap } from "./StudentDocumentsUpload";
 import { ConsentForm } from "./ConsentForm";
 import { ScanFillModal, STUDENT_FIELD_GROUPS } from "./ScanFillModal";
 import {
@@ -50,6 +50,8 @@ type Section = {
   name: string;
 };
 
+type NewGuardianInput = { full_name: string; relation: string; phone: string; email: string; occupation: string };
+
 type StudentCreatePayload = {
   admission_no: string;
   roll_no?: string;
@@ -73,7 +75,9 @@ type StudentCreatePayload = {
   category?: number;
   student_group?: number;
   guardian?: number;
-  guardians?: Array<{ id: number; is_primary: boolean }>;
+  // Existing guardians are linked by id; new ones are sent inline as `new` and
+  // created by the backend in the same transaction as the student.
+  guardians?: Array<{ id?: number; new?: NewGuardianInput; is_primary: boolean }>;
   current_class: number;
   current_section: number;
   is_disabled: boolean;
@@ -1000,6 +1004,7 @@ export function StudentAddPanel() {
   const [previousSchoolName, setPreviousSchoolName] = useState("");
   const [rteCertificateNo, setRteCertificateNo] = useState("");
   const [consentChecked, setConsentChecked] = useState(false);
+  const [documentPending, setDocumentPending] = useState<DocumentPendingMap>({});
   const [medicalNotes, setMedicalNotes] = useState("");
   const [docBirthCertificate, setDocBirthCertificate] = useState(false);
   const [docAadhaar, setDocAadhaar] = useState(false);
@@ -1325,13 +1330,30 @@ export function StudentAddPanel() {
     consentChecked ? "x" : "",
   ];
 
+  // Required documents (the ones badged REQUIRED on the Documents step) must be
+  // uploaded successfully or marked pending with a due date before a NEW
+  // enrollment can proceed. Edit mode is not gated, so existing students that
+  // pre-date this rule can still be edited.
+  const requiredDocumentsError = (): string => {
+    if (isEditMode) return "";
+    const missing = getMissingRequiredDocuments(
+      documents,
+      documentPending,
+      validCategories.find((c) => String(c.id) === categoryId)?.name,
+      isPwD,
+    );
+    return missing.length
+      ? `Upload or mark as pending (with a due date): ${missing.join(", ")}.`
+      : "";
+  };
+
   const isStepComplete = (stepId: string): boolean => {
     switch (stepId) {
       case 'identity': return !!(firstName.trim() && lastName.trim() && dateOfBirth);
       case 'academic': return !!(academicYearId && classId && (sectionId || sectionLater));
       case 'contact': return !!(phone.trim() && addressLine.trim() && stateName && city && pincode.trim());
       case 'guardians': return !!(guardianDrafts[0]?.fullName?.trim() && guardianDrafts[0]?.phone?.trim());
-      case 'documents': return consentChecked;
+      case 'documents': return consentChecked && !requiredDocumentsError();
       case 'fees': return !!feePlan.feeGroupId;
       default: return false;
     }
@@ -2320,6 +2342,7 @@ export function StudentAddPanel() {
       clearIf("pincode", !pincode.trim() || isValidPincode(pincode));
       clearIf("guardian", Boolean(guardianId));
       clearIf("consent", Boolean(consentChecked));
+      clearIf("documents", !requiredDocumentsError());
       clearIf("rte_certificate", admissionType !== "RTE Quota" || Boolean(sanitizeText(rteCertificateNo)));
 
       return changed ? next : prev;
@@ -2350,6 +2373,12 @@ export function StudentAddPanel() {
     consentChecked,
     admissionType,
     rteCertificateNo,
+    documents,
+    documentPending,
+    categoryId,
+    isPwD,
+    validCategories,
+    isEditMode,
   ]);
 
   const resetStudentForm = () => {
@@ -2614,13 +2643,20 @@ export function StudentAddPanel() {
           return false;
         }
         break;
-      case 5: // documents (index 5)
+      case 5: { // documents (index 5)
+        const docsError = requiredDocumentsError();
+        setSingleFieldError('documents', docsError);
+        if (docsError) {
+          setActiveNavSection(currentId as NavItemId);
+          return false;
+        }
         if (!consentChecked) {
           setSingleFieldError('consent', 'Parent/guardian consent is required to proceed.');
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
         break;
+      }
       case 6: // medical (index 6)
         if (!emergencyName.trim()) {
           setSingleFieldError('emergency_name', 'Emergency contact name is required.');
@@ -2699,6 +2735,7 @@ export function StudentAddPanel() {
     state: "contact",
     pincode: "contact",
     guardian: "guardians",
+    guardians: "guardians",
     aadhaar_no: "apaar",
     aadhaar: "apaar",
     pen: "apaar",
@@ -2717,6 +2754,7 @@ export function StudentAddPanel() {
     emergency_name: "medical",
     emergency_phone: "medical",
     consent: "documents",
+    documents: "documents",
     review_confirm: "review",
   };
 
@@ -2815,9 +2853,12 @@ export function StudentAddPanel() {
           errors.guardian = 'Primary guardian name and phone are required.';
         }
         break;
-      case 'documents':
+      case 'documents': {
         if (!consentChecked) errors.consent = 'Parent/guardian consent is required to proceed.';
+        const docsError = requiredDocumentsError();
+        if (docsError) errors.documents = docsError;
         break;
+      }
       default:
         return true;
     }
@@ -2979,6 +3020,9 @@ export function StudentAddPanel() {
       nextErrors.consent = "Guardian consent confirmation is required.";
     }
 
+    const docsError = requiredDocumentsError();
+    if (docsError) nextErrors.documents = docsError;
+
     // Guardian check: validate the DRAFT state in the UI, not `guardianId`.
     // `guardianId` is a FK to a persisted Guardian record and only gets set
     // inside persistGuardianDrafts() during submit — so at validation time a
@@ -2999,9 +3043,9 @@ export function StudentAddPanel() {
       admission_no: 'identity', nationality: 'identity',
       academic_year: 'academic', class: 'academic', section: 'academic', admission_type: 'academic',
       phone: 'contact', address_line: 'contact', state: 'contact', district: 'contact', city: 'contact', pincode: 'contact', email: 'contact',
-      guardian: 'guardians',
+      guardian: 'guardians', guardians: 'guardians',
       aadhaar_no: 'apaar', aadhaar: 'apaar', pen: 'apaar', abc_id: 'apaar', digi_mobile: 'apaar',
-      consent: 'documents',
+      consent: 'documents', documents: 'documents',
     };
     setValidationErrorList(
       Object.entries(nextErrors).map(([field, message]) => ({
@@ -3053,14 +3097,19 @@ export function StudentAddPanel() {
    *     created as orphaned Guardian rows.
    *   { cardErrors }    — per-card field-level errors when validation fails.
    *
-   * Mutates state: updates draft cards with resolved `linkedExistingId` after a successful POST.
+   * New guardians are NOT created here any more: they are returned in
+   * `allLinks` as `newGuardian` and sent inline with the student payload, so the
+   * backend creates them in the same transaction as the student. A failed
+   * enrollment therefore leaves no orphan guardian behind, and a retry does not
+   * create duplicates. Edits to already-linked guardians are still saved here.
    */
   const persistGuardianDrafts = async (): Promise<
-    { ok: true; primaryId: number | null; allLinks: Array<{ id: number; isPrimary: boolean }>; updatedDrafts: GuardianDraft[] }
+    { ok: true; primaryId: number | null; hasPrimary: boolean; allLinks: Array<{ id?: number; newGuardian?: NewGuardianInput; isPrimary: boolean }>; updatedDrafts: GuardianDraft[] }
     | { ok: false; cardErrors: GuardianFieldErrors[] }
   > => {
     const cardErrors: GuardianFieldErrors[] = guardianDrafts.map(() => ({}));
     const resolvedIds: (number | null)[] = guardianDrafts.map(() => null);
+    const newGuardians: (NewGuardianInput | null)[] = guardianDrafts.map(() => null);
 
     // Validate synchronously first so we can short-circuit before any POST
     guardianDrafts.forEach((draft, idx) => {
@@ -3181,41 +3230,23 @@ export function StudentAddPanel() {
       const isEmpty = !fullName && !phone;
       if (!draft.isPrimary && isEmpty) continue; // empty non-primary → skip
 
-      try {
-        const created = await apiPostJson<Guardian & { email?: string; occupation?: string }>(
-          "/api/v1/students/guardians/",
-          { full_name: fullName, relation, phone, email, occupation },
-        );
-        resolvedIds[idx] = created.id;
-        updatedDrafts[idx] = {
-          ...draft,
-          linkedExistingId: created.id,
-          fullName,
-          phone,
-          email,
-          occupation,
-          relation,
-          original: { fullName, relation, phone, email, occupation },
-        };
-        // Add to the school's guardian pool so the picker can see it next time
-        setGuardians((prev) =>
-          prev.some((g) => g.id === created.id) ? prev : [...prev, created],
-        );
-      } catch (createError) {
-        const msg = parseError(createError) || "Failed to save this guardian";
-        cardErrors[idx] = { ...cardErrors[idx], fullName: msg };
-        return { ok: false, cardErrors };
-      }
+      // Created by the backend together with the student (see doc comment).
+      newGuardians[idx] = { full_name: fullName, relation, phone, email, occupation };
     }
 
     setGuardianDrafts(updatedDrafts);
 
     const primaryId = resolvedIds[0];
-    const allLinks: Array<{ id: number; isPrimary: boolean }> = [];
+    const allLinks: Array<{ id?: number; newGuardian?: NewGuardianInput; isPrimary: boolean }> = [];
     resolvedIds.forEach((id, idx) => {
-      if (id != null) allLinks.push({ id, isPrimary: updatedDrafts[idx].isPrimary });
+      if (id != null) {
+        allLinks.push({ id, isPrimary: updatedDrafts[idx].isPrimary });
+      } else if (newGuardians[idx]) {
+        allLinks.push({ newGuardian: newGuardians[idx] as NewGuardianInput, isPrimary: updatedDrafts[idx].isPrimary });
+      }
     });
-    return { ok: true, primaryId: primaryId ?? null, allLinks, updatedDrafts };
+    const hasPrimary = primaryId != null || newGuardians[0] != null;
+    return { ok: true, primaryId: primaryId ?? null, hasPrimary, allLinks, updatedDrafts };
   };
 
 
@@ -3867,13 +3898,13 @@ export function StudentAddPanel() {
       return;
     }
     const resolvedPrimaryGuardianId = persistResult.primaryId;
-    if (!resolvedPrimaryGuardianId) {
+    if (!persistResult.hasPrimary) {
       setGuardianSubmitError("Please add at least one guardian (Guardian 1 is required).");
       jumpToSection("guardians");
       isSubmittingRef.current = false;
       return;
     }
-    if (guardianId !== String(resolvedPrimaryGuardianId)) {
+    if (resolvedPrimaryGuardianId && guardianId !== String(resolvedPrimaryGuardianId)) {
       setGuardianId(String(resolvedPrimaryGuardianId));
     }
 
@@ -3926,8 +3957,11 @@ export function StudentAddPanel() {
         status: statusValue,
         category: categoryId ? Number(categoryId) : undefined,
         student_group: houseId ? Number(houseId) : undefined,
-        guardian: resolvedPrimaryGuardianId,
-        guardians: persistResult.allLinks.map((g) => ({ id: g.id, is_primary: g.isPrimary })),
+        // A new primary guardian has no id yet; the backend sets the FK when it creates it.
+        guardian: resolvedPrimaryGuardianId ?? undefined,
+        guardians: persistResult.allLinks.map((g) =>
+          g.id != null ? { id: g.id, is_primary: g.isPrimary } : { new: g.newGuardian, is_primary: g.isPrimary },
+        ),
         current_class: Number(classId),
         current_section: Number(sectionId),
         is_disabled: isDisabled,
@@ -4745,6 +4779,8 @@ export function StudentAddPanel() {
               consentChecked={consentChecked}
               onConsentChange={setConsentChecked}
               consentError={fieldErrors.consent}
+              onPendingChange={setDocumentPending}
+              requiredDocsError={fieldErrors.documents}
               sectionCounter={getSectionCounter("documents")}
               categoryName={validCategories.find((c) => String(c.id) === categoryId)?.name}
               isPwD={isPwD}

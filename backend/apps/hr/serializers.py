@@ -259,6 +259,11 @@ class DesignationSerializer(serializers.ModelSerializer):
         },
     )
     department_name = serializers.SerializerMethodField()
+    # Access roles actually held by staff with this designation (read-only).
+    # A designation is a job title, not an access role: the legacy
+    # `role_template` field defaults to "Teacher" for every designation and is
+    # not an access assignment, so it must not be presented as one.
+    access_roles = serializers.SerializerMethodField()
 
     class Meta:
         model = Designation
@@ -266,9 +271,9 @@ class DesignationSerializer(serializers.ModelSerializer):
             "id", "school", "department", "department_name",
             "name", "short_code", "role_template", "employment_type",
             "reports_to", "grade_level", "sort_order",
-            "is_active", "created_at", "updated_at",
+            "is_active", "created_at", "updated_at", "access_roles",
         ]
-        read_only_fields = ["id", "school", "department_name", "created_at", "updated_at"]
+        read_only_fields = ["id", "school", "department_name", "created_at", "updated_at", "access_roles"]
         extra_kwargs = {
             "name": {
                 "error_messages": {
@@ -279,6 +284,16 @@ class DesignationSerializer(serializers.ModelSerializer):
 
     def get_department_name(self, obj):
         return obj.department.name if obj.department_id else None
+
+    def get_access_roles(self, obj):
+        if not obj.pk:
+            return []
+        names = (
+            obj.staff_members.filter(school_id=obj.school_id, role__isnull=False)
+            .values_list("role__name", flat=True)
+            .distinct()
+        )
+        return sorted({name for name in names if name})
 
     def validate_name(self, value):
         normalized = (value or "").strip()

@@ -1105,7 +1105,10 @@ class StudentViewSet(TenantScopedModelViewSet):
         school = self.request.user.school
         if not school and getattr(self.request, "school", None):
             school = self.request.school
-        student = serializer.save(school=school) if school else serializer.save()
+        # Student + inline new guardians + guardian links commit together, so a
+        # failed enrollment never leaves orphan guardian records behind.
+        with transaction.atomic():
+            student = serializer.save(school=school) if school else serializer.save()
         self._auto_create_student_user(student)
         self._auto_create_guardian_user(student)
         # Aggregate credentials for the create() response
@@ -1536,7 +1539,8 @@ class StudentViewSet(TenantScopedModelViewSet):
             return self._validation_response(serializer.errors)
 
         try:
-            self.perform_update(serializer)
+            with transaction.atomic():
+                self.perform_update(serializer)
         except IntegrityError:
             return self._validation_response({"admission_no": ["Admission number already exists"]})
 

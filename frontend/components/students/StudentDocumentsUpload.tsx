@@ -34,6 +34,10 @@ export interface StudentDocumentsUploadProps {
   consentChecked: boolean;
   onConsentChange: (checked: boolean) => void;
   consentError?: string | null;
+  /** Reports the "Mark as pending" choices so the parent can apply the required-document rule. */
+  onPendingChange?: (pending: DocumentPendingMap) => void;
+  /** Error shown when a required document is neither uploaded nor marked pending. */
+  requiredDocsError?: string | null;
   sectionCounter?: string;
   navButtonsSlot?: ReactNode;
   categoryName?: string;
@@ -58,6 +62,39 @@ const CARDS: ReadonlyArray<CardSpec> = [
 const EMPTY_DOC_STATE: DocumentState = { status: "idle", fileName: "", url: null, error: null, uploadedAt: null };
 
 interface PendingEntry { enabled: boolean; dueDate: string; }
+export type DocumentPendingMap = Partial<Record<DocumentType, PendingEntry>>;
+
+/**
+ * The cards shown for this student, using the same rule as the upload screen:
+ * Caste certificate only for a non-General category, UDID only for PwD.
+ */
+function cardsFor(categoryName: string | undefined, isPwD: boolean | undefined): ReadonlyArray<CardSpec> {
+  const normalizedCategory = String(categoryName || "").trim().toLowerCase();
+  const showCaste = !!normalizedCategory && normalizedCategory !== "general";
+  const showUdid = !!isPwD;
+  return CARDS.filter((c) => { if (c.key === "caste_certificate") return showCaste; if (c.key === "udid_card") return showUdid; return true; });
+}
+
+/**
+ * Titles of the REQUIRED documents that are not done. A document counts as done
+ * only when its upload succeeded, or when it is marked pending with a due date.
+ * A failed or in-progress upload does not count.
+ */
+export function getMissingRequiredDocuments(
+  documents: DocumentsUploadState,
+  pending: DocumentPendingMap,
+  categoryName: string | undefined,
+  isPwD: boolean | undefined,
+): string[] {
+  return cardsFor(categoryName, isPwD)
+    .filter((c) => c.badge.variant === "req")
+    .filter((c) => {
+      if (documents[c.key]?.status === "success") return false;
+      const p = pending[c.key];
+      return !(p?.enabled && p.dueDate);
+    })
+    .map((c) => c.title);
+}
 interface CustomDoc { id: string; name: string; dueDate: string; fileObj: File | null; fileName: string; uploadedAt: string | null; note: string; url?: string; }
 interface MarksheetEntry { id: string; name: string; fileObj: File | null; fileName: string; url: string | null; }
 interface PreviewEntry { title: string; fileObj: File; }
@@ -65,6 +102,7 @@ type DeleteConfirm = { key: string; fileName: string; isCustom: boolean; isMarks
 
 export function StudentDocumentsUpload({
   documents, onPickFile, onDeleteFile, consentChecked, onConsentChange, consentError,
+  onPendingChange, requiredDocsError,
   sectionCounter = "05 / 06", navButtonsSlot, categoryName, isPwD,
   initialCustomDocs, initialMarksheets, onCustomDocsMetaChange, onMarksheetMetaChange,
 }: StudentDocumentsUploadProps) {
@@ -76,7 +114,7 @@ export function StudentDocumentsUpload({
   const udidRef = useRef<HTMLInputElement | null>(null);
 
   const [localFileObjects, setLocalFileObjects] = useState<Partial<Record<DocumentType, File>>>({});
-  const [pendingMap, setPendingMap] = useState<Partial<Record<DocumentType, PendingEntry>>>({});
+  const [pendingMap, setPendingMap] = useState<DocumentPendingMap>({});
   const [customDocs, setCustomDocs] = useState<CustomDoc[]>(() => (initialCustomDocs || []).map(d => ({ ...d, fileObj: null, fileName: "", uploadedAt: null, url: undefined })));
   const [newDocName, setNewDocName] = useState("");
   const [newDocDue, setNewDocDue] = useState("");
@@ -99,10 +137,9 @@ export function StudentDocumentsUpload({
   useEffect(() => { onCustomDocsMetaChange?.(customDocs.map(d => ({ id: d.id, name: d.name, note: d.note, dueDate: d.dueDate }))); }, [customDocs]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { onMarksheetMetaChange?.(marksheetEntries.map(m => ({ id: m.id, name: m.name }))); }, [marksheetEntries]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const normalizedCategory = String(categoryName || "").trim().toLowerCase();
-  const showCaste = !!normalizedCategory && normalizedCategory !== "general";
-  const showUdid = !!isPwD;
-  const visibleCards = CARDS.filter((c) => { if (c.key === "caste_certificate") return showCaste; if (c.key === "udid_card") return showUdid; return true; });
+  useEffect(() => { onPendingChange?.(pendingMap); }, [pendingMap]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const visibleCards = cardsFor(categoryName, isPwD);
   const stateOf = (key: DocumentType): DocumentState => documents[key] ?? EMPTY_DOC_STATE;
   const todayISO = new Date().toISOString().slice(0, 10);
   const maxDueISO = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -169,6 +206,7 @@ export function StudentDocumentsUpload({
         </div>
         <span className="doc-counter">{sectionCounter}</span>
       </header>
+      {requiredDocsError ? <p className="error-msg" role="alert">{requiredDocsError}</p> : null}
 
       {visibleCards.map((spec) => (
         <input key={`input-${spec.key}`} type="file" ref={refFor(spec.key)} className="doc-hidden-input" title={`${spec.title} file input`} accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => handleFileChange(e, spec.key)} />

@@ -390,7 +390,7 @@ function isStepComplete(
 
 // --- Step 1: Staff Identity ---
 function StepIdentity({
-  f, set, photoPreview, onPhotoClick, onCameraClick, onPhotoRemove,
+  f, set, photoPreview, onPhotoClick, onCameraClick, onPhotoRemove, photoMissing,
   languages, religions, countries,
   langLoading, relLoading, countryLoading,
   langError, relError, countryError,
@@ -402,6 +402,8 @@ function StepIdentity({
   onPhotoClick: () => void;
   onCameraClick: () => void;
   onPhotoRemove: () => void;
+  /** True when the staff photo (required for a new hire) has not been added yet. */
+  photoMissing?: boolean;
   languages: { id: number; name: string }[];
   religions: { id: number; name: string }[];
   countries: { id: number; name: string }[];
@@ -507,10 +509,13 @@ function StepIdentity({
           )}
         </div>
         <div>
-          <p className="onboard-photo-title">Staff photo</p>
+          <p className="onboard-photo-title">Staff photo<span className="text-[var(--red)] ml-1">*</span></p>
           <p className="onboard-photo-desc">
             Square JPG or PNG, at least 400x400px. Used for ID card, directory, payroll and attendance.
           </p>
+          {showErrors && photoMissing && (
+            <p className="mt-1 text-[11px] text-[var(--red)]">Staff photo is required.</p>
+          )}
           <div className="onboard-photo-actions">
             <button type="button" className="btn-upload-file" onClick={onPhotoClick}>{photoPreview ? "Change" : "Upload file"}</button>
             <button type="button" className="btn-take-photo" onClick={onCameraClick}>Take photo</button>
@@ -4073,6 +4078,13 @@ export default function HrOnboardPage(props: any) {
         return true;
       }
     }
+    // Same rule as the final submit check: a new hire needs a staff photo (the
+    // backend also requires it). Checked here so it is caught on step 1.
+    if (n === 1 && !editingStaffId && !photoFile) {
+      setShowErrors(true);
+      toast("Staff photo is required.", "error");
+      return true;
+    }
     if (n <= 3 && !isStepComplete(n, form, todayDate, maxDobDate, minDobDate, highestStep)) {
       setShowErrors(true);
       // Give a specific message when inactive status is the only blocker
@@ -4386,7 +4398,6 @@ export default function HrOnboardPage(props: any) {
 
       const fAny = form as Record<string, unknown>;
       const { joining_date, mobile, personal_email, official_email, employment_type, blood_group_input, ...rest } = fAny;
-      void employment_type; // mapped to contract_type below
 
       // "" (empty/unset "No. of Children") fails DRF's IntegerField with
       // "A valid integer is required." — null is the correct empty representation.
@@ -4401,6 +4412,10 @@ export default function HrOnboardPage(props: any) {
         email: (official_email as string) || (personal_email as string) || "",
         phone: mobile,
         contract_type: contractType,
+        // Keep the selected label too ("Full Time", "Part Time", ...). contract_type
+        // only has permanent/contract, so without this a Full Time hire read back as
+        // "Permanent". Not a model field, so the backend stores it in custom_field.
+        employment_type,
         blood_group: blood_group_input ?? rest.blood_group,
         // Carry through originals too so other consumers/saved drafts keep working.
         mobile,
@@ -4890,6 +4905,7 @@ export default function HrOnboardPage(props: any) {
                 onPhotoClick={() => photoInputRef.current?.click()}
                 onCameraClick={openCamera}
                 onPhotoRemove={() => { setPhotoPreview(null); setPhotoFile(null); }}
+                photoMissing={!editingStaffId && !photoFile}
                 languages={langData ?? []}
                 religions={relData ?? []}
                 countries={countryData ?? []}
