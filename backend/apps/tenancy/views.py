@@ -31,7 +31,9 @@ class SchoolViewSet(viewsets.ModelViewSet):
         user = self.request.user
         if not user.is_superuser:
             raise PermissionDenied("Only superusers can add schools.")
-        serializer.save()
+        school = serializer.save()
+        from apps.hr.default_masters import seed_new_school
+        seed_new_school(school)
 
     def perform_destroy(self, instance):
         user = self.request.user
