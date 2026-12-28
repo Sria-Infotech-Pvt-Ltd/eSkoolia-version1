@@ -137,12 +137,13 @@ export function PostalDispatchPanel() {
     try {
       setLoading(true);
       setError("");
-      const data = await apiGet<ApiList<PostalDispatchRow>>("/api/v1/admissions/postal-dispatch/");
+      // Load every record (same as Postal Receive) so search/date filters cover all
+      // of them, not just the first server page.
+      const data = await apiGet<ApiList<PostalDispatchRow>>("/api/v1/admissions/postal-dispatch/?page_size=10000");
       const rows = listData(data);
       const count = getTotalCount(data);
       setItems(rows);
       setTotalRecords(count);
-      setTotalPages(Math.max(1, Math.ceil(count / pageSize)));
     } catch (err: unknown) {
       const message = getErrorMessage(err, "Unable to load postal dispatch records.");
       setError(message);
@@ -347,6 +348,12 @@ export function PostalDispatchPanel() {
     return next;
   }, [items, search, sortKey, sortDir, filterDate]);
 
+  // Page count follows the search/date-filtered rows, not the unfiltered server count.
+  const filteredCount = filteredSorted.length;
+  useEffect(() => {
+    setTotalPages(Math.max(1, Math.ceil(filteredCount / pageSize)));
+  }, [filteredCount, pageSize]);
+
   const safePage = Math.min(page, totalPages);
   const pageStart = (safePage - 1) * pageSize;
   const pageEnd = pageStart + pageSize;
@@ -532,7 +539,7 @@ export function PostalDispatchPanel() {
                 
                 <div className={s.tblFooter}>
                   <span className={s.tblFooterTxt}>
-                    Showing page {page} of {totalPages} ({totalRecords} total records)
+                    Showing {filteredCount} of {totalRecords} total records · page {safePage} of {totalPages}
                   </span>
                   
                   <div style={{ display: "flex", gap: 12, alignItems: "center" }}>

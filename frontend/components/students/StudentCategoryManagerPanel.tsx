@@ -468,7 +468,14 @@ export function StudentCategoryManagerPanel() {
     setCode(row.code || "");
     setStatusValue(row.status || "active");
     setDescription(row.description || "");
-    setFieldErrors({});
+    // An existing name/description that no longer meets the rules disables Save,
+    // so show why straight away instead of an unexplained disabled button.
+    const openErrors: Record<string, string> = {};
+    const existingNameError = validateName(row.name || "");
+    const existingDescriptionError = validateDescription(row.description || "");
+    if (existingNameError) openErrors.name = existingNameError;
+    if (existingDescriptionError) openErrors.description = existingDescriptionError;
+    setFieldErrors(openErrors);
     setAiSuggestionDismissed(false);
     setAiSuggestionLoading(false);
     setAiSuggestionText("");

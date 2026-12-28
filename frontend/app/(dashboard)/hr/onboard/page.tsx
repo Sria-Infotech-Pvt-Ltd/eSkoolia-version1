@@ -1655,7 +1655,13 @@ function StepGovId({ f, set, showErrors, apiFieldErrors }: { f: FormData; set: (
     : !accNoRaw && showErrors
       ? "Account Number is required."
       : accNoRaw && !/^\d{9,18}$/.test(accNoRaw) ? "Please enter a valid bank account number." : null;
-  const ifscFmtErr  = ifscRaw     && !IFSC_FMT_RE.test(ifscRaw)        ? "Please enter a valid IFSC code." : null;
+  const ifscFmtErr  = ifscRaw && !IFSC_FMT_RE.test(ifscRaw)
+    ? "Please enter a valid IFSC code."
+    : !ifscRaw && showErrors
+      ? "IFSC Code is required."
+      : ifscRaw && showErrors && !(f.bank_branch ?? "").trim() && ifscStatus !== "loading"
+        ? "Branch is required: it is filled from a valid IFSC code, or enter it in Branch below."
+        : null;
 
   // ── Auto-populated read-only field ────────────────────────────────────────
   const AutoField = ({ label, value, required }: { label: string; value: string; required?: boolean }) => (
@@ -4025,12 +4031,26 @@ export default function HrOnboardPage(props: any) {
     }
     if (n === 5) {
       const missing: string[] = [];
+      // IFSC is required because the backend requires the bank Branch, which is
+      // only filled from a valid IFSC lookup (otherwise submit fails at the end).
+      if (!(form.ifsc_code ?? "").trim())         missing.push("IFSC Code");
       if (!(form.bank_account_no ?? "").trim())   missing.push("Account Number");
       if (!(form.bank_name ?? "").trim())         missing.push("Bank Name");
       if (!(form.bank_account_name ?? "").trim()) missing.push("Account Holder Name");
       if (missing.length > 0) {
         setShowErrors(true);
         toast(`Please fill in required bank details: ${missing.join(", ")}.`, "error");
+        return true;
+      }
+      const ifsc = (form.ifsc_code ?? "").trim();
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+        setShowErrors(true);
+        toast("Please enter a valid IFSC code.", "error");
+        return true;
+      }
+      if (!(form.bank_branch ?? "").trim()) {
+        setShowErrors(true);
+        toast("Branch is required: enter a valid IFSC code to fill it, or type the branch name.", "error");
         return true;
       }
       const accNo = (form.bank_account_no ?? "").trim();
@@ -4456,6 +4476,18 @@ export default function HrOnboardPage(props: any) {
       } else {
         await createStaff(payload as Partial<Staff>, photoFile ?? undefined);
         toast("Staff onboarded successfully!");
+      }
+      // The saved draft this onboarding came from is now complete: remove only
+      // that draft and refresh the Drafts count. Drafts are kept when the save
+      // fails (this line is not reached), and other drafts are untouched.
+      if (draftId != null) {
+        try {
+          await deleteOnboardDraft(draftId);
+          setDraftId(null);
+          await refetchDrafts();
+        } catch {
+          /* non-fatal: the staff record is saved; the draft can be deleted manually */
+        }
       }
       try { window.localStorage.removeItem(HR_ONBOARD_LOCAL_DRAFT_KEY); } catch { /* ignore */ }
       suppressNavGuardRef.current = true;

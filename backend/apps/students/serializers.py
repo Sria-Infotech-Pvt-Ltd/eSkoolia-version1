@@ -810,11 +810,17 @@ class StudentSerializer(serializers.ModelSerializer):
         return roll_no
 
     def validate_phone(self, value):
-        phone = str(value or "").strip()
+        # Same rule as the enrollment form and Administration (BUG-04):
+        # 10 digits starting with 6-9; an optional +91 prefix is stripped.
+        phone = re.sub(r"[\s-]", "", str(value or "").strip())
         if not phone:
             return ""
+        if phone.startswith("+91"):
+            phone = phone[3:]
         if not re.fullmatch(r"\d{10}", phone):
             raise serializers.ValidationError("Phone number must be exactly 10 digits")
+        if phone[0] not in "6789":
+            raise serializers.ValidationError("Phone number must start with 6, 7, 8 or 9")
         return phone
 
     def validate_pincode(self, value):

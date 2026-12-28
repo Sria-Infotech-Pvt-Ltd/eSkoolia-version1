@@ -1063,8 +1063,9 @@ class PostalReceiveEntrySerializer(serializers.ModelSerializer):
             errors["reference_no"] = "Reference No must be at least 3 characters."
         elif len(reference_no) > 20:
             errors["reference_no"] = "Reference No must not exceed 20 characters."
-        elif not re.fullmatch(r"[A-Za-z0-9\-]+", reference_no):
-            errors["reference_no"] = "Reference No must be alphanumeric (letters, numbers, hyphens only)."
+        elif not re.fullmatch(r"[A-Za-z0-9\-/]+", reference_no):
+            # Same rule as Postal Dispatch: slashes are allowed (e.g. PR/2026/001).
+            errors["reference_no"] = "Reference No may contain only letters, numbers, hyphens (-) and slashes (/)."
 
         if not address:
             errors["address"] = "Address is required."

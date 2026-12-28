@@ -228,7 +228,7 @@ export function PostalReceivePanel() {
 
     if (!referenceNo.trim()) nextErrors.referenceNo = "Reference No is required.";
     else if (referenceNo.trim().length < 3) nextErrors.referenceNo = "Minimum 3 characters required.";
-    else if (!/^[A-Za-z0-9\-]+$/.test(referenceNo.trim())) nextErrors.referenceNo = "Only letters, numbers, and hyphens allowed.";
+    else if (!/^[A-Za-z0-9\-/]+$/.test(referenceNo.trim())) nextErrors.referenceNo = "Reference No may contain only letters, numbers, hyphens (-) and slashes (/).";
 
     if (!address.trim()) nextErrors.address = "Address is required.";
     else if (address.trim().length < 5) nextErrors.address = "Minimum 5 characters required.";
@@ -405,7 +405,8 @@ export function PostalReceivePanel() {
 
                 <div className={s.roField}>
                   <label>Reference No *</label>
-                  <input type="text" required minLength={3} maxLength={20} pattern="[A-Za-z0-9\-]+" value={referenceNo} onChange={(e) => setReferenceNo(e.target.value.replace(/[^A-Za-z0-9\-]/g, ""))} className={s.roInput} placeholder="e.g. PR-2026-001" />
+                  <input type="text" required minLength={3} maxLength={20} value={referenceNo} onChange={(e) => { setReferenceNo(e.target.value); if (fieldErrors.referenceNo) setFieldErrors(p => ({ ...p, referenceNo: "" })); }} className={fieldErrors.referenceNo ? s.roInputError : s.roInput} placeholder="e.g. PR/2026/001" />
+                  {fieldErrors.referenceNo && <span className={s.fieldError}>{fieldErrors.referenceNo}</span>}
                 </div>
                 
                 <div className={s.roField}>

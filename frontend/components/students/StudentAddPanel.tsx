@@ -16,6 +16,8 @@ import {
 } from "./StudentGuardiansStep";
 import StudentFeesStep, { EMPTY_FEE_PLAN, type FeePlanState, type FeePlanSummary, type StudentFeesStepHandle } from "./StudentFeesStep";
 import { feesApi, type FeesAssignment } from "@/lib/fees-api";
+import { INDIAN_STATE_OPTIONS } from "@/lib/school-choices";
+import { usePermissions } from "@/hooks/usePermissions";
 
 type ApiList<T> = T[] | { results?: T[]; count?: number };
 
@@ -674,17 +676,53 @@ const isValidEmail = (v: string) => {
   return true;
 };
 
-const isValidPhone = (v: string) => {
+// One mobile rule for the whole form, matching the backend and the rule used in
+// Administration (BUG-04): 10 digits starting with 6, 7, 8 or 9; a +91 prefix is
+// accepted on input and stripped. No extra repeated/sequential-digit rejection.
+const phoneInvalidReason = (v: string): string => {
   const d = v.replace(/\D/g, '');
-  if (!/^[6-9]\d{9}$/.test(d)) return false;
-  // reject all-same digits (e.g. 9999999999)
-  if (/^(\d)\1{9}$/.test(d)) return false;
-  // reject numbers where any single digit appears 7 or more times (e.g. 9000000000)
-  const digitFreq = Array.from(d).reduce<Record<string, number>>((acc, ch) => { acc[ch] = (acc[ch] || 0) + 1; return acc; }, {});
-  if (Object.values(digitFreq).some(count => count >= 7)) return false;
-  const seq = '0123456789';
-  if (seq.includes(d) || seq.split('').reverse().join('').includes(d)) return false;
-  return true;
+  if (d.length !== 10) return 'Mobile number must be exactly 10 digits.';
+  if (!/^[6-9]/.test(d)) return 'Mobile number must start with 6, 7, 8 or 9.';
+  return '';
+};
+const isValidPhone = (v: string) => !phoneInvalidReason(v);
+
+/**
+ * Enrollment completion % — the single calculation used by the form footer, the
+ * exit prompt and the Drafts list, so a draft shows the same % everywhere.
+ * Counts the existing 12 required checks; works on live form state and on a
+ * saved draft snapshot (same field names).
+ */
+type EnrollmentProgressInput = {
+  firstName?: unknown; lastName?: unknown; dateOfBirth?: unknown; gender?: unknown;
+  classId?: unknown; sectionId?: unknown; sectionLater?: unknown;
+  phone?: unknown; addressLine?: unknown; pincode?: unknown;
+  guardianDrafts?: unknown; consentChecked?: unknown;
+};
+const enrollmentProgressPercent = (d: EnrollmentProgressInput): number => {
+  const text = (v: unknown) => String(v ?? "").trim();
+  const primary = Array.isArray(d.guardianDrafts) ? (d.guardianDrafts[0] as { fullName?: unknown; phone?: unknown } | undefined) : undefined;
+  const checks = [
+    Boolean(text(d.firstName)),
+    Boolean(text(d.lastName)),
+    Boolean(text(d.dateOfBirth)),
+    Boolean(text(d.gender)),
+    Boolean(text(d.classId)),
+    Boolean(text(d.sectionId) || d.sectionLater === true),
+    /^\d{10}$/.test(text(d.phone)),
+    Boolean(text(d.addressLine)),
+    /^\d{6}$/.test(text(d.pincode)),
+    Boolean(text(primary?.fullName)),
+    Boolean(text(primary?.phone)),
+    d.consentChecked === true,
+  ];
+  return Math.round((checks.filter(Boolean).length / checks.length) * 100);
+};
+/** Digits only, max 10; a pasted "+91 98765 43210" / "919876543210" becomes "9876543210". */
+const normalizeMobileInput = (raw: string): string => {
+  const digits = raw.replace(/\D/g, '');
+  const withoutCode = raw.trim().startsWith('+91') || (digits.length === 12 && digits.startsWith('91')) ? digits.slice(2) : digits;
+  return withoutCode.slice(0, 10);
 };
 
 function isValidPincode(pincode: string): boolean {
@@ -793,6 +831,9 @@ async function compressImage(file: File, maxWidth = 1200, quality = 0.8): Promis
 }
 
 export function StudentAddPanel() {
+  // Only users who can open Academics → Foundation get the "set up classes" link.
+  const { can: canPermission } = usePermissions();
+  const canSetUpClasses = canPermission("academics.core_setup.view");
   const STUDENT_DRAFT_STORAGE_KEY = "students:add:draft:v1";
   const STUDENT_DRAFTS_KEY = "students:add:drafts:v2";
   const searchParams = useSearchParams();
@@ -958,6 +999,9 @@ export function StudentAddPanel() {
   const [friendsContactsOpen, setFriendsContactsOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  // True once the class list request has finished (used to tell "no classes
+  // configured" apart from "still loading").
+  const [classesLoaded, setClassesLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(false);
   const [sectionLoadError, setSectionLoadError] = useState("");
@@ -1288,7 +1332,15 @@ export function StudentAddPanel() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstName, lastName, dateOfBirth, gender, classId, sectionId, phone, email, addressLine, city, stateName, pincode, emergencyName, emergencyPhone, guardianDrafts]);
 
-  const stateOptions = useMemo(() => Object.keys(stateCityMap).sort((a, b) => a.localeCompare(b)), [stateCityMap]);
+  // All Indian states and UTs (the same list School Info uses), plus any state
+  // added by a pincode lookup and the currently saved value, so an existing
+  // student's state is never dropped from the dropdown.
+  const stateOptions = useMemo(() => {
+    const names = new Set<string>(INDIAN_STATE_OPTIONS.map((s) => s.name));
+    Object.keys(stateCityMap).forEach((name) => names.add(name));
+    if (stateName.trim()) names.add(stateName.trim());
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [stateCityMap, stateName]);
 
   const currentUserInitials = useMemo(() => {
     const first = String(currentUser?.first_name || "").trim();
@@ -1360,15 +1412,11 @@ export function StudentAddPanel() {
   };
 
   const completedProgressFields = progressFields.filter(isProgressFieldFilled).length;
-  // Progress: same 12-field check used in requiredCompletionPct (so footer and modal agree)
-  const footerProgressPercent = Math.round(([
-    Boolean(firstName.trim()), Boolean(lastName.trim()), Boolean(dateOfBirth), Boolean(gender),
-    Boolean(classId), Boolean(sectionId || sectionLater),
-    Boolean(phone.trim() && /^\d{10}$/.test(phone.trim())),
-    Boolean(addressLine.trim()), Boolean(pincode.trim() && /^\d{6}$/.test(pincode.trim())),
-    Boolean(guardianDrafts?.[0]?.fullName?.trim()), Boolean(guardianDrafts?.[0]?.phone?.trim()),
-    Boolean(consentChecked),
-  ].filter(Boolean).length / 12) * 100);
+  // Same calculation as the exit prompt and the Drafts list.
+  const footerProgressPercent = enrollmentProgressPercent({
+    firstName, lastName, dateOfBirth, gender, classId, sectionId, sectionLater,
+    phone, addressLine, pincode, guardianDrafts, consentChecked,
+  });
   const footerProgressBucket = Math.min(100, Math.floor(footerProgressPercent / 10) * 10);
   const footerProgressClass = `progress-fill-${footerProgressBucket}`;
 
@@ -1385,7 +1433,8 @@ export function StudentAddPanel() {
         .catch(() => {});
       const classPromise = fetchAllPages<SchoolClass>("/api/v1/core/classes/", 500)
         .then((rows) => setClasses(rows))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setClassesLoaded(true));
       const categoryPromise = fetchAllPages<StudentCategory>("/api/v1/students/categories/?status=active", 500)
         .then((rows) => setCategories(rows))
         .catch(() => {});
@@ -1416,6 +1465,7 @@ export function StudentAddPanel() {
     const payload = {
       savedAt: Date.now(),
       maxReachedIdx,
+      sectionLater,
       activeNavSection,
       admissionNo,
       isManualEdit,
@@ -2493,24 +2543,10 @@ export function StudentAddPanel() {
   }, [isViewMode, firstName, lastName, dateOfBirth, phone, email, addressLine, pincode, photo, classId, sectionId, guardianDrafts, previousSchoolName, rteCertificateNo, medicalNotes, docBirthCertificate, docAadhaar, consentChecked]);
 
   // Required-fields completion percent (used to decide if "Enroll" is offered on exit)
-  const requiredCompletionPct = useMemo(() => {
-    const checks = [
-      Boolean(firstName.trim()),
-      Boolean(lastName.trim()),
-      Boolean(dateOfBirth),
-      Boolean(gender),
-      Boolean(classId),
-      Boolean(sectionId),
-      Boolean(phone.trim() && /^\d{10}$/.test(phone.trim())),
-      Boolean(addressLine.trim()),
-      Boolean(pincode.trim() && /^\d{6}$/.test(pincode.trim())),
-      Boolean(guardianDrafts?.[0]?.fullName?.trim()),
-      Boolean(guardianDrafts?.[0]?.phone?.trim()),
-      Boolean(consentChecked),
-    ];
-    const filled = checks.filter(Boolean).length;
-    return Math.round((filled / checks.length) * 100);
-  }, [firstName, lastName, dateOfBirth, gender, classId, sectionId, phone, addressLine, pincode, guardianDrafts, consentChecked]);
+  const requiredCompletionPct = useMemo(() => enrollmentProgressPercent({
+    firstName, lastName, dateOfBirth, gender, classId, sectionId, sectionLater,
+    phone, addressLine, pincode, guardianDrafts, consentChecked,
+  }), [firstName, lastName, dateOfBirth, gender, classId, sectionId, sectionLater, phone, addressLine, pincode, guardianDrafts, consentChecked]);
 
   // Browser-level guard for tab close / refresh
   useEffect(() => {
@@ -2566,7 +2602,23 @@ export function StudentAddPanel() {
     }
   };
 
+  // When moving forward is blocked, bring the first visible field error into view
+  // (it can otherwise sit outside the visible area, e.g. the Class error).
+  const revealFirstFieldError = () => {
+    window.setTimeout(() => {
+      const errors = Array.from(document.querySelectorAll<HTMLElement>(".error-msg"));
+      const firstVisible = errors.find((el) => el.offsetParent !== null);
+      firstVisible?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  };
+
   const validateNavigationStep = (currentId: string, targetId: string): boolean => {
+    const allowed = validateNavigationStepRules(currentId, targetId);
+    if (!allowed) revealFirstFieldError();
+    return allowed;
+  };
+
+  const validateNavigationStepRules = (currentId: string, targetId: string): boolean => {
     const currentIndex = getSectionIndex(currentId);
     const targetIndex = getSectionIndex(targetId);
     
@@ -2604,7 +2656,9 @@ export function StudentAddPanel() {
         break;
       case 1: // academic
         if (!classId) {
-          setSingleFieldError('class', 'Class is required before proceeding.');
+          setSingleFieldError('class', classesLoaded && orderedClasses.length === 0
+            ? 'No classes are set up for this school yet. Configure classes before enrolling students.'
+            : 'Class is required before proceeding.');
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
@@ -2616,7 +2670,7 @@ export function StudentAddPanel() {
           return false;
         }
         if (!isValidPhone(phone.trim())) {
-          setSingleFieldError('phone', 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.');
+          setSingleFieldError('phone', phoneInvalidReason(phone));
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
@@ -2669,7 +2723,7 @@ export function StudentAddPanel() {
           return false;
         }
         if (!isValidPhone(emergencyPhone)) {
-          setSingleFieldError('emergency_phone', 'Enter a valid 10-digit mobile number starting with 6-9.');
+          setSingleFieldError('emergency_phone', phoneInvalidReason(emergencyPhone));
           setActiveNavSection('medical');
           return false;
         }
@@ -2841,7 +2895,7 @@ export function StudentAddPanel() {
         break;
       case 'contact':
         if (!phone.trim()) errors.phone = 'Phone is required.';
-        else if (!isValidPhone(phone)) errors.phone = 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.';
+        else if (!isValidPhone(phone)) errors.phone = phoneInvalidReason(phone);
         if (!addressLine.trim()) errors.address_line = 'Address line is required.';
         if (!stateName) errors.state = 'State is required.';
         if (!district) errors.district = 'District is required.';
@@ -2928,7 +2982,7 @@ export function StudentAddPanel() {
 
     const validatePhoneInline = (value: string) => {
       if (!value.trim()) return "Phone number is required";
-      if (!isValidPhone(value)) return "Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9";
+      if (!isValidPhone(value)) return phoneInvalidReason(value);
       return "";
     };
 
@@ -3143,7 +3197,7 @@ export function StudentAddPanel() {
       if (!phone) {
         err.phone = "Phone is required";
       } else if (!isValidPhone(phone)) {
-        err.phone = "Phone must be exactly 10 digits";
+        err.phone = phoneInvalidReason(phone);
       }
       if (email && !isValidEmail(email)) {
         err.email = "Email format is invalid";
@@ -4436,7 +4490,12 @@ export function StudentAddPanel() {
               <div className="section-card-header"><div><h2 className="section-title">Academic <span className="title-accent">placement</span></h2><p className="section-subtitle">Which year, class, section, and category this student belongs to.</p></div><span className="section-counter">{getSectionCounter("academic")}</span></div>
               <div className="grid-3">
                 <div className="field-wrapper"><label className="field-label">Academic year <span className="req">*</span></label><select aria-describedby="academic_year-error" className={fieldErrors.academic_year ? "field-select error" : "field-select"} title="Academic year" value={academicYearId} onChange={(e) => { setAcademicYearId(e.target.value); setSingleFieldError('academic_year', ''); }} onBlur={() => { if (!academicYearId) setSingleFieldError('academic_year','Academic year is required'); }}><option value="">Select</option>{validAcademicYears.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{fieldErrors.academic_year ? <p className="error-msg">{fieldErrors.academic_year}</p> : null}</div>
-                <div className="field-wrapper"><label className="field-label">Class <span className="req">*</span></label><select aria-describedby="class-error" className={fieldErrors.class ? "field-select error" : "field-select"} title="Class" value={classId} onChange={(e) => setClassId(e.target.value)} onBlur={() => { if (!classId) setSingleFieldError('class','Class is required'); }}><option value="">Choose a class</option>{orderedClasses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{fieldErrors.class ? <p className="error-msg">{fieldErrors.class}</p> : null}</div>
+                <div className="field-wrapper"><label className="field-label">Class <span className="req">*</span></label><select aria-describedby="class-error" className={fieldErrors.class ? "field-select error" : "field-select"} title="Class" value={classId} onChange={(e) => setClassId(e.target.value)} onBlur={() => { if (!classId) setSingleFieldError('class','Class is required'); }}><option value="">{classesLoaded && orderedClasses.length === 0 ? "No classes configured" : "Choose a class"}</option>{orderedClasses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{fieldErrors.class ? <p className="error-msg">{fieldErrors.class}</p> : null}{classesLoaded && orderedClasses.length === 0 ? (
+                  <p className="help-text" role="status">
+                    No classes are set up for this school yet. Classes must be configured before students can be enrolled.
+                    {canSetUpClasses ? <> <a href="/academics/core-setup" style={{ textDecoration: "underline" }}>Set up classes in Academics → Foundation</a></> : " Please ask an administrator to set them up."}
+                  </p>
+                ) : null}</div>
                 <div className="field-wrapper"><label className="field-label">Section <span className="req">*</span>{sectionLoading && <span style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid #d1d5db', borderTopColor: '#6c3ce1', borderRadius: '50%', animation: 'spin 0.7s linear infinite', marginLeft: 4 }} aria-label="Loading sections" />}</label>{sectionNotRequired ? <div style={{ padding: '10px 14px', background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 8, fontSize: 13, color: '#166534', fontWeight: 500 }}>Section: Not required for this enrollment</div> : <select aria-describedby="section-error" className={fieldErrors.section ? "field-select error" : "field-select"} title="Section" value={sectionId} onChange={(e) => setSectionId(e.target.value)} onBlur={() => { if (classId && !sectionNotRequired && !sectionId) setSingleFieldError('section','Section is required'); }} disabled={!classId || sectionLoading}><option value="">{classId ? (sectionLoading ? "Loading sections..." : "Select Section") : "Pick class first"}</option>{sections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}{sectionLoadError ? <><p className="error-msg">{sectionLoadError}</p><button type="button" style={{ fontSize: 12, color: '#6c3ce1', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0', textDecoration: 'underline' }} onClick={() => void loadSectionsForClass(classId)}>Retry</button></> : null}{!sectionNotRequired && fieldErrors.section ? <p className="error-msg">{fieldErrors.section}</p> : null}</div>
               </div>
               {classAgeWarning ? <p className="age-warning">{classAgeWarning}</p> : null}
@@ -4549,7 +4608,7 @@ export function StudentAddPanel() {
             <section className="section-card" id="contact" style={{ display: activeNavSection === "contact" ? "block" : "none" }}>
               <div className="section-card-header"><div><h2 className="section-title">Contact & <span className="title-accent">address</span></h2><p className="section-subtitle">How we reach the student and where they live.</p></div><span className="section-counter">{getSectionCounter("contact")}</span></div>
               <div className="grid-2">
-                <div className="field-wrapper"><label className="field-label">Phone <span className="req">*</span></label><input aria-describedby="phone-error" className={fieldErrors.phone ? "field-input error" : "field-input"} title="Phone number" value={phone} onChange={(e) => { setPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setSingleFieldError('phone', ''); }} onBlur={() => { if (!phone.trim()) { setSingleFieldError('phone', 'Phone number is required'); } else if (!isValidPhone(phone)) { setSingleFieldError('phone', 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9 (no repeated or sequential digits)'); } else { setSingleFieldError('phone', ''); } }} placeholder="10-digit mobile number" />{fieldErrors.phone ? <span id="phone-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.phone}</span> : null}</div>
+                <div className="field-wrapper"><label className="field-label">Phone <span className="req">*</span></label><input aria-describedby="phone-error" className={fieldErrors.phone ? "field-input error" : "field-input"} title="Phone number" value={phone} onChange={(e) => { setPhone(normalizeMobileInput(e.target.value)); setSingleFieldError('phone', ''); }} onBlur={() => { if (!phone.trim()) { setSingleFieldError('phone', 'Phone number is required'); } else if (!isValidPhone(phone)) { setSingleFieldError('phone', phoneInvalidReason(phone)); } else { setSingleFieldError('phone', ''); } }} placeholder="10-digit mobile number" />{fieldErrors.phone ? <span id="phone-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.phone}</span> : null}</div>
                 <div className="field-wrapper"><label className="field-label">Email <span className="badge badge-recommended">RECOMMENDED</span></label><input aria-describedby="email-error" className={fieldErrors.email ? "field-input error" : "field-input"} title="Student email" value={email} onChange={(e) => { setEmail(e.target.value); setSingleFieldError('email', ''); }} onBlur={(e) => { const val = e.target.value.trim(); if (val && !isValidEmail(val)) { setSingleFieldError('email', 'Enter a valid email address (e.g. parent@gmail.com)'); } }} placeholder="student@example.com" />{fieldErrors.email ? <span id="email-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.email}</span> : null}</div>
               </div>
               <div className="grid-2 mt-20">
@@ -4756,7 +4815,7 @@ export function StudentAddPanel() {
               <div className="grid-2 mt-20">
                 <div className="field-wrapper">
                   <label className="field-label">DigiLocker mobile <span className="badge badge-optional">OPTIONAL</span></label>
-                  <input aria-describedby="digi_mobile-error" className={fieldErrors.digi_mobile ? "field-input error" : "field-input"} title="DigiLocker mobile" value={digiMobile} onChange={(e) => { setDigiMobile(e.target.value.replace(/\D/g,'').slice(0,10)); setSingleFieldError('digi_mobile',''); }} onBlur={() => { if (digiMobile.trim() && !isValidPhone(digiMobile)) setSingleFieldError('digi_mobile','Enter a valid 10-digit mobile number starting with 6-9'); else if (digiMobile.trim()) setSingleFieldError('digi_mobile',''); }} placeholder="Aadhaar-linked mobile" />
+                  <input aria-describedby="digi_mobile-error" className={fieldErrors.digi_mobile ? "field-input error" : "field-input"} title="DigiLocker mobile" value={digiMobile} onChange={(e) => { setDigiMobile(e.target.value.replace(/\D/g,'').slice(0,10)); setSingleFieldError('digi_mobile',''); }} onBlur={() => { if (digiMobile.trim() && !isValidPhone(digiMobile)) setSingleFieldError('digi_mobile', phoneInvalidReason(digiMobile)); else if (digiMobile.trim()) setSingleFieldError('digi_mobile',''); }} placeholder="Aadhaar-linked mobile" />
                   {fieldErrors.digi_mobile ? <span id="digi_mobile-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.digi_mobile}</span> : null}
                 </div>
                 <div className="field-wrapper">
@@ -4889,7 +4948,7 @@ export function StudentAddPanel() {
                 </div>
                 <div className="field-wrapper">
                   <label className="field-label">Emergency contact phone <span className="req">*</span></label>
-                  <input className={fieldErrors.emergency_phone ? "field-input error" : "field-input"} title="Emergency contact phone" aria-describedby="emergency_phone-error" value={emergencyPhone} onChange={(e) => { setEmergencyPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setEmergencyCopiedFromGuardian(false); setSingleFieldError("emergency_phone", ""); }} onBlur={() => { if (!emergencyPhone.trim()) { setSingleFieldError('emergency_phone', 'Emergency contact phone is required'); } else if (!isValidPhone(emergencyPhone)) { setSingleFieldError('emergency_phone', 'Enter a valid 10-digit mobile number starting with 6-9'); } else { setSingleFieldError('emergency_phone', ''); } }} placeholder="10-digit mobile" />
+                  <input className={fieldErrors.emergency_phone ? "field-input error" : "field-input"} title="Emergency contact phone" aria-describedby="emergency_phone-error" value={emergencyPhone} onChange={(e) => { setEmergencyPhone(normalizeMobileInput(e.target.value)); setEmergencyCopiedFromGuardian(false); setSingleFieldError("emergency_phone", ""); }} onBlur={() => { if (!emergencyPhone.trim()) { setSingleFieldError('emergency_phone', 'Emergency contact phone is required'); } else if (!isValidPhone(emergencyPhone)) { setSingleFieldError('emergency_phone', phoneInvalidReason(emergencyPhone)); } else { setSingleFieldError('emergency_phone', ''); } }} placeholder="10-digit mobile" />
                   {fieldErrors.emergency_phone ? <span id="emergency_phone-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.emergency_phone}</span> : null}
                 </div>
               </div>
@@ -6108,12 +6167,10 @@ export function StudentAddPanel() {
               }
 
               const computeDraftStats = (data: Record<string, unknown>) => {
-                // Use maxReachedIdx (same as form progress) so card % matches what user sees on resume
-                const savedMaxIdx = typeof data.maxReachedIdx === 'number' ? data.maxReachedIdx : -1;
-                const totalSteps = NAV_ITEMS.length - 1; // exclude review
-                const pct = savedMaxIdx >= 0
-                  ? Math.min(99, Math.round(((savedMaxIdx + 1) / totalSteps) * 100))
-                  : 0;
+                // Same calculation as the form footer, so a draft shows the same % here
+                // and when it is reopened (previously this used how far the user had
+                // navigated, which disagreed with the form).
+                const pct = enrollmentProgressPercent(data);
                 const missing: string[] = [];
                 if (!data.firstName || !data.lastName) missing.push('Name');
                 if (!data.dateOfBirth) missing.push('DOB');
