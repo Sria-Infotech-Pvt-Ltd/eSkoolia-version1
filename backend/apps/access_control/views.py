@@ -991,6 +991,30 @@ class LoginPermissionViewSet(viewsets.ViewSet):
         sections = [{"id": str(s.id), "name": s.name, "classId": str(s.school_class_id)} for s in sections_qs]
         return Response({"roles": roles, "classes": classes, "sections": sections}, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=["get"], url_path="user-count")
+    def user_count(self, request):
+        """
+        GET /login-permission/user-count/?role_ids=1,2 - people of this school behind a portal tab.
+
+        Someone holding several of the roles is counted once. `meta` lists same-named roles
+        (the school's own and the global one) as a single role, so holders of either count.
+        Students are counted from student records, exactly as the users list shows them.
+        """
+        school_id = request.user.school_id
+        requested = {int(i) for i in (request.query_params.get("role_ids") or "").split(",") if i.strip().isdigit()}
+        visible = list(self._roles_qs(request))
+        names = {(r.name or "").strip().lower() for r in visible if r.id in requested}
+        roles = [r for r in visible if (r.name or "").strip().lower() in names]
+
+        if any(_is_student_role(r) for r in roles):
+            count = Student.objects.filter(school_id=school_id, is_deleted=False).exclude(admission_no="").count()
+        else:
+            count = (
+                UserRole.objects.filter(role__in=roles, user__school_id=school_id)
+                .values("user_id").distinct().count()
+            )
+        return Response({"count": count}, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=["get"], url_path="users")
     def users(self, request):
         role_slug = (request.query_params.get("role") or "").strip()
@@ -1088,7 +1112,9 @@ class LoginPermissionViewSet(viewsets.ViewSet):
             user_role_qs = UserRole.objects.select_related("user", "role").filter(role_id=role.id)
             if request.user.school_id:
                 user_role_qs = user_role_qs.filter(
-                    Q(role__school_id=request.user.school_id) | Q(role__school__isnull=True)
+                    Q(role__school_id=request.user.school_id) | Q(role__school__isnull=True),
+                    # A global role is held by users of every school: list only this school's.
+                    user__school_id=request.user.school_id,
                 )
             if search:
                 user_role_qs = user_role_qs.filter(

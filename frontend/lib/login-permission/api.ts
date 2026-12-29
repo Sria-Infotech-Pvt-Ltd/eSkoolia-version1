@@ -109,6 +109,20 @@ export const loginPermissionApi = {
     return res.json() as Promise<MetaResult>;
   },
 
+  // 0b. Unique people of this school holding any of the given roles
+  async fetchUserCount(roleIds: string[]): Promise<number> {
+    if (USE_MOCK) {
+      const names = MOCK_META.roles.filter((r) => roleIds.includes(r.id)).map((r) => r.name);
+      return new Set(names.flatMap((n) => getDataset(n).map((u) => u.id))).size;
+    }
+
+    const res = await fetch(`${API_BASE}/login-permission/user-count/?role_ids=${roleIds.join(',')}`, {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) throw new Error(`Failed to load user count (${res.status})`);
+    return ((await res.json()) as { count: number }).count;
+  },
+
   // 1. List users (paginated)
   async listUsers(params: ListParams): Promise<PageResult> {
     if (USE_MOCK) return Promise.resolve(mockListUsers(params));

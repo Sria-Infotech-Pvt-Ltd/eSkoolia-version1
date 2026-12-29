@@ -36,12 +36,20 @@ interface StaffProfile {
   permanent_address: string;
   city: string;
   state: string;
+  current_pin?: string | null;
+  permanent_pin?: string | null;
   epf_no: string;
   bank_account_name: string;
   bank_account_no: string;
   bank_name: string;
   bank_branch: string;
   basic_salary: string | number;
+}
+
+/** "2026-12-28" -> "28/12/2026". Reads the text itself: going through Date() could shift the day by timezone. */
+function displayDate(value: string | null): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
 }
 
 /** Plain-text qualifications: the legacy field if set, else the onboarding rows. */
@@ -304,7 +312,7 @@ export function StaffProfilePanel() {
             <Field label="First Name" value={profile.first_name} />
             <Field label="Last Name" value={profile.last_name} />
             <Field label="Gender" value={profile.gender} />
-            <Field label="Date of Birth" value={profile.date_of_birth} />
+            <Field label="Date of Birth" value={displayDate(profile.date_of_birth)} />
             <Field label="Marital Status" value={profile.marital_status} />
             <Field label="Blood Group" value={profile.blood_group} />
             <Field label="Nationality" value={profile.nationality} />
@@ -317,6 +325,8 @@ export function StaffProfilePanel() {
             <Field label="Current Address" value={profile.current_address} />
             <Field label="Permanent Address" value={profile.permanent_address} />
             <Field label="City / State" value={[profile.city, profile.state].filter(Boolean).join(", ")} />
+            <Field label="PIN Code (Current Address)" value={profile.current_pin || "Not available"} />
+            <Field label="PIN Code (Permanent Address)" value={profile.permanent_pin || "Not available"} />
           </Section>
 
           <Section icon={GraduationCap} title="Qualifications & Employment">
@@ -324,7 +334,7 @@ export function StaffProfilePanel() {
             <Field label="Experience" value={profile.experience} />
             <Field label="Role" value={profile.role_name} />
             <Field label="Employment Type" value={employmentTypeText(profile)} />
-            <Field label="Joining Date" value={profile.join_date} />
+            <Field label="Joining Date" value={displayDate(profile.join_date)} />
           </Section>
 
           <div style={{ ...cardStyle, border: "1px solid var(--danger-soft, #FEE2E2)", background: "var(--danger-bg, #FFF7F7)" }}>

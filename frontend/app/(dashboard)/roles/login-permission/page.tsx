@@ -148,6 +148,19 @@ export default function LoginPermissionPage() {
   // ── Roles for the active tab ──────────────────────────────────────────────
   const tabRoles = allRoles.filter((r) => getRoleTab(r) === activeTab);
 
+  // Number of people behind the active tab (not the number of roles). Hidden until loaded.
+  const tabRoleIds = tabRoles.map((r) => r.id).join(',');
+  const [tabUserCount, setTabUserCount] = useState<number | null>(null);
+  useEffect(() => {
+    setTabUserCount(null);
+    if (!tabRoleIds) return;
+    let cancelled = false;
+    loginPermissionApi.fetchUserCount(tabRoleIds.split(','))
+      .then((count) => { if (!cancelled) setTabUserCount(count); })
+      .catch(() => { /* leave the badge hidden rather than show a wrong number */ });
+    return () => { cancelled = true; };
+  }, [tabRoleIds]);
+
   // ── Filter state ──────────────────────────────────────────────────────────
   const [role, setRole]               = useState<Role | ''>('');
   const [searchInput, setSearchInput] = useState('');
@@ -419,11 +432,11 @@ export default function LoginPermissionPage() {
                     className={isActive ? tab.activeTextColor : 'text-[var(--ink-3,#64748b)]'}
                   />
                   {tab.label}
-                  {isActive && (
+                  {isActive && tabUserCount !== null && (
                     <span
                       className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${tab.activeBg} ${tab.activeTextColor}`}
                     >
-                      {tabRoles.length === 1 ? tabRoles[0].name : `${tabRoles.length}`}
+                      {tabUserCount.toLocaleString()}
                     </span>
                   )}
                 </button>

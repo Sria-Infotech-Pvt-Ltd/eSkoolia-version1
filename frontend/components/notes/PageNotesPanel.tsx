@@ -122,7 +122,7 @@ export function PageNotesPanel() {
       <button
         onClick={() => setExpanded(v => !v)}
         style={{
-          position: 'fixed', right: 88, bottom: 22, zIndex: 450,
+          position: 'fixed', right: 88, bottom: 'calc(22px + var(--page-footer-height, 0px))', zIndex: 450,
           display: 'flex', alignItems: 'center', gap: 6,
           background: '#fff', border: '1px solid var(--bd)',
           borderRadius: 24, padding: '6px 14px',

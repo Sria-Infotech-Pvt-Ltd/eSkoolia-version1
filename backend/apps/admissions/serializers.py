@@ -517,7 +517,7 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
             "name": "Name is required.",
             "date": "Date is required.",
             "in_time": "In time is required.",
-            "no_of_person": "Enter a valid number of persons",
+            "no_of_person": "Number of persons must be a whole number from 1 to 99.",
         }
 
         for field_name, message in required_map.items():
@@ -541,7 +541,7 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
             if len(name_value) < 2 or len(name_value) > 100:
                 errors["name"] = "Name must be between 2 and 100 characters."
             elif not NAME_PATTERN.match(name_value):
-                errors["name"] = "Name must contain only letters, spaces, and hyphens"
+                errors["name"] = "Name can contain only letters, spaces, hyphens and apostrophes."
 
         phone = _normalize_indian_mobile(
             _sanitize_text(_incoming_or_instance("phone", "")),
@@ -558,7 +558,7 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
         except (TypeError, ValueError):
             person_count = 0
         if person_count < 1 or person_count > 99:
-            errors["no_of_person"] = "Enter a valid number of persons"
+            errors["no_of_person"] = "Number of persons must be a whole number from 1 to 99."
         if "no_of_person" in attrs:
             attrs["no_of_person"] = person_count
 
@@ -571,9 +571,9 @@ class VisitorBookEntrySerializer(serializers.ModelSerializer):
         parsed_in_time = _parse_time_value(in_time_value)
         parsed_out_time = _parse_time_value(out_time_value)
         if in_time_value and parsed_in_time is None:
-            errors["in_time"] = "Enter a valid in time."
+            errors["in_time"] = "Enter in time as hours and minutes, e.g. 09:30."
         if out_time_value and parsed_out_time is None:
-            errors["out_time"] = "Enter a valid out time."
+            errors["out_time"] = "Enter out time as hours and minutes, e.g. 17:45."
         if parsed_in_time and parsed_out_time and parsed_out_time <= parsed_in_time:
             errors["out_time"] = "Out time must be after in time."
 
@@ -1306,7 +1306,7 @@ class PhoneCallLogEntrySerializer(serializers.ModelSerializer):
         elif len(caller_name) > 100:
             errors["name"] = "Name must not exceed 100 characters."
         elif not re.fullmatch(r"[A-Za-z0-9\s\-'.,()]+", caller_name):
-            errors["name"] = "Invalid characters in Name."
+            errors["name"] = "Name can contain only letters, numbers, spaces and these characters: - ' . , ( )"
         elif not _is_meaningful_text(caller_name):
             errors["name"] = "Please enter a meaningful name."
 
@@ -1317,7 +1317,7 @@ class PhoneCallLogEntrySerializer(serializers.ModelSerializer):
         )
 
         if from_date and from_date > timezone.localdate():
-            errors["date"] = "From Date cannot be in the future."
+            errors["date"] = "Date cannot be in the future."
 
         if to_date:
             if from_date and to_date < from_date:
@@ -1327,7 +1327,7 @@ class PhoneCallLogEntrySerializer(serializers.ModelSerializer):
             if len(call_duration) > 8:
                 errors["call_duration"] = "Call Duration must not exceed 8 characters."
             elif not re.fullmatch(r"([0-9]{1,2}):([0-5][0-9]):([0-5][0-9])", call_duration):
-                errors["call_duration"] = "Enter duration in HH:MM:SS format (e.g., 00:10:00)."
+                errors["call_duration"] = "Enter duration in HH:MM:SS format (e.g., 00:10:00 for 10 minutes)."
 
         if len(description) > 500:
             errors["description"] = "Description must not exceed 500 characters."

@@ -32,7 +32,9 @@ class PincodeLookupQuerySerializer(serializers.Serializer):
 
 class StudentCategorySerializer(serializers.ModelSerializer):
     NAME_PATTERN = re.compile(r"^[A-Za-z0-9 ]+$")
-    students_count = serializers.IntegerField(read_only=True)
+    # Annotated by StudentCategoryViewSet; a category just created has no students.
+    students_count = serializers.IntegerField(read_only=True, default=0)
+    archived_students_count = serializers.IntegerField(read_only=True, default=0)
 
     def validate_name(self, value):
         name = str(value or "").strip()
@@ -102,6 +104,7 @@ class StudentCategorySerializer(serializers.ModelSerializer):
             "deleted_at",
             "deleted_by",
             "students_count",
+            "archived_students_count",
             "created_at",
         ]
         read_only_fields = ["id", "school", "created_at", "is_deleted", "deleted_at", "deleted_by"]

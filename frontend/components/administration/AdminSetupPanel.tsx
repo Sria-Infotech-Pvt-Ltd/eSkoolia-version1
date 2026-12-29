@@ -266,6 +266,7 @@ export function AdminSetupPanel() {
         .cat-item-info h4 { margin: 0 0 1px; font-size: 0.85rem; font-weight: 600; color: #3b3f5c; }
         .cat-item-info p { margin: 0; font-size: 0.73rem; color: #9ca3b4; }
         .icon-btn { width: 32px; height: 32px; border: none; border-radius: 7px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        .icon-btn:focus-visible { outline: 2px solid var(--pu); outline-offset: 2px; }
         .icon-btn-edit { background: #ededfa; color: #6c72cb; }
         .icon-btn-edit:hover { background: #6c72cb; color: #fff; }
         .icon-btn-delete { background: #fce8ec; color: #d4616f; margin-left: 6px; }
@@ -357,7 +358,7 @@ export function AdminSetupPanel() {
                     <summary>
                       <span className="cat-summary-left">
                         <span>{group.label}</span>
-                        <span className="cat-badge">{currentTotal} items</span>
+                        <span className="cat-badge">{currentTotal} {currentTotal === 1 ? "item" : "items"}</span>
                       </span>
                     </summary>
                     <div className="cat-items-container">
@@ -371,10 +372,10 @@ export function AdminSetupPanel() {
                               <p>{row.description || "No description"}</p>
                             </div>
                             <div style={{ display: "flex" }}>
-                              <button type="button" className="icon-btn icon-btn-edit" onClick={() => editRow(row)}>
+                              <button type="button" className="icon-btn icon-btn-edit" title={`Edit ${row.name}`} aria-label={`Edit ${row.name}`} onClick={() => editRow(row)}>
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                               </button>
-                              <button type="button" className="icon-btn icon-btn-delete" disabled={busyId === row.id} onClick={() => void remove(row)}>
+                              <button type="button" className="icon-btn icon-btn-delete" title={`Delete ${row.name}`} aria-label={`Delete ${row.name}`} disabled={busyId === row.id} onClick={() => void remove(row)}>
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                               </button>
                             </div>

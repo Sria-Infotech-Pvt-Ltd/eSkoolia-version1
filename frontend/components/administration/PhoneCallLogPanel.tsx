@@ -140,6 +140,7 @@ export function PhoneCallLogPanel() {
   // Nav Tabs
   const [activeTab, setActiveTab] = useState<Tab>("add");
   const [filterOpen, setFilterOpen] = useState(false);
+  const followUpRef = useRef<HTMLInputElement | null>(null);
   const addSecRef = useRef<HTMLDivElement | null>(null);
   const filterSecRef = useRef<HTMLDivElement | null>(null);
   const listSecRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +233,8 @@ export function PhoneCallLogPanel() {
     scrollToTab("add");
   };
 
+  const clearFieldError = (field: string) => setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: "" } : prev));
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
     else {
@@ -246,21 +249,24 @@ export function PhoneCallLogPanel() {
     const nextErrors: Record<string, string> = {};
     if (!name.trim()) nextErrors.name = "Name is required.";
     else if (name.trim().length < 2) nextErrors.name = "Name must be at least 2 characters.";
-    else if (!/^[A-Za-z0-9\s\-'.,()]+$/.test(name.trim())) nextErrors.name = "Invalid characters in Name.";
+    else if (name.trim().length > 100) nextErrors.name = "Name must not exceed 100 characters.";
+    else if (!/^[A-Za-z0-9\s\-'.,()]+$/.test(name.trim())) nextErrors.name = "Name can contain only letters, numbers, spaces and these characters: - ' . , ( )";
 
-    if (!phone.trim()) nextErrors.phone = "Phone is required.";
+    if (!phone.trim()) nextErrors.phone = "Phone number is required.";
     else if (!/^(\+91)?[6-9]\d{9}$/.test(phone.trim())) nextErrors.phone = "Enter a valid 10-digit Indian mobile number (starting with 6-9), optionally prefixed with +91.";
 
-    if (!date) nextErrors.date = "From Date is required.";
-    else if (date > todayDate) nextErrors.date = "From Date cannot be in the future.";
+    if (!date) nextErrors.date = "Date is required.";
+    else if (date > todayDate) nextErrors.date = "Date cannot be in the future.";
 
     if (followUpDate) {
-      if (date && followUpDate < date) nextErrors.followUpDate = "To Date cannot be before From Date.";
+      if (date && followUpDate < date) nextErrors.followUpDate = "Follow-up date cannot be before the call date.";
     }
 
-    if (!callDuration.trim()) nextErrors.callDuration = "Call Duration is required.";
+    if (followUpRef.current?.validity?.badInput) nextErrors.followUpDate = "Enter the full follow-up date (day, month and year), or clear it.";
+
+    if (!callDuration.trim()) nextErrors.callDuration = "Call duration is required. Enter it as HH:MM:SS (e.g., 00:10:00).";
     else if (!/^([0-9]{1,2}):([0-5][0-9]):([0-5][0-9])$/.test(callDuration.trim())) {
-      nextErrors.callDuration = "Enter duration in HH:MM:SS format (e.g., 00:10:00).";
+      nextErrors.callDuration = "Enter duration in HH:MM:SS format (e.g., 00:10:00 for 10 minutes).";
     }
 
     if (description && description.length > 500) nextErrors.description = "Description must not exceed 500 characters.";
@@ -303,6 +309,12 @@ export function PhoneCallLogPanel() {
       setActiveTab("list");
       scrollToTab("list");
     } catch (err: unknown) {
+      // Show the server's validation messages next to their fields.
+      const serverErrors = (err as { details?: { field_errors?: Record<string, string[] | string> } }).details?.field_errors;
+      if (serverErrors && Object.keys(serverErrors).length > 0) {
+        const keyMap: Record<string, string> = { next_follow_up_date: "followUpDate", call_duration: "callDuration" };
+        setFieldErrors(Object.fromEntries(Object.entries(serverErrors).map(([k, v]) => [keyMap[k] ?? k, Array.isArray(v) ? v[0] : String(v)])));
+      }
       const message = getErrorMessage(err, editingId ? "Unable to update phone call." : "Unable to add phone call.");
       setError(message);
       toast.error(message, { autoClose: 6000 });
@@ -412,17 +424,19 @@ export function PhoneCallLogPanel() {
               </div>
             )}
 
-            <form onSubmit={submit}>
+            <form onSubmit={submit} noValidate>
               <div className={s.roGrid} style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "12px 16px" }}>
 
                 <div className={s.roField}>
                   <label>Caller Name *</label>
-                  <input type="text" required minLength={2} maxLength={100} value={name} onChange={(e) => setName(e.target.value)} className={s.roInput} placeholder="Enter name" />
+                  <input type="text" required minLength={2} maxLength={100} value={name} onChange={(e) => { clearFieldError("name"); setName(e.target.value); }} className={fieldErrors.name ? s.roInputError : s.roInput} placeholder="Enter name" />
+                  {fieldErrors.name && <span className={s.fieldError}>{fieldErrors.name}</span>}
                 </div>
 
                 <div className={s.roField}>
                   <label>Phone No. *</label>
-                  <input type="tel" required inputMode="tel" maxLength={13} value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "").slice(0, 13))} className={s.roInput} placeholder="e.g. +919876543210" />
+                  <input type="tel" required inputMode="tel" maxLength={13} value={phone} onChange={(e) => { clearFieldError("phone"); setPhone(e.target.value.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "").slice(0, 13)); }} className={fieldErrors.phone ? s.roInputError : s.roInput} placeholder="e.g. +919876543210" />
+                  {fieldErrors.phone && <span className={s.fieldError}>{fieldErrors.phone}</span>}
                 </div>
 
                 <div className={s.roField}>
@@ -435,22 +449,26 @@ export function PhoneCallLogPanel() {
 
                 <div className={s.roField}>
                   <label>Date *</label>
-                  <input type="date" required max={todayDate} value={date} onChange={(e) => setDate(e.target.value)} className={s.roInput} />
+                  <input type="date" required max={todayDate} value={date} onChange={(e) => { clearFieldError("date"); setDate(e.target.value); }} className={fieldErrors.date ? s.roInputError : s.roInput} />
+                  {fieldErrors.date && <span className={s.fieldError}>{fieldErrors.date}</span>}
                 </div>
 
                 <div className={s.roField}>
                   <label>Follow-up Date</label>
-                  <input type="date" min={date || undefined} value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className={s.roInput} />
+                  <input ref={followUpRef} type="date" min={date || undefined} value={followUpDate} onChange={(e) => { clearFieldError("followUpDate"); setFollowUpDate(e.target.value); }} className={fieldErrors.followUpDate ? s.roInputError : s.roInput} />
+                  {fieldErrors.followUpDate && <span className={s.fieldError}>{fieldErrors.followUpDate}</span>}
                 </div>
 
                 <div className={s.roField}>
                   <label>Call Duration *</label>
-                  <input type="text" required pattern="^([0-9]{1,2}):([0-5][0-9]):([0-5][0-9])$" value={callDuration} onChange={(e) => setCallDuration(e.target.value)} className={s.roInput} placeholder="HH:MM:SS" />
+                  <input type="text" required value={callDuration} onChange={(e) => { clearFieldError("callDuration"); setCallDuration(e.target.value); }} className={fieldErrors.callDuration ? s.roInputError : s.roInput} placeholder="HH:MM:SS" />
+                  {fieldErrors.callDuration && <span className={s.fieldError}>{fieldErrors.callDuration}</span>}
                 </div>
 
                 <div className={s.roField} style={{ gridColumn: "1 / -1" }}>
                   <label>Description</label>
-                  <input type="text" maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} className={s.roInput} placeholder="Brief summary of the call" />
+                  <input type="text" maxLength={500} value={description} onChange={(e) => { clearFieldError("description"); setDescription(e.target.value); }} className={fieldErrors.description ? s.roInputError : s.roInput} placeholder="Brief summary of the call" />
+                  {fieldErrors.description && <span className={s.fieldError}>{fieldErrors.description}</span>}
                 </div>
 
               </div>

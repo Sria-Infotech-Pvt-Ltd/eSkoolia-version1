@@ -129,7 +129,8 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
       qs.set("page_size", "200");
       if (yearId) qs.set("academic_year", String(yearId));
       const resp = await apiRequestWithRefresh<HolidayList | Holiday[]>(`${API}?${qs.toString()}`);
-      setItems(extractList<Holiday>(resp));
+      // The API lists newest first; the calendar reads in date order.
+      setItems(extractList<Holiday>(resp).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name)));
     } catch (err) {
       showToast(readError(err), "error");
     } finally {

@@ -25,6 +25,8 @@ import { usePermissions, clearPermissionsCache } from "@/hooks/usePermissions";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
 import { clearAuthTokens, getAccessToken, getRefreshToken } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api";
+import { useStaffPhotoUrl } from "@/hooks/useStaffPhotoUrl";
+import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { PageNotesPanel } from "@/components/notes/PageNotesPanel";
 
 // ── Teacher TopBar ────────────────────────────────────────────────────────────
@@ -72,6 +74,17 @@ function TeacherTopBar() {
     : "";
   const initials = fullName
     .split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "T";
+
+  // The teacher's own uploaded photo; initials stay when there is none or it can't be loaded.
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [photoBroken, setPhotoBroken] = useState(false);
+  const photoUrl = useStaffPhotoUrl(photo);
+  useEffect(() => {
+    if (!me?.id) return;
+    apiRequestWithRefresh<{ photo_url: string | null }>("/api/v1/teacher/me/", { silent401: true })
+      .then((data) => setPhoto(data.photo_url))
+      .catch(() => setPhoto(null));
+  }, [me?.id]);
 
   const isHome = pathname === "/teacher/home";
 
@@ -211,9 +224,11 @@ function TeacherTopBar() {
                 width: 28, height: 28, borderRadius: "50%",
                 background: "var(--pu)", color: "#fff",
                 display: "grid", placeItems: "center",
-                fontWeight: 700, fontSize: 11, flexShrink: 0,
+                fontWeight: 700, fontSize: 11, flexShrink: 0, overflow: "hidden",
               }}>
-                {initials}
+                {photoUrl && !photoBroken
+                  ? <img src={photoUrl} alt={fullName} onError={() => setPhotoBroken(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  : initials}
               </div>
               <span style={{
                 fontSize: 12, color: "var(--ink-1)", fontWeight: 500,
