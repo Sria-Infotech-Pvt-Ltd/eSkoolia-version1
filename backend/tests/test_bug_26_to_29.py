@@ -82,7 +82,11 @@ def test_directory_shows_assigned_classes_once_in_class_order(full_admin, school
     old = AcademicYear.objects.create(school=school, name="2023-2024", start_date="2023-06-01", end_date="2024-03-31")
     ClassTeacherAssignment.objects.create(school=school, academic_year=old, teacher=teacher, school_class=g5, section=g5a)
 
-    assert directory(full_admin) == {"ravi": "Grade 5 B, Grade 7 (all sections), Grade 10 A", "driver": None}
+    # Labels also carry the class-teacher marker and the subjects taught (BUG-27 follow-up).
+    assert directory(full_admin) == {
+        "ravi": "Grade 5 B (Class teacher, English, Mathematics), Grade 7 (all sections, Mathematics), Grade 10 A (Mathematics)",
+        "driver": None,
+    }
 
 
 def test_directory_never_uses_another_schools_assignments(full_admin, school, academic_year, other_school):

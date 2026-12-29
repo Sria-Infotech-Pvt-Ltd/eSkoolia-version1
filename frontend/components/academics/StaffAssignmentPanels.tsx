@@ -512,7 +512,11 @@ function SectionCard({
     }
   }, [selectedCT, ctAssignments, section.id]);
 
-  const subjectsWithTeacher = subjectRows.filter((r) => r.teacher_id !== null).length;
+  // Distinct subjects (a subject listed in several rows counts once); a subject has a
+  // teacher when at least one of its rows has a real teacher id (null/undefined/empty don't count).
+  const subjectKey = (r: SubjectRow) => (r.subject_id != null ? `id:${r.subject_id}` : `name:${(r.subject_name ?? "").trim().toLowerCase()}`);
+  const totalSubjects = new Set(subjectRows.map(subjectKey)).size;
+  const subjectsWithTeacher = new Set(subjectRows.filter((r) => Number(r.teacher_id) > 0).map(subjectKey)).size;
   const isLocked = !!ctAssignment?.is_locked;
   const ctTeacherName = ctAssignment
     ? teachers.find((t) => t.id === ctAssignment.teacher_id)?.full_name ?? ctAssignment.teacher_name
@@ -540,7 +544,7 @@ function SectionCard({
         {section.capacity !== undefined && (
           <span className="text-xs text-gray-400">Strength: {section.capacity}</span>
         )}
-        <span className="text-xs text-gray-400">| {subjectsWithTeacher} of {subjectRows.length} subject{subjectRows.length !== 1 ? "s have teachers" : " has a teacher"}</span>
+        <span className="text-xs text-gray-400">| {totalSubjects === 0 ? "No subjects" : `${subjectsWithTeacher} of ${totalSubjects} subject${totalSubjects !== 1 ? "s have teachers" : " has a teacher"}`}</span>
         <span className="flex-1" />
         {isLocked && (
           <span className="flex items-center gap-1.5 text-xs font-bold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-full">
