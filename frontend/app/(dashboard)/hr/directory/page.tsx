@@ -380,6 +380,7 @@ function ProfileDrawer({ staff, onClose }: { staff: Staff | null; onClose: () =>
           <Info label="Type" value={employmentTypeOf(staff)} />
           <Info label="Status" value={staff.status || "—"} />
           <Info label="Reports to" value={staff.reporting_manager_name || "—"} />
+          <Info label="Classes / Subjects" value={staff.classes_subjects || "—"} />
         </Section>
 
         <Section title="Compensation">

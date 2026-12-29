@@ -462,8 +462,10 @@ def mask_self_service_staff_data(data):
 
 def assigned_class_labels(school_id, user_ids):
     """
-    {user id: ["Grade 5 B", ...]} from the class-teacher and subject-teacher assignments
-    made in Academics, each class/section listed once, in class order.
+    {user id: ["Grade 5 B (Class teacher, Mathematics)", ...]} from the class-teacher and
+    subject-teacher assignments made in Academics, each class/section listed once, in
+    class order. Each label names the class/section, then in brackets "Class teacher"
+    (when the user is its class teacher) and the subjects taught there, alphabetically.
 
     Assignments of a past or future academic year are left out when the school has a
     current one. An assignment without a section covers the whole class.
@@ -473,19 +475,41 @@ def assigned_class_labels(school_id, user_ids):
     if not school_id or not user_ids:
         return {}
     current_year = AcademicYear.objects.filter(school_id=school_id, is_current=True).values_list("id", flat=True).first()
+    # {user id: {(order, class, section): {"class_teacher": bool, "subjects": set}}}
     found = {}
-    for model in (ClassTeacherAssignment, ClassSubjectAssignment):
+    for model, subject_field in ((ClassTeacherAssignment, None), (ClassSubjectAssignment, "subject__name")):
         assignments = model.objects.filter(school_id=school_id, active_status=True, teacher_id__in=user_ids)
         if current_year:
             assignments = assignments.filter(Q(academic_year_id=current_year) | Q(academic_year__isnull=True))
-        for teacher_id, order, class_name, section_name in assignments.values_list(
-            "teacher_id", "school_class__numeric_order", "school_class__name", "section__name"
-        ):
-            found.setdefault(teacher_id, set()).add((order, class_name, section_name or ""))
+        fields = ["teacher_id", "school_class__numeric_order", "school_class__name", "section__name"]
+        for row in assignments.values_list(*fields, *([subject_field] if subject_field else [])):
+            teacher_id, order, class_name, section_name = row[:4]
+            info = found.setdefault(teacher_id, {}).setdefault(
+                (order, class_name, section_name or ""), {"class_teacher": False, "subjects": set()}
+            )
+            if subject_field is None:
+                info["class_teacher"] = True
+            elif row[4]:
+                info["subjects"].add(row[4])
+
+    def label(class_name, section, info):
+        details = (["Class teacher"] if info["class_teacher"] else []) + sorted(info["subjects"])
+        if section:
+            return f"{class_name} {section}" + (f" ({', '.join(details)})" if details else "")
+        return f"{class_name} (all sections" + (f", {', '.join(details)}" if details else "") + ")"
+
     return {
-        teacher_id: [f"{class_name} {section}" if section else f"{class_name} (all sections)" for _, class_name, section in sorted(classes)]
+        teacher_id: [label(class_name, section, info) for (_, class_name, section), info in sorted(classes.items())]
         for teacher_id, classes in found.items()
     }
+
+
+def attach_class_labels(school_id, rows):
+    """Adds "classes_subjects" to each staff row (dict) whose user has teaching assignments."""
+    labels = assigned_class_labels(school_id, [row["user"] for row in rows if row.get("user")])
+    for row in rows:
+        if labels.get(row.get("user")):
+            row["classes_subjects"] = ", ".join(labels[row["user"]])
 
 
 class StaffViewSet(SchoolScopedModelViewSet):
@@ -510,10 +534,14 @@ class StaffViewSet(SchoolScopedModelViewSet):
         """Staff list; each teacher row also carries its assigned classes (Staff Directory "Classes / Route")."""
         response = super().list(request, *args, **kwargs)
         rows = response.data["results"] if isinstance(response.data, dict) else response.data
-        labels = assigned_class_labels(request.user.school_id, [row["user"] for row in rows if row.get("user")])
-        for row in rows:
-            if labels.get(row.get("user")):
-                row["classes_subjects"] = ", ".join(labels[row["user"]])
+        attach_class_labels(request.user.school_id, rows)
+        return response
+
+    def retrieve(self, request, *args, **kwargs):
+        """Single staff record; carries the same assigned classes/subjects as the list row."""
+        response = super().retrieve(request, *args, **kwargs)
+        row = response.data.get("data") if isinstance(response.data.get("data"), dict) else response.data
+        attach_class_labels(request.user.school_id, [row])
         return response
 
     def success_response(self, message, data=None, status_code=status.HTTP_200_OK):
