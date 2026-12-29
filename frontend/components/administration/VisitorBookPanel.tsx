@@ -281,16 +281,19 @@ export function VisitorBookPanel() {
     const nextErrors: Record<string, string> = {};
     if (!purpose.trim()) nextErrors.purpose = "Purpose is required.";
     if (!name.trim()) nextErrors.name = "Name is required.";
-    if (name.trim() && !/^[A-Za-z\s\-']+$/.test(name.trim())) nextErrors.name = "Name must contain only letters, spaces, and hyphens";
+    if (name.trim() && !/^[A-Za-z\s\-']+$/.test(name.trim())) nextErrors.name = "Name can contain only letters, spaces, hyphens and apostrophes.";
+    else if (name.trim() && (name.trim().length < 2 || name.trim().length > 100)) nextErrors.name = "Name must be between 2 and 100 characters.";
     if (!date) nextErrors.date = "Date is required.";
-    if (!inTime.trim()) nextErrors.inTime = "In time is required.";
+    else if (date > todayDate) nextErrors.date = "Date cannot be in the future.";
+    if (!inTime.trim()) nextErrors.inTime = "In time is required. Enter hours and minutes, e.g. 09:30.";
     if (phone.trim() && !/^(\+91)?[6-9]\d{9}$/.test(phone.trim())) nextErrors.phone = "Enter a valid 10-digit Indian mobile number (starting with 6-9), optionally prefixed with +91.";
 
     const personCount = Number(noOfPerson);
-    if (!noOfPerson.trim() || !Number.isInteger(personCount) || personCount < 1 || personCount > 99) nextErrors.noOfPerson = "Enter a valid number of persons";
+    if (!noOfPerson.trim() || !Number.isInteger(personCount) || personCount < 1 || personCount > 99) nextErrors.noOfPerson = "Number of persons must be a whole number from 1 to 99.";
     const inMinutes = parseTimeToMinutes(inTime);
     const outMinutes = parseTimeToMinutes(outTime);
     if (inMinutes !== null && outMinutes !== null && outMinutes <= inMinutes) nextErrors.outTime = "Out time must be after in time.";
+    if (outTimeRef.current?.validity?.badInput) nextErrors.outTime = "Enter both hours and minutes, e.g. 17:45, or clear the out time.";
     if (fileUpload && fileUpload.size > 5 * 1024 * 1024) nextErrors.attachment = "Attachment must be 5MB or smaller.";
 
     if (Object.keys(nextErrors).length > 0) {
@@ -456,7 +459,7 @@ export function VisitorBookPanel() {
               </div>
             )}
 
-            <form onSubmit={submit}>
+            <form onSubmit={submit} noValidate>
               {/* Fields styled exactly like Multiple Subject Assignment read-only grid */}
               <div className={s.roGrid} style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "12px 16px" }}>
                 <div className={s.roField}>

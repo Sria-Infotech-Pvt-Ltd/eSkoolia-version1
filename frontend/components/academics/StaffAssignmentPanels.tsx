@@ -512,6 +512,7 @@ function SectionCard({
     }
   }, [selectedCT, ctAssignments, section.id]);
 
+  const subjectsWithTeacher = subjectRows.filter((r) => r.teacher_id !== null).length;
   const isLocked = !!ctAssignment?.is_locked;
   const ctTeacherName = ctAssignment
     ? teachers.find((t) => t.id === ctAssignment.teacher_id)?.full_name ?? ctAssignment.teacher_name
@@ -539,7 +540,7 @@ function SectionCard({
         {section.capacity !== undefined && (
           <span className="text-xs text-gray-400">Strength: {section.capacity}</span>
         )}
-        <span className="text-xs text-gray-400">| {subjectRows.length} Subject{subjectRows.length !== 1 ? "s" : ""} Assigned</span>
+        <span className="text-xs text-gray-400">| {subjectsWithTeacher} of {subjectRows.length} subject{subjectRows.length !== 1 ? "s have teachers" : " has a teacher"}</span>
         <span className="flex-1" />
         {isLocked && (
           <span className="flex items-center gap-1.5 text-xs font-bold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-full">

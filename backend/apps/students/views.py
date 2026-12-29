@@ -12,7 +12,8 @@ from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.utils import timezone
 from django.db.models.deletion import ProtectedError
-from django.db.models import Case, Count, Q, When
+from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, When
+from django.db.models.functions import Coalesce
 import requests
 from rest_framework import permissions, status, viewsets
 from config.pagination import ApiPageNumberPagination
@@ -122,6 +123,18 @@ class TenantScopedModelViewSet(viewsets.ModelViewSet):
         except IntegrityError:
             raise ValidationError({"detail": "Duplicate value violates a uniqueness constraint."})
 
+def category_student_count(archived=False):
+    """Students of the category's own school assigned to it (subquery, so it is safe with other joins)."""
+    rows = (
+        Student.objects.filter(category=OuterRef("pk"), school=OuterRef("school"), is_deleted=archived)
+        .order_by()
+        .values("category")
+        .annotate(n=Count("pk"))
+        .values("n")
+    )
+    return Coalesce(Subquery(rows, output_field=IntegerField()), 0)
+
+
 class StudentCategoryViewSet(TenantScopedModelViewSet):
     model = StudentCategory
     serializer_class = StudentCategorySerializer
@@ -162,7 +175,10 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
         return "Validation failed"
 
     def get_queryset(self):
-        qs = super().get_queryset().order_by("name")
+        qs = super().get_queryset().order_by("name").annotate(
+            students_count=category_student_count(),
+            archived_students_count=category_student_count(archived=True),
+        )
         params = self.request.query_params
         search = str(params.get("search") or params.get("q") or "").strip()
         status_filter = str(params.get("status") or "").strip().lower()
@@ -182,9 +198,7 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
         # description or zero students assigned.
         attention = str(params.get("attention") or "").strip()
         if attention in {"1", "true", "yes"}:
-            qs = qs.annotate(_students_n=Count("students", distinct=True)).filter(
-                Q(description="") | Q(description__isnull=True) | Q(_students_n=0)
-            )
+            qs = qs.filter(Q(description="") | Q(description__isnull=True) | Q(students_count=0))
         return qs
 
     @action(detail=False, methods=["get"], url_path="summary", permission_classes=[permissions.IsAuthenticated])
@@ -193,7 +207,7 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
         # refresh / DB restart always reflects current state. Tenant scope is
         # applied via super().get_queryset() (TenantScopedModelViewSet).
         base = super().get_queryset()
-        annotated = base.annotate(students_n=Count("students", distinct=True))
+        annotated = base.annotate(students_n=category_student_count())
         total = annotated.count()
         active = annotated.filter(status="active").count()
         inactive = annotated.filter(status="inactive").count()
@@ -207,6 +221,7 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
             for c in top_qs
         ]
         top_total_students = sum(c["students_count"] for c in top_categories)
+        assigned_students_total = sum(annotated.values_list("students_n", flat=True))
 
         recent_qs = base.order_by("-created_at")[:5]
         recent_activity = [
@@ -226,6 +241,7 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
             "inactive_count": inactive,
             "attention_count": attention,
             "top_total_students": top_total_students,
+            "assigned_students_total": assigned_students_total,
             "top_categories": top_categories,
             "recent_activity": recent_activity,
         })

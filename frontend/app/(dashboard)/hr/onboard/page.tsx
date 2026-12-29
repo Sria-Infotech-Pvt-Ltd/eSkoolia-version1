@@ -3556,6 +3556,19 @@ export default function HrOnboardPage(props: any) {
   // Signed onboarding acknowledgment upload state
   const [signedFormUploading, setSignedFormUploading] = useState(false);
   const signedFormInputRef = useRef<HTMLInputElement>(null);
+
+  // Publish the fixed footer's height so the floating AI and notes buttons sit above it, not on Next/Submit.
+  const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!footerEl || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--page-footer-height", `${footerEl.offsetHeight}px`));
+    observer.observe(footerEl);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--page-footer-height");
+    };
+  }, [footerEl]);
   // Navigate-away guard state (mirrors the student enrollment flow's unsaved-changes prompt)
   const [unsavedNavModalOpen,  setUnsavedNavModalOpen]  = useState(false);
   const [discardConfirmOpen,   setDiscardConfirmOpen]   = useState(false);
@@ -3830,11 +3843,13 @@ export default function HrOnboardPage(props: any) {
     try {
       const raw = window.localStorage.getItem(HR_ONBOARD_LOCAL_DRAFT_KEY);
       if (!raw) return;
-      const snapshot = JSON.parse(raw) as { form?: FormData; step?: number; highestStep?: number };
+      const snapshot = JSON.parse(raw) as { form?: FormData; step?: number; highestStep?: number; draftId?: number | null };
       if (snapshot.form && Object.keys(snapshot.form).length > 1) {
         setForm(snapshot.form);
         if (snapshot.step) setStep(snapshot.step);
         if (snapshot.highestStep) setHighestStep(snapshot.highestStep);
+        // Keep the link to the saved draft, so submitting removes it (and saving updates it).
+        if (snapshot.draftId) setDraftId(snapshot.draftId);
         toast("Restored your unsaved progress from before the page reloaded.", "info");
       }
     } catch {
@@ -3851,12 +3866,19 @@ export default function HrOnboardPage(props: any) {
     try {
       window.localStorage.setItem(
         HR_ONBOARD_LOCAL_DRAFT_KEY,
-        JSON.stringify({ form, step, highestStep }),
+        JSON.stringify({ form, step, highestStep, draftId }),
       );
     } catch {
       // storage unavailable/full — local snapshot is best-effort only
     }
-  }, [form, step, highestStep, isPopup, editingStaffId]);
+  }, [form, step, highestStep, draftId, isPopup, editingStaffId]);
+
+  // A restored link may point to a draft that no longer exists (deleted in another tab,
+  // or saved by another user of this browser): drop it so the next save creates a new draft.
+  useEffect(() => {
+    if (!draftsData) return;
+    setDraftId((id) => (id != null && !draftsData.results.some((d) => d.id === id) ? null : id));
+  }, [draftsData]);
 
   // True once the user has entered anything beyond the default blank form
   // (which is just `{ status: "active" }`) or picked a photo.
@@ -4585,7 +4607,7 @@ export default function HrOnboardPage(props: any) {
 
   // Main layout
   return (
-    <div className="flex flex-col" style={isPopup ? { paddingBottom: "20px" } : { paddingBottom: "72px", marginLeft: "-20px", marginRight: "-20px", marginBottom: "-40px" }}>
+    <div className="flex flex-col" style={isPopup ? { paddingBottom: "20px" } : { paddingBottom: "calc(72px + var(--page-footer-height, 0px))", marginLeft: "-20px", marginRight: "-20px", marginBottom: "-40px" }}>
       {/* Hidden photo file input */}
       <input ref={photoInputRef} type="file" accept="image/jpeg,image/jpg,image/png" className="hidden" onChange={handlePhotoChange} />
 
@@ -4969,6 +4991,7 @@ export default function HrOnboardPage(props: any) {
 
       {/* Sticky footer bar */}
       <div
+        ref={setFooterEl}
         className="fixed bottom-0 left-0 right-0 bg-white border-t border-[#ececf2] z-[100]"
         style={{ boxShadow: "0 -4px 12px rgba(15, 23, 42, 0.05)", padding: "18px 28px" }}
       >
@@ -5278,6 +5301,7 @@ export default function HrOnboardPage(props: any) {
         .onboard-footer-progress-track { position: relative; flex: 0 0 180px; width: 180px; height: 6px; border-radius: 999px; background: #e5e7eb; overflow: hidden; }
         .onboard-footer-progress-fill { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6c3ce1 0%, #4f39f6 100%); transition: width 0.25s ease; }
         .onboard-footer-progress-value { font-size: 13px; font-weight: 600; color: #6b7280; white-space: nowrap; }
+        @media (max-width: 767px) { .onboard-footer-progress-wrap { flex-basis: 100%; } .onboard-footer-progress-track { flex-shrink: 1; } }
         .btn-discard { border: none; background: transparent; color: #6b7280; cursor: pointer; font-size: 13px; padding: 8px 4px; white-space: nowrap; }
         .btn-discard:hover { color: #374151; }
         .btn-draft { padding: 10px 18px; border: 1px solid #d1d5db; border-radius: 12px; background: #fff; color: #374151; cursor: pointer; font-size: 13px; }

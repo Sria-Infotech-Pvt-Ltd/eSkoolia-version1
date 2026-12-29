@@ -460,6 +460,34 @@ def mask_self_service_staff_data(data):
     return data
 
 
+def assigned_class_labels(school_id, user_ids):
+    """
+    {user id: ["Grade 5 B", ...]} from the class-teacher and subject-teacher assignments
+    made in Academics, each class/section listed once, in class order.
+
+    Assignments of a past or future academic year are left out when the school has a
+    current one. An assignment without a section covers the whole class.
+    """
+    from apps.academics.models import ClassSubjectAssignment, ClassTeacherAssignment
+
+    if not school_id or not user_ids:
+        return {}
+    current_year = AcademicYear.objects.filter(school_id=school_id, is_current=True).values_list("id", flat=True).first()
+    found = {}
+    for model in (ClassTeacherAssignment, ClassSubjectAssignment):
+        assignments = model.objects.filter(school_id=school_id, active_status=True, teacher_id__in=user_ids)
+        if current_year:
+            assignments = assignments.filter(Q(academic_year_id=current_year) | Q(academic_year__isnull=True))
+        for teacher_id, order, class_name, section_name in assignments.values_list(
+            "teacher_id", "school_class__numeric_order", "school_class__name", "section__name"
+        ):
+            found.setdefault(teacher_id, set()).add((order, class_name, section_name or ""))
+    return {
+        teacher_id: [f"{class_name} {section}" if section else f"{class_name} (all sections)" for _, class_name, section in sorted(classes)]
+        for teacher_id, classes in found.items()
+    }
+
+
 class StaffViewSet(SchoolScopedModelViewSet):
     queryset = Staff.objects.select_related("school", "user", "role", "department", "designation").all()
     serializer_class = StaffSerializer
@@ -477,6 +505,16 @@ class StaffViewSet(SchoolScopedModelViewSet):
         "me": None,
     }
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def list(self, request, *args, **kwargs):
+        """Staff list; each teacher row also carries its assigned classes (Staff Directory "Classes / Route")."""
+        response = super().list(request, *args, **kwargs)
+        rows = response.data["results"] if isinstance(response.data, dict) else response.data
+        labels = assigned_class_labels(request.user.school_id, [row["user"] for row in rows if row.get("user")])
+        for row in rows:
+            if labels.get(row.get("user")):
+                row["classes_subjects"] = ", ".join(labels[row["user"]])
+        return response
 
     def success_response(self, message, data=None, status_code=status.HTTP_200_OK):
         return Response(

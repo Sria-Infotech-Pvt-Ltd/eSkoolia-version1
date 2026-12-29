@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { feesApi, listData, type AcademicYear, type FeeTypeListParams, type FeesGroup, type FeesType, type SchoolClass, type TermSettings, type FeeSchedule, type SearchParams, type ConcessionRule, type LateFeeRule } from "@/lib/fees-api";
 import { sortAcademicsClasses } from "@/lib/classOrdering";
+import { splitIntoTerms } from "@/lib/fees/default-terms";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -862,35 +863,11 @@ export default function FeeConfigurationPanel() {
   // ── Term Settings functions ──────────────────────────────────────────────────
 
   const generateDefaultTerms = (year?: AcademicYear, count = 3): TermConfig[] => {
+    // No dates on the year: suggest twelve months from the start of this month.
     const now = new Date();
-    const fallbackStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const fallbackEnd = new Date(fallbackStart);
-    fallbackEnd.setFullYear(fallbackEnd.getFullYear() + 1);
-    fallbackEnd.setDate(fallbackEnd.getDate() - 1);
-    const startStr = year?.start_date || fallbackStart.toISOString().split("T")[0];
-    const endStr = year?.end_date || fallbackEnd.toISOString().split("T")[0];
-
-    const start = new Date(startStr);
-    const end = new Date(endStr);
-    const totalDuration = end.getTime() - start.getTime();
-    const termDuration = totalDuration / count;
-    
-    const generated: TermConfig[] = [];
-    for (let i = 0; i < count; i++) {
-      const tStart = new Date(start.getTime() + i * termDuration);
-      const tEnd = new Date(start.getTime() + (i + 1) * termDuration - 86400000); // end day before next
-      // Set default due date 20 days after start of term, or fallback to end of term
-      const tDue = new Date(tStart.getTime() + 20 * 86400000);
-      const finalDue = tDue.getTime() < tEnd.getTime() ? tDue : tEnd;
-      
-      generated.push({
-        name: `Term ${i + 1}`,
-        startDate: tStart.toISOString().split("T")[0],
-        endDate: tEnd.toISOString().split("T")[0],
-        dueDate: finalDue.toISOString().split("T")[0],
-      });
-    }
-    return generated;
+    const fallback = (years: number, day: number) =>
+      new Date(Date.UTC(now.getFullYear() + years, now.getMonth(), day)).toISOString().slice(0, 10);
+    return splitIntoTerms(year?.start_date || fallback(0, 1), year?.end_date || fallback(1, 0), count);
   };
 
   const hasTermSettingsChanged = (): boolean => {
@@ -1408,9 +1385,6 @@ export default function FeeConfigurationPanel() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, color: "#181B2A", marginBottom: 3 }}>Create Fee Group</div>
-            <div style={{ fontSize: 12.5, color: "#A0A3B8" }}>
-              Rows update immediately — each action maps to a feesApi call in production.
-            </div>
           </div>
           <button
             type="button"
@@ -1471,6 +1445,7 @@ export default function FeeConfigurationPanel() {
                       flexWrap: "wrap",
                       gap: 6,
                       padding: "8px 10px",
+                      height: "auto", // grow with the wrapped class chips
                       minHeight: 40,
                       alignItems: "center",
                     }}
@@ -2388,6 +2363,11 @@ export default function FeeConfigurationPanel() {
                 onChange={e => {
                   const count = Number(e.target.value);
                   setNumTerms(count);
+                  if (initialTerms.length === count) {
+                    // Back to the saved number of terms: show the saved terms, not new defaults.
+                    setTerms(initialTerms.map(term => ({ ...term })));
+                    return;
+                  }
                   const year = academicYears.find(y => y.id === academicYearId);
                   const nextTerms = generateDefaultTerms(year, count);
                   setTerms(nextTerms);
@@ -3538,11 +3518,8 @@ export default function FeeConfigurationPanel() {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Create form */}
       <div style={card}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: "#181B2A", marginBottom: 3 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: "#181B2A", marginBottom: 18 }}>
           {editingConcessionId ? "Edit Concession Rule" : "Create Concession Rule"}
-        </div>
-        <div style={{ fontSize: 12.5, color: "#A0A3B8", marginBottom: 18 }}>
-          Rows update immediately — each action maps to a feesApi call in production.
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginBottom: 16 }}>
           <div>
@@ -3632,11 +3609,8 @@ export default function FeeConfigurationPanel() {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Create form */}
       <div style={card}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: "#181B2A", marginBottom: 3 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: "#181B2A", marginBottom: 18 }}>
           {editingLateFeeId ? "Edit Late Fee Rule" : "Create Late Fee Rule"}
-        </div>
-        <div style={{ fontSize: 12.5, color: "#A0A3B8", marginBottom: 18 }}>
-          Rows update immediately — each action maps to a feesApi call in production.
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginBottom: 16 }}>
           <div>
@@ -3812,6 +3786,7 @@ export default function FeeConfigurationPanel() {
                         flexWrap: "wrap",
                         gap: 6,
                         padding: "8px 10px",
+                        height: "auto", // grow with the wrapped class chips
                         minHeight: 40,
                         alignItems: "center",
                       }}

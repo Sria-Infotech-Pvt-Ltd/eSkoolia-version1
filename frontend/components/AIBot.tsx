@@ -452,7 +452,8 @@ export function AIBot() {
         onClick={handleOpen}
         aria-label="Open AI assistant"
         style={{
-          position: 'fixed', right: 22, bottom: 22, zIndex: 450,
+          // --page-footer-height is set by pages that have their own fixed footer.
+          position: 'fixed', right: 22, bottom: 'calc(22px + var(--page-footer-height, 0px))', zIndex: 450,
           width: 58, height: 58, borderRadius: '50%', cursor: 'pointer',
           border: 'none', padding: 0,
           background: 'radial-gradient(circle at 30% 28%, #3a2a82 0%, #150d3a 60%, #0a0820 100%)',
@@ -503,8 +504,8 @@ export function AIBot() {
       {open && (
         <div
           style={{
-            position: 'fixed', right: 22, bottom: 92, zIndex: 460,
-            width: 380, maxHeight: 540, borderRadius: 22,
+            position: 'fixed', right: 22, bottom: 'calc(92px + var(--page-footer-height, 0px))', zIndex: 460,
+            width: 380, maxHeight: 'min(540px, calc(100vh - 104px - var(--page-footer-height, 0px)))', borderRadius: 22,
             background: 'var(--bg-1)', border: '1px solid var(--bd)',
             boxShadow: '0 20px 60px -10px rgba(14,16,32,0.25)',
             display: 'flex', flexDirection: 'column', overflow: 'hidden',

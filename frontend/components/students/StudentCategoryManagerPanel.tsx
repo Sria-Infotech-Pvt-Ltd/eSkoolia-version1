@@ -28,9 +28,24 @@ type StudentCategory = {
   code?: string | null;
   status: "active" | "inactive";
   students_count?: number;
+  archived_students_count?: number;
   created_at?: string | null;
   updated_by?: string | null;
 };
+
+/** Usage taken from real student records, the only place a category is linked. */
+function categoryUsage(category: StudentCategory): { modules: string; text: string } {
+  const students = Number(category.students_count || 0);
+  const archived = Number(category.archived_students_count || 0);
+  const count = (n: number, kind: string) => `${n} ${kind}${n === 1 ? "" : "s"}`;
+  if (students > 0) {
+    return { modules: "Student records", text: `In use. ${count(students, "student")} assigned to this category.` };
+  }
+  if (archived > 0) {
+    return { modules: "Student records", text: `No current students. ${count(archived, "archived student")} still assigned, so it cannot be deleted.` };
+  }
+  return { modules: "None", text: "Not in use. No students are assigned to this category yet." };
+}
 
 type EditedCategory = StudentCategory & {
   students_count?: number;
@@ -43,6 +58,7 @@ type CategorySummary = {
   inactive_count: number;
   attention_count: number;
   top_total_students: number;
+  assigned_students_total?: number;
   top_categories: Array<{ id: number; name: string; students_count: number }>;
   recent_activity: Array<{ id: number; name: string; action: string; created_at: string }>;
 };
@@ -208,7 +224,7 @@ function generateDescriptionSuggestion(category: EditedCategory | null): string 
   const categoryLabel = name || "this category";
   const usageLine = studentsCount > 0 ? `It currently groups ${studentsCount} enrolled student${studentsCount === 1 ? "" : "s"}.` : "It can be used to group students consistently across the school workflow.";
   const codeLine = code ? ` Code: ${code}.` : "";
-  return `Category for ${categoryLabel.toLowerCase()} used in admissions, fees, and reporting.${codeLine} ${usageLine}`.trim();
+  return `Category for ${categoryLabel.toLowerCase()}.${codeLine} ${usageLine}`.trim();
 }
 
 export function StudentCategoryManagerPanel() {
@@ -301,10 +317,10 @@ export function StudentCategoryManagerPanel() {
   const barsTrackWidth = useMemo(() => barsTrackWidthPercent(summary.top_categories.length), [summary.top_categories.length]);
   const barsTrackClassName = useMemo(() => barsTrackClass(summary.top_categories.length), [summary.top_categories.length]);
   const totalStudents = useMemo(() => {
-    const summaryTotal = Number(summary.top_total_students || 0);
+    const summaryTotal = Number(summary.assigned_students_total ?? summary.top_total_students ?? 0);
     if (summaryTotal > 0) return summaryTotal;
     return rows.reduce((acc, row) => acc + Number(row.students_count || 0), 0);
-  }, [summary.top_total_students, rows]);
+  }, [summary.assigned_students_total, summary.top_total_students, rows]);
 
   const canSubmit = useMemo(() => !validateName(name) && !validateDescription(description) && !saving, [name, description, saving]);
 
@@ -1146,9 +1162,9 @@ export function StudentCategoryManagerPanel() {
             <div className="view-row"><span>Students enrolled</span><strong>{viewRow.students_count || 0}</strong></div>
             <div className="view-row"><span>Share of total</span><strong>{shareOfTotal(viewRow)}</strong></div>
             <div className="view-row"><span>Rank by size</span><strong>#{rankBySize(viewRow)}</strong></div>
-            <div className="view-row"><span>Used in modules</span><strong>Admissions, Fees, Reports</strong></div>
+            <div className="view-row"><span>Used in modules</span><strong>{categoryUsage(viewRow).modules}</strong></div>
             <p style={{ margin: "10px 0 0", color: "#374151", fontSize: 12, borderTop: "1px solid #e5e7eb", paddingTop: 10, lineHeight: 1.45 }}>
-              {Number(viewRow.students_count || 0) === 0 ? "Unused. No students are assigned to this category yet." : Number(viewRow.students_count || 0) > 50 ? "High usage. Avoid renaming as it impacts reports." : "Moderate usage. You can edit safely with review."}
+              {categoryUsage(viewRow).text}
             </p>
           </div>
         );
@@ -1360,7 +1376,7 @@ export function StudentCategoryManagerPanel() {
               <section className="status-card border rounded-xl">
                 <h5>Usage Summary</h5>
                 <div className="status-drawer-row"><span>Linked students</span><strong>{Number(statusDrawerCategory.students_count || 0)}</strong></div>
-                <div className="status-drawer-row"><span>Used in admissions</span><strong>Yes</strong></div>
+                <div className="status-drawer-row"><span>Used in modules</span><strong>{categoryUsage(statusDrawerCategory).modules}</strong></div>
                 <div className="status-drawer-row"><span>Available for selection</span><strong>{statusDrawerCategory.status === "active" ? "Yes" : "No"}</strong></div>
               </section>
             </div>
@@ -1982,7 +1998,7 @@ export function StudentCategoryManagerPanel() {
           top: 0;
           right: 0;
           bottom: 0;
-          left: var(--erp-sidebar-offset, 184px);
+          left: 0;
           background: rgba(2, 6, 23, 0.35);
           backdrop-filter: blur(2px);
           z-index: 1250;
@@ -2559,17 +2575,6 @@ export function StudentCategoryManagerPanel() {
         .spin-icon {
           animation: spin 0.8s linear infinite;
         }
-        .actions .action-btn {
-          opacity: 0;
-          transform: translateY(2px) scale(0.96);
-          pointer-events: none;
-        }
-        .table tbody tr:hover .actions .action-btn,
-        .table tbody tr:focus-within .actions .action-btn {
-          opacity: 1;
-          transform: translateY(0) scale(1);
-          pointer-events: auto;
-        }
         .actions .action-btn.view:hover {
           background: #f1edff;
           color: #5b3df5;
@@ -2613,10 +2618,6 @@ export function StudentCategoryManagerPanel() {
           }
           .drawer-overlay {
             left: 0;
-          }
-          .actions .action-btn {
-            opacity: 1;
-            pointer-events: auto;
           }
         }
         @keyframes drawer-slide-in {
