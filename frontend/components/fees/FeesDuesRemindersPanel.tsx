@@ -1,7 +1,8 @@
 "use client";
+import { toLocalISODate } from "@/lib/local-date";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { feesApi, DuesClassGroup, DueStudent, DueInteraction } from "@/lib/fees-api";
-import { fetchDocumentHeaderImageDataUrl, getImageNaturalSize } from "@/lib/document-branding";
+import { drawPdfHeader, loadPrintBranding } from "@/lib/document-branding";
 
 type TierNum = 1 | 2 | 3;
 
@@ -107,7 +108,6 @@ export default function FeesDuesRemindersPanel() {
   const [agreedDate,   setAgreedDate]   = useState("");
   const [saving,       setSaving]       = useState(false);
   const [schoolName, setSchoolName] = useState("School");
-  const [headerImageDataUrl, setHeaderImageDataUrl] = useState<string | null>(null);
 
   const toast_ = (m: string) => { setToast(m); setTimeout(() => setToast(""), 3200); };
 
@@ -139,7 +139,6 @@ export default function FeesDuesRemindersPanel() {
       .catch(() => {});
     // Header image for the generated PDF report — from Settings > Document
     // Branding, the one central source every print/PDF feature uses.
-    fetchDocumentHeaderImageDataUrl().then(setHeaderImageDataUrl);
   }, []);
 
   // Apply resolved filter per group
@@ -267,18 +266,7 @@ export default function FeesDuesRemindersPanel() {
       y = 20;
 
       // ── School header (Settings > Document Branding) ─────────
-      if (headerImageDataUrl) {
-        try {
-          const { width: natW, height: natH } = await getImageNaturalSize(headerImageDataUrl);
-          const headerH = Math.min(14, (PW - 2 * M) * (natH / natW));
-          doc.addImage(headerImageDataUrl, "PNG", M, y, PW - 2 * M, headerH);
-          y += headerH + 6;
-        } catch {
-          y += 4;
-        }
-      } else {
-        y += 4;
-      }
+      y = (await drawPdfHeader(doc, await loadPrintBranding(), { x: M, y, width: PW - 2 * M, maxHeight: 30 })) + 6;
 
       // ── Summary boxes ────────────────────────────────────────
       if (summary) {
@@ -372,7 +360,7 @@ export default function FeesDuesRemindersPanel() {
         doc.text(`${schoolName} ERP  ·  Dues & Reminders Report  ·  Page ${p} of ${total}`, PW / 2, PH - 4, { align: "center" });
       }
 
-      const dateStr = new Date().toISOString().split("T")[0];
+      const dateStr = toLocalISODate();
       doc.save(`dues-report-tier${activeTier}-${dateStr}.pdf`);
       toast_("Report downloaded.");
     } catch (e) {

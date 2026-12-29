@@ -1,8 +1,9 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Sparkles, ChevronLeft, ChevronRight, Trash2, X, Check, Calendar, Clock } from 'lucide-react';
+import { Plus, Sparkles, ChevronLeft, ChevronRight, Trash2, X, Check, Calendar, Clock, Pencil } from 'lucide-react';
 import { getAccessToken } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/api';
+import { toLocalISODate } from '@/lib/local-date';
 import {
   listCalendarEvents, createCalendarEvent, updateCalendarEvent, deleteCalendarEvent,
   type CalendarEvent,
@@ -51,8 +52,16 @@ const DAY_SHORT  = ['M',   'T',   'W',   'T',   'F',   'S',   'S'];
 // School hours 7am–5pm in the modal planner
 const HOUR_SLOTS = ['07:00','08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00'];
 
-function getWeekStart(offset = 0): Date {
-  const d = new Date();
+/** The row an event is drawn in: 10:30 belongs to the 10:00 row, and anything
+ *  outside school hours goes to the first or last row instead of vanishing. */
+function slotFor(time: string): string {
+  const hour = `${time.slice(0, 2)}:00`;
+  if (hour < HOUR_SLOTS[0]) return HOUR_SLOTS[0];
+  return hour > HOUR_SLOTS[HOUR_SLOTS.length - 1] ? HOUR_SLOTS[HOUR_SLOTS.length - 1] : hour;
+}
+
+function getWeekStart(offset = 0, from = new Date()): Date {
+  const d = new Date(from);
   const day = d.getDay();
   const monday = new Date(d);
   monday.setDate(d.getDate() - (day === 0 ? 6 : day - 1) + offset * 7);
@@ -92,7 +101,7 @@ async function loadEvents(weekKey: string): Promise<WeekEvent[]> {
   const rows = await listCalendarEvents(weekKey);
   return rows.map(fromRemote);
 }
-function weekKey(d: Date) { return d.toISOString().slice(0, 10); }
+function weekKey(d: Date) { return toLocalISODate(d); }
 
 function getTodayIdx(): number {
   const day = new Date().getDay();
@@ -262,14 +271,16 @@ interface PlannerModalProps {
 }
 
 function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: PlannerModalProps) {
-  const [adding, setAdding] = useState<{ dayIndex: number; time: string } | null>(null);
-  const [form, setForm] = useState({ title: '', category: 'academic' as Category, note: '', time: '09:00' });
+  // `id` is set when an existing event is being edited or moved.
+  const [adding, setAdding] = useState<{ id?: string } | null>(null);
+  const [form, setForm] = useState({ title: '', category: 'academic' as Category, note: '', date: '', time: '09:00' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [showAI, setShowAI] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const weekStart = getWeekStart(weekOffset);
   const wk = weekKey(weekStart);
-  const todayIdx = getTodayIdx();
 
   // Re-load events when offset changes
   const [localEvents, setLocalEvents] = useState<WeekEvent[]>(events);
@@ -284,19 +295,35 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
     onSave(evts);
   };
 
-  const addEvent = async () => {
-    if (!form.title.trim()) return;
-    const slot = adding ?? { dayIndex: todayIdx, time: form.time };
-    const created = await createCalendarEvent(wk, {
-      dayIndex: slot.dayIndex,
-      time: adding?.time ?? form.time,
-      title: form.title.trim(),
-      category: form.category,
-      note: form.note.trim() || undefined,
-    });
-    if (created) applyLocal([...localEvents, fromRemote(created)]);
+  const startAdd = (dayIndex: number, time: string) => {
+    setError('');
+    setAdding({});
+    setForm({ title: '', category: 'academic', note: '', date: toLocalISODate(getDayDate(weekStart, dayIndex)), time });
+  };
+
+  const startEdit = (ev: WeekEvent) => {
+    setError('');
+    setEditingId(null);
+    setAdding({ id: ev.id });
+    setForm({ title: ev.title, category: ev.category, note: ev.note ?? '', date: toLocalISODate(getDayDate(weekStart, ev.dayIndex)), time: ev.time });
+  };
+
+  const saveEvent = async () => {
+    if (!form.title.trim() || !form.date || !form.time) { setError('Enter a title, a date and a time.'); return; }
+    const day = new Date(`${form.date}T00:00:00`);
+    const targetWeek = weekKey(getWeekStart(0, day));
+    const values = { dayIndex: (day.getDay() + 6) % 7, time: form.time, title: form.title.trim(), category: form.category, note: form.note.trim() };
+    setSaving(true);
+    const saved = await (adding?.id
+      ? updateCalendarEvent(Number(adding.id), { ...values, weekStartDate: targetWeek })
+      : createCalendarEvent(targetWeek, values)).catch(() => null);
+    setSaving(false);
+    if (!saved) { setError('Not saved. Please try again.'); return; }
+    const others = localEvents.filter(e => e.id !== String(saved.id));
+    applyLocal(targetWeek === wk ? [...others, fromRemote(saved)] : others);
     setAdding(null);
-    setForm({ title: '', category: 'academic', note: '', time: '09:00' });
+    // Follow an event that was moved to another week, so it does not seem to disappear.
+    if (targetWeek !== wk) onWeekChange(Math.round((getWeekStart(0, day).getTime() - getWeekStart().getTime()) / 604800000));
   };
 
   const deleteEvent = async (id: string) => {
@@ -326,7 +353,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
   };
 
   const eventsForSlot = (dayIndex: number, time: string) =>
-    localEvents.filter(e => e.dayIndex === dayIndex && e.time === time);
+    localEvents.filter(e => e.dayIndex === dayIndex && slotFor(e.time) === time).sort((a, b) => a.time.localeCompare(b.time));
 
   return (
     <div
@@ -399,7 +426,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
                 {dayEvts.length > 0 && <div style={{ fontSize: 9, color: 'var(--ink-3)', marginTop: 2 }}>{doneCount}/{dayEvts.length}</div>}
                 {/* Add button for the day */}
                 <button
-                  onClick={() => { setAdding({ dayIndex: idx, time: '09:00' }); setForm(f => ({ ...f, time: '09:00' })); }}
+                  onClick={() => startAdd(idx, '09:00')}
                   style={{ marginTop: 4, width: 20, height: 20, borderRadius: 5, border: '1px dashed var(--bd)', background: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '4px auto 0' }}
                   title={`Add event on ${label}`}
                 >
@@ -425,7 +452,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
                   <div
                     key={dayIdx}
                     style={{ borderLeft: '1px solid var(--bd)', padding: '3px 4px', minHeight: 44, background: today ? 'rgba(109,74,255,0.015)' : isWeekend ? 'rgba(0,0,0,0.015)' : undefined, position: 'relative', cursor: 'pointer' }}
-                    onDoubleClick={() => { setAdding({ dayIndex: dayIdx, time }); setForm(f => ({ ...f, time })); }}
+                    onDoubleClick={() => startAdd(dayIdx, time)}
                   >
                     {/* AI ghost */}
                     {aiSuggestion && !aiAlreadyAdded && (
@@ -435,7 +462,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
                     )}
                     {slotEvents.map(ev => {
                       const c = CATEGORY_COLORS[ev.category];
-                      const isOverdue = !ev.done && getDayDate(weekStart, ev.dayIndex) <= new Date() && ev.time < new Date().toTimeString().slice(0, 5);
+                      const isOverdue = !ev.done && new Date(`${toLocalISODate(getDayDate(weekStart, ev.dayIndex))}T${ev.time}`) < new Date();
                       return (
                         <div key={ev.id}>
                           <div
@@ -444,15 +471,19 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
                             onClick={() => setEditingId(ev.id === editingId ? null : ev.id)}
                           >
                             {ev.done ? <Check size={8} strokeWidth={3} /> : ev.aiGenerated ? <span style={{ fontSize: 8 }}>✦</span> : null}
+                            {ev.time !== time && <b>{ev.time}</b>}
                             {ev.title}
                           </div>
                           {/* Expanded detail */}
                           {editingId === ev.id && (
-                            <div style={{ position: 'absolute', zIndex: 50, top: '100%', left: 0, background: 'var(--bg-1)', border: `1px solid ${c.border}80`, borderRadius: 10, padding: '10px 12px', minWidth: 180, maxWidth: 220, boxShadow: 'var(--sh-3)' }} onClick={e => e.stopPropagation()}>
+                            <div style={{ position: 'absolute', zIndex: 50, top: '100%', ...(dayIdx >= 5 ? { right: 0 } : { left: 0 }), background: 'var(--bg-1)', border: `1px solid ${c.border}80`, borderRadius: 10, padding: '10px 12px', minWidth: 180, maxWidth: 220, boxShadow: 'var(--sh-3)' }} onClick={e => e.stopPropagation()}>
                               <div style={{ fontSize: 12, fontWeight: 700, color: c.text, marginBottom: 2 }}>{ev.title}</div>
                               <div style={{ fontSize: 10, color: 'var(--ink-3)', marginBottom: 4 }}>{DAY_LABELS[ev.dayIndex]} · {ev.time}</div>
                               {ev.note && <div style={{ fontSize: 10.5, color: 'var(--ink-2)', marginBottom: 6 }}>{ev.note}</div>}
-                              <div style={{ display: 'flex', gap: 6 }}>
+                              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                <button onClick={() => startEdit(ev)} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: 'var(--pu)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                                  <Pencil size={10} /> Edit or move
+                                </button>
                                 <button onClick={() => toggleDone(ev.id)} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: ev.done ? '#D97706' : '#059669', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
                                   <Check size={10} /> {ev.done ? 'Undo' : 'Mark done'}
                                 </button>
@@ -468,7 +499,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
                     {/* + hover button */}
                     {slotEvents.length === 0 && !aiSuggestion && (
                       <button
-                        onClick={() => { setAdding({ dayIndex: dayIdx, time }); setForm(f => ({ ...f, time })); }}
+                        onClick={() => startAdd(dayIdx, time)}
                         style={{ width: '100%', height: '100%', minHeight: 30, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0, transition: 'opacity 0.15s', borderRadius: 4 }}
                         onMouseEnter={e => (e.currentTarget.style.opacity = '1')}
                         onMouseLeave={e => (e.currentTarget.style.opacity = '0')}
@@ -487,18 +518,24 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
         {adding && (
           <div style={{ padding: '12px 16px', borderTop: '1px solid var(--bd)', background: 'rgba(109,74,255,0.03)', flexShrink: 0 }}>
             <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--pu)', marginBottom: 8 }}>
-              Add event — {DAY_LABELS[adding.dayIndex]} · {adding.time}
+              {adding.id ? 'Edit or move event' : 'Add event'}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 8, alignItems: 'end' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
               <input
                 autoFocus
                 value={form.title}
                 onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-                onKeyDown={e => { if (e.key === 'Enter') addEvent(); if (e.key === 'Escape') setAdding(null); }}
+                onKeyDown={e => { if (e.key === 'Enter') saveEvent(); if (e.key === 'Escape') setAdding(null); }}
                 placeholder="Event title…"
-                style={{ fontSize: 13, padding: '7px 12px', border: '1px solid var(--bd)', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--ink-1)', outline: 'none' }}
+                maxLength={255}
+                style={{ flex: '1 1 220px', fontSize: 13, padding: '7px 12px', border: '1px solid var(--bd)', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--ink-1)', outline: 'none' }}
               />
+              <input type="date" aria-label="Date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
+                style={{ fontSize: 12, padding: '7px 10px', border: '1px solid var(--bd)', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--ink-1)', outline: 'none' }} />
+              <input type="time" aria-label="Time" value={form.time} onChange={e => setForm(f => ({ ...f, time: e.target.value }))}
+                style={{ fontSize: 12, padding: '7px 10px', border: '1px solid var(--bd)', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--ink-1)', outline: 'none' }} />
               <select
+                aria-label="Category"
                 value={form.category}
                 onChange={e => setForm(f => ({ ...f, category: e.target.value as Category }))}
                 style={{ fontSize: 12, padding: '7px 10px', border: '1px solid var(--bd)', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--ink-1)', outline: 'none' }}
@@ -509,7 +546,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
               </select>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button onClick={() => setAdding(null)} style={{ fontSize: 12, padding: '7px 14px', border: '1px solid var(--bd)', borderRadius: 8, background: 'none', cursor: 'pointer', color: 'var(--ink-2)' }}>Cancel</button>
-                <button onClick={addEvent} style={{ fontSize: 12, padding: '7px 16px', border: 'none', borderRadius: 8, background: 'var(--pu)', color: '#fff', cursor: 'pointer', fontWeight: 600 }}>Add</button>
+                <button onClick={saveEvent} disabled={saving} style={{ fontSize: 12, padding: '7px 16px', border: 'none', borderRadius: 8, background: 'var(--pu)', color: '#fff', cursor: 'pointer', fontWeight: 600, opacity: saving ? 0.6 : 1 }}>{adding.id ? 'Save' : 'Add'}</button>
               </div>
             </div>
             <input
@@ -518,6 +555,7 @@ function PlannerModal({ weekOffset, events, onClose, onSave, onWeekChange }: Pla
               placeholder="Notes (optional)…"
               style={{ marginTop: 8, width: '100%', fontSize: 12, padding: '6px 10px', border: '1px solid var(--bd)', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--ink-1)', outline: 'none', boxSizing: 'border-box' }}
             />
+            {error && <div role="alert" style={{ marginTop: 6, fontSize: 12, color: 'var(--danger, #B91C1C)' }}>{error}</div>}
           </div>
         )}
 

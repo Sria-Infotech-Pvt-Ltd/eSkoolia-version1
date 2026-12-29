@@ -1,59 +1,82 @@
 from datetime import date as date_cls, timedelta
+from decimal import Decimal
 
 from django.db.models import Q
 
 from apps.attendance.holiday_utils import get_calendar_holiday, holidays_for
 
+from .attendance_policy import PolicyLookup, weekly_off_days
 
-def compute_leave_days(school_id, leave_type, from_date, to_date):
-    """Count how many days a leave request from from_date to to_date
-    (inclusive) actually consumes from the staff's leave balance.
+HALF_DAY = Decimal("0.5")
 
-    A calendar holiday inside the range is excluded from the count —
-    it's a free pass, same as a normal non-leave day — unless
-    leave_type.count_holidays_as_leave is True, in which case it's counted
-    like any other day. This is the same policy choice
-    resolve_staff_holiday_attendance() uses to decide whether a holiday
-    inside an approved leave shows as "H" or "L" on the attendance record;
-    here it decides whether that day is deducted from the balance.
+
+def _days_between(first, last):
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+def _week_offs(school_id, staff):
+    return weekly_off_days(PolicyLookup(school_id).for_role(getattr(staff, "role_id", None)))
+
+
+def is_day_off(school_id, day, staff=None):
+    """A weekly off or a holiday for this staff member."""
+    return day.weekday() in _week_offs(school_id, staff) or get_calendar_holiday(school_id, day, staff=True) is not None
+
+
+def leave_dates(school_id, leave_type, from_date, to_date, staff=None):
+    """The dates in from_date..to_date (inclusive) that use up leave.
+
+    Holidays and weekly offs are free, unless the leave type counts them
+    (count_holidays_as_leave / count_weekoffs_as_leave), or has the sandwich
+    rule on and the day off lies between two days of this leave.
+
+    This is the same policy choice resolve_staff_holiday_attendance() uses to
+    decide whether a holiday inside an approved leave shows as "H" or "L" on
+    the attendance record; here it decides whether that day is deducted.
     """
-    total_days = (to_date - from_date).days + 1
-    if leave_type.count_holidays_as_leave:
-        return total_days
+    free = set()
+    if not leave_type.count_holidays_as_leave:
+        holidays = holidays_for(school_id, staff=True).filter(date__lte=to_date).filter(
+            Q(end_date__isnull=True, date__gte=from_date) | Q(end_date__gte=from_date)
+        )
+        for h in holidays:
+            free.update(_days_between(max(h.date, from_date), min(h.end_date or h.date, to_date)))
+    if not leave_type.count_weekoffs_as_leave:
+        offs = _week_offs(school_id, staff)
+        free.update(d for d in _days_between(from_date, to_date) if d.weekday() in offs)
 
-    holidays = holidays_for(school_id, staff=True).filter(date__lte=to_date).filter(
-        Q(end_date__isnull=True, date__gte=from_date) | Q(end_date__gte=from_date)
-    )
-
-    holiday_dates = set()
-    for h in holidays:
-        start = max(h.date, from_date)
-        end = min(h.end_date or h.date, to_date)
-        d = start
-        while d <= end:
-            holiday_dates.add(d)
-            d += timedelta(days=1)
-
-    return total_days - len(holiday_dates)
+    counted = [d for d in _days_between(from_date, to_date) if d not in free]
+    if leave_type.sandwich_leave_enabled and counted:
+        return _days_between(counted[0], counted[-1])
+    return counted
 
 
-def compute_leave_days_by_year(school_id, leave_type, from_date, to_date):
-    """Same day-count as compute_leave_days, but split at each calendar-year
-    boundary and returned as {year: days}. LeaveBalance is keyed per
-    (staff, leave_type, year), so a leave request straddling New Year's Eve
-    (e.g. Dec 28 -> Jan 3) must deduct from two separate balance rows rather
-    than bucketing the whole request into from_date.year.
+def compute_leave_days(school_id, leave_type, from_date, to_date, half_day_type="", staff=None):
+    """How many days a leave request uses up (see leave_dates). A half day is 0.5."""
+    return sum(compute_leave_days_by_year(school_id, leave_type, from_date, to_date, half_day_type, staff).values())
+
+
+def compute_leave_days_by_year(school_id, leave_type, from_date, to_date, half_day_type="", staff=None):
+    """Same day-count as compute_leave_days, returned as {calendar year: days}.
+    LeaveBalance is keyed per (staff, leave_type, year), so a leave request
+    straddling New Year's Eve (e.g. Dec 28 -> Jan 3) must deduct from two
+    separate balance rows rather than bucketing the whole request into
+    from_date.year.
     """
-    by_year: dict[int, int] = {}
-    segment_start = from_date
-    while segment_start <= to_date:
-        year_end = date_cls(segment_start.year, 12, 31)
-        segment_end = min(year_end, to_date)
-        days = compute_leave_days(school_id, leave_type, segment_start, segment_end)
-        if days:
-            by_year[segment_start.year] = by_year.get(segment_start.year, 0) + days
-        segment_start = segment_end + timedelta(days=1)
+    by_year: dict[int, int | Decimal] = {}
+    for day in leave_dates(school_id, leave_type, from_date, to_date, staff):
+        by_year[day.year] = by_year.get(day.year, 0) + 1
+    if half_day_type and from_date == to_date and by_year:
+        by_year = {from_date.year: HALF_DAY}
     return by_year
+
+
+def request_days(leave_request):
+    """Days used up by a saved leave request."""
+    return compute_leave_days(
+        leave_request.school_id, leave_request.leave_type, leave_request.from_date, leave_request.to_date,
+        leave_request.half_day_type, leave_request.staff,
+    )
 
 
 def resolve_staff_holiday_attendance(school_id, staff_id, target_date):

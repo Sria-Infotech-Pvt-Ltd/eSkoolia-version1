@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     DocumentBrandingHeaderImageView,
     DocumentBrandingPreviewView,
+    DocumentBrandingPrintInfoView,
     DocumentBrandingSettingsView,
     DocumentBrandingUploadLetterheadView,
     LeaveBalanceViewSet,
@@ -17,6 +18,8 @@ from .views import (
     SchoolInfoLogoUploadView,
     SchoolInfoView,
     SchoolPolicyDocumentViewSet,
+    SchoolSMSSettingsView,
+    SchoolSMSTestView,
     SchoolSMTPSettingsViewSet,
     SettingsAuditLogViewSet,
     StaffHolidayCalendarView,
@@ -33,6 +36,8 @@ router.register("documents", SchoolPolicyDocumentViewSet, basename="settings-doc
 router.register("attendance-policies", SchoolAttendancePolicyViewSet, basename="settings-attendance-policy")
 
 urlpatterns = [
+    path("sms/", SchoolSMSSettingsView.as_view(), name="settings-sms"),
+    path("sms/test/", SchoolSMSTestView.as_view(), name="settings-sms-test"),
     path("school-info/", SchoolInfoView.as_view(), name="settings-school-info"),
     path("school-info/logo/", SchoolInfoLogoUploadView.as_view(), name="settings-school-info-logo"),
     path("document-branding/", DocumentBrandingSettingsView.as_view(), name="settings-document-branding"),
@@ -45,6 +50,11 @@ urlpatterns = [
         "document-branding/header-image/",
         DocumentBrandingHeaderImageView.as_view(),
         name="settings-document-branding-header-image",
+    ),
+    path(
+        "document-branding/print-info/",
+        DocumentBrandingPrintInfoView.as_view(),
+        name="settings-document-branding-print-info",
     ),
     path(
         "document-branding/preview/",

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Users, CheckSquare, Calendar, BookOpen, FileText,
-  MessageSquare, Star, AlertCircle, ClipboardList,
+  MessageSquare, Star, AlertCircle, ClipboardList, Megaphone, CalendarOff,
 } from "lucide-react";
 import {
   fetchTeacherMe,
@@ -14,6 +14,7 @@ import {
 } from "@/lib/api/teacher";
 import { TEACHER_MODULES, TEACHER_FLAT_INDEX } from "@/lib/teacher-routes";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
+import { useVisiblePages } from "@/hooks/useVisiblePages";
 import { useWidgetStore } from "@/lib/widgetStore";
 import { TeacherDayPlanner } from "@/components/widgets/teacher/TeacherDayPlanner";
 import { WeekAhead }         from "@/components/widgets/cockpit/WeekAhead";
@@ -32,8 +33,12 @@ const TEACHER_QUICK = [
   { label: "Attendance",  sub: "Mark daily",   icon: CheckSquare,  bg: "#FFFBEB", ic: "#B45309", path: "/teacher/attendance" },
   { label: "Timetable",   sub: "This week",    icon: Calendar,     bg: "#ECFDF5", ic: "#047857", path: "/teacher/timetable"  },
   { label: "Homework",    sub: "Assignments",  icon: BookOpen,     bg: "#F0FDF4", ic: "#15803D", path: "/teacher/homework"   },
+  { label: "Class Updates", sub: "Tell parents", icon: Megaphone,  bg: "#EEF2FF", ic: "#4F46E5", path: "/teacher/updates"    },
+  { label: "My Leave",    sub: "Apply, balance", icon: CalendarOff, bg: "#FEF3F2", ic: "#B42318", path: "/teacher/leave"      },
   { label: "Lessons",     sub: "Plans",        icon: FileText,     bg: "#FDF4FF", ic: "#A21CAF", path: "/teacher/lessons"    },
   { label: "Messages",    sub: "Parent comms", icon: MessageSquare,bg: "#F0F9FF", ic: "#0369A1", path: "/teacher/messages"   },
+  { label: "Marks Entry", sub: "Exams",        icon: ClipboardList,bg: "#EEF2FF", ic: "#4F46E5", path: "/teacher/exams"      },
+  { label: "Calendar",    sub: "Holidays, exams", icon: Calendar,  bg: "#FFF1F2", ic: "#BE123C", path: "/teacher/calendar"   },
 ];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -172,7 +177,7 @@ function TeacherCenter({ me }: { me: TeacherMe }) {
   // Dynamically built by the portal registry: teacher-specific modules +
   // any admin modules granted via Roles & Permissions
   const visibleModules = useVisibleModules();
-  const visiblePaths = new Set(visibleModules.map((m) => m.path));
+  const visiblePaths = new Set(useVisiblePages().map((p) => p.path));
   const quickTiles = TEACHER_QUICK.filter((tile) => visiblePaths.has(tile.path));
 
   return (
@@ -303,14 +308,15 @@ export default function TeacherHomePage() {
 
       <style>{`
         .home-left-rail  { display: none; }
-        .home-right-rail { display: none; }
+        .home-right-rail { display: block; }
         @media (min-width: 1024px) {
-          .home-grid { grid-template-columns: 272px 1fr 0px !important; gap: 32px !important; }
+          .home-grid { grid-template-columns: 272px 1fr !important; gap: 32px !important; }
           .home-left-rail  { display: block !important; }
-          .home-right-rail { display: block !important; }
-          .home-grid[data-left="off"] { grid-template-columns: 0px 1fr 0px !important; }
+          .home-right-rail { grid-column: 2; }
+          .home-grid[data-left="off"] { grid-template-columns: 0px 1fr !important; }
         }
         @media (min-width: 1360px) {
+          .home-right-rail { grid-column: auto; }
           .home-grid { grid-template-columns: 280px 1fr 340px !important; gap: 32px !important; }
           .home-grid[data-left="off"]  { grid-template-columns: 0px 1fr 340px !important; }
           .home-grid[data-right="off"] { grid-template-columns: 280px 1fr 0px !important; }

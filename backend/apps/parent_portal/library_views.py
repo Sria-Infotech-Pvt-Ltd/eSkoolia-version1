@@ -9,7 +9,7 @@ Nothing else in the request names a student, a member or a school.
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.library.services import parent
 

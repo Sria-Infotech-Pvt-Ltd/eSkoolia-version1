@@ -1,5 +1,6 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { API_BASE_URL } from "@/lib/api";
@@ -87,7 +88,7 @@ async function apiRequest<T>(path: string, method: string, payload?: unknown): P
 }
 
 function toDateInput(value: Date) {
-  return value.toISOString().slice(0, 10);
+  return toLocalISODate(value);
 }
 
 function parseDate(value: string) {

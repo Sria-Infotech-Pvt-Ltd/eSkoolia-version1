@@ -1,9 +1,13 @@
 'use client';
+import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, Sparkles, RefreshCw, GraduationCap, Calendar, DollarSign, FileText, Award, Shield, Users, Phone, MessageCircle, Mail, Printer, Share2 } from 'lucide-react';
+import { inspireHubStore, type HubEvent } from '@/components/competitions/inspireHubStore';
 import { StudentResult } from './StudentLookupResults';
 import { getAccessToken } from '@/lib/auth';
+import { printElement } from '@/lib/document-branding';
+import { openUploadedFile } from '@/lib/open-uploaded-file';
 import { API_BASE_URL } from '@/lib/api';
 
 type ProfileTab = 'overview' | 'academic' | 'attendance' | 'fees' | 'documents' | 'achievements' | 'behaviour' | 'family';
@@ -23,7 +27,7 @@ const TABS: Array<{ key: ProfileTab; label: string; icon: React.ReactNode }> = [
 interface AttRec { id: number; attendance_date: string; attendance_type: 'P' | 'A' | 'L' | 'F' | 'H'; notes?: string; }
 interface FeeAsgn { id: number; fees_type?: string | { id: number; name: string }; due_date: string; amount: number; net_amount: number; paid_amount: number; due_amount: number; status: string; }
 interface FeePay { id: number; amount_paid: number; method: string; paid_at: string; transaction_reference?: string; assignment?: number; }
-interface ExMark { id: number; obtained_marks: number | null; absent: boolean; note?: string; created_at?: string; schedule?: number | { id: number; subject?: number | { id: number; name: string }; full_marks?: number; exam_date?: string; exam_term?: number | { id: number; name: string } }; exam?: number | { id: number; name: string }; }
+interface ExMark { subject: string; exam_name: string; obtained: number; full_marks: number; absent: boolean; }
 interface BehAsgn { id: number; incident_title: string; point: number; created_at: string; assigned_by?: string; }
 interface RawDoc { id: number; document_type?: string; title: string; is_verified: boolean; uploaded_at: string; file_url?: string; }
 interface GuardianData { id: number; full_name: string; relation: string; phone?: string; email?: string; occupation?: string; }
@@ -75,6 +79,7 @@ function ScoreBadge({ score }: { score: number }) {
 
 export function StudentProfilePopup({ student, onClose }: { student: StudentResult; onClose: () => void }) {
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
+  const briefRef = useRef<HTMLDivElement>(null);
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -82,7 +87,6 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
   const [attRecords, setAttRecords] = useState<AttRec[]>([]);
   const [feeAssignments, setFeeAssignments] = useState<FeeAsgn[]>([]);
   const [feePayments, setFeePayments] = useState<FeePay[]>([]);
-  const [examMarks, setExamMarks] = useState<ExMark[]>([]);
   const [behaviourData, setBehaviourData] = useState<BehAsgn[]>([]);
   const [rawDocuments, setRawDocuments] = useState<RawDoc[]>([]);
   const [guardian, setGuardian] = useState<GuardianData | null>(null);
@@ -92,16 +96,17 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
     const hdrs: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     setLoading(true);
     try {
-      const [studentRes, attRes, feeAsgRes, feePayRes, marksRes, behRes] = await Promise.all([
+      const [studentRes, attRes, feeAsgRes, feePayRes, moreRes, behRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/v1/students/students/${student.id}/`, { headers: hdrs }),
         fetch(`${API_BASE_URL}/api/v1/attendance/student-attendance/?student_id=${student.id}&page_size=365`, { headers: hdrs }),
         fetch(`${API_BASE_URL}/api/v1/fees/assignments/?student=${student.id}&page_size=100`, { headers: hdrs }),
         fetch(`${API_BASE_URL}/api/v1/fees/payments/?student=${student.id}&page_size=100`, { headers: hdrs }),
-        fetch(`${API_BASE_URL}/api/v1/exams/marks/?student=${student.id}&page_size=100`, { headers: hdrs }),
+        fetch(`${API_BASE_URL}/api/v1/students/students/${student.id}/overview/`, { headers: hdrs }),
         fetch(`${API_BASE_URL}/api/v1/behaviour/assignments/?student=${student.id}&page_size=50`, { headers: hdrs }),
       ]);
 
       const sd = studentRes.ok ? await studentRes.json() : null;
+      const more = moreRes.ok ? await moreRes.json() : null;
 
       // Attendance
       const attJson = attRes.ok ? await attRes.json() : {};
@@ -110,8 +115,9 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
       const present = recs.filter(r => r.attendance_type === 'P').length;
       const absent  = recs.filter(r => r.attendance_type === 'A').length;
       const late    = recs.filter(r => r.attendance_type === 'L').length;
-      const total   = recs.length || 1;
-      const pct     = Math.round(((present + late) / total) * 100);
+      const half    = recs.filter(r => r.attendance_type === 'F').length;
+      const total   = recs.filter(r => r.attendance_type !== 'H').length || 1;
+      const pct     = Math.round(((present + late + half / 2) / total) * 100);
 
       // Fees
       const feeAsgJson = feeAsgRes.ok ? await feeAsgRes.json() : {};
@@ -124,18 +130,13 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
       const lastPay = [...pays].sort((a, b) => new Date(b.paid_at).getTime() - new Date(a.paid_at).getTime())[0];
 
       // Marks
-      const marksJson = marksRes.ok ? await marksRes.json() : {};
-      const marks: ExMark[] = marksJson.results || (Array.isArray(marksJson) ? marksJson : []);
-      setExamMarks(marks);
-      const validMarks = marks.filter(m => !m.absent && m.obtained_marks !== null);
       const subjectMap = new Map<string, { obtained: number[]; full: number[] }>();
-      for (const m of validMarks) {
-        const sch = typeof m.schedule === 'object' ? m.schedule : null;
-        const subj = sch && typeof sch.subject === 'object' ? sch.subject?.name : `Exam ${m.id}`;
-        const fullM = sch?.full_marks || 100;
+      for (const m of (more?.marks || []) as ExMark[]) {
+        if (m.absent) continue;
+        const subj = m.subject || m.exam_name || 'Exam';
         if (!subjectMap.has(subj)) subjectMap.set(subj, { obtained: [], full: [] });
-        subjectMap.get(subj)!.obtained.push(m.obtained_marks!);
-        subjectMap.get(subj)!.full.push(fullM);
+        subjectMap.get(subj)!.obtained.push(m.obtained);
+        subjectMap.get(subj)!.full.push(m.full_marks || 100);
       }
       const subjects = Array.from(subjectMap.entries()).map(([name, v]) => ({
         name,
@@ -156,17 +157,17 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
       const pendingDocs = docs.filter((d: RawDoc) => !d.is_verified).length;
 
       // Guardian
-      if (sd?.guardian && typeof sd.guardian === 'object') setGuardian(sd.guardian as GuardianData);
+      setGuardian((sd?.guardians?.[0] as GuardianData | undefined) ?? null);
 
       const mapped: ProfileData = {
         id: sd?.id ?? student.id,
         fullName: sd ? `${sd.first_name || ''} ${sd.last_name || ''}`.trim() : student.fullName || '',
         admissionNo: sd?.admission_no || student.admissionNo || '—',
         rollNo: sd?.roll_no || student.rollNo || '—',
-        className: sd?.current_class_name || (typeof sd?.current_class === 'object' ? sd.current_class?.name : '') || student.className || '',
-        section: sd?.current_section_name || (typeof sd?.current_section === 'object' ? sd.current_section?.name : '') || student.section || '',
+        className: more?.class_name || student.className || '',
+        section: more?.section_name || student.section || '',
         joinedYear: sd?.created_at ? new Date(sd.created_at).getFullYear().toString() : '',
-        house: sd?.student_group_name || sd?.house || '',
+        house: more?.house || '',
         status: sd?.status || 'active',
         photoUrl: sd?.photo || sd?.photo_url || undefined,
         attendance: { pct: recs.length > 0 ? pct : null, present, absent, late },
@@ -258,7 +259,7 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
             <a href={`/students/list?id=${student.id}`} style={{ textDecoration: 'none' }}>
               <HeaderBtn icon={<GraduationCap size={13} strokeWidth={2} />} label="Profile page" />
             </a>
-            <HeaderBtn icon={<Printer size={13} strokeWidth={2} />} label="Print brief" onClick={() => window.print()} />
+            <HeaderBtn icon={<Printer size={13} strokeWidth={2} />} label="Print brief" onClick={() => { if (briefRef.current) void printElement(briefRef.current, `Student brief: ${student.name}`); }} />
             <HeaderBtn icon={<Share2 size={13} strokeWidth={2} />} label="Share" />
           </div>
           <button onClick={onClose} style={{ background: 'var(--bg-2)', border: 'none', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginLeft: 4 }}>
@@ -266,7 +267,7 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
           </button>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+        <div ref={briefRef} style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
 
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 0, padding: '0 24px', borderBottom: '1px solid var(--bd)', marginTop: 14, overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 }}>
@@ -296,7 +297,7 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
             {activeTab === 'attendance' && <AttendanceTab profile={p} attRecords={attRecords} />}
             {activeTab === 'fees' && <FeesTab profile={p} feeAssignments={feeAssignments} feePayments={feePayments} />}
             {activeTab === 'documents' && <DocsTab profile={p} rawDocuments={rawDocuments} />}
-            {activeTab === 'achievements' && <AchievTab />}
+            {activeTab === 'achievements' && <AchievTab studentId={student.id} />}
             {activeTab === 'behaviour' && <BehaviourTab behaviourData={behaviourData} />}
             {activeTab === 'family' && <FamilyTab guardian={guardian} />}
           </div>
@@ -405,7 +406,7 @@ function AttendanceTab({ profile: p, attRecords }: { profile: ProfileData; attRe
   const days30: Array<{ date: string; type: string }> = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(); d.setDate(d.getDate() - i);
-    const key = d.toISOString().split('T')[0];
+    const key = toLocalISODate(d);
     days30.push({ date: key, type: dateMap.get(key) || '' });
   }
 
@@ -533,7 +534,7 @@ function DocsTab({ profile: p, rawDocuments }: { profile: ProfileData; rawDocume
                 {d.is_verified ? 'Verified' : 'Pending'}
               </span>
               {d.file_url && (
-                <a href={d.file_url} target="_blank" rel="noreferrer" style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--pu)', background: 'var(--pu-soft)', border: 'none', borderRadius: 6, padding: '3px 9px', textDecoration: 'none' }}>View</a>
+                <button type="button" onClick={() => void openUploadedFile(d.file_url as string)} style={{ cursor: 'pointer', fontSize: 10.5, fontWeight: 600, color: 'var(--pu)', background: 'var(--pu-soft)', border: 'none', borderRadius: 6, padding: '3px 9px', textDecoration: 'none' }}>View</button>
               )}
             </div>
           ))}
@@ -543,20 +544,33 @@ function DocsTab({ profile: p, rawDocuments }: { profile: ProfileData; rawDocume
   );
 }
 
-function AchievTab() {
-  const items = [
-    { title: '1st Place — Science Olympiad', category: 'Academic', date: 'Nov 2025', icon: '🥇' },
-    { title: 'Best Performer — Annual Sports Day', category: 'Sports', date: 'Oct 2025', icon: '🏆' },
-    { title: 'School Quiz Team', category: 'Academic', date: 'Sep 2025', icon: '⭐' },
-  ];
+function AchievTab({ studentId }: { studentId: number }) {
+  const [events, setEvents] = useState<HubEvent[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let stale = false;
+    inspireHubStore.forStudent(studentId)
+      .then(list => { if (!stale) setEvents(list); })
+      .catch(() => { if (!stale) setFailed(true); });
+    return () => { stale = true; };
+  }, [studentId]);
+  const wins = (events || []).filter(e => e.status === 'final').flatMap(e => (e.results || [])
+    .filter(r => String(r.student_id) === String(studentId) && r.position && r.position !== 'Not Participated')
+    .map(r => ({ e, position: r.position as string })));
+  const icons: Record<string, string> = { '1st': '🥇', '2nd': '🥈', '3rd': '🥉' };
+  if (failed || !events || wins.length === 0) return (
+    <div style={{ fontSize: 12.5, color: 'var(--ink-3)', padding: '12px 0' }}>
+      {failed ? 'The achievements could not be loaded.' : !events ? 'Loading…' : 'No competition results yet. They appear once an event is finalised in InspireHub.'}
+    </div>
+  );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {items.map((a, i) => (
-        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px', background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 12 }}>
-          <span style={{ fontSize: 28 }}>{a.icon}</span>
+      {wins.map(({ e, position }) => (
+        <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px', background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 12 }}>
+          <span style={{ fontSize: 28 }}>{icons[position] || '🏅'}</span>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-1)' }}>{a.title}</div>
-            <div style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 2 }}>{a.category} · {a.date}</div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-1)' }}>{position} · {e.name}</div>
+            <div style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 2 }}>{e.comp_type} · {String(e.date || '').split('-').reverse().join('/')}</div>
           </div>
         </div>
       ))}

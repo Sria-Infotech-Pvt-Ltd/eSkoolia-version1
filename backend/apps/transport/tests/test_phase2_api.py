@@ -382,3 +382,20 @@ def test_simulator_runs_in_debug(settings, school, academic_year, fleet):
     call_command("simulate_bus_gps", vehicle=fleet["vehicle"].id, steps=1, interval=0)
     assert StopArrival.objects.filter(is_simulated=True).count() == 2
     assert not TransportNotificationLog.objects.exists()
+
+
+def test_removing_a_stop_sends_students_to_pending_and_keeps_trip_history(admin_client, school, academic_year, fleet):
+    student = make_student(school, "A9", academic_year=academic_year)
+    allocation = allocate(student, fleet)
+    StopArrival.objects.create(vehicle=fleet["vehicle"], stop=fleet["stop_a"], date=date(2026, 10, 1), arrived_at=timezone.now())
+    assert admin_client.delete(f"/api/v1/core/bus-stops/{fleet['stop_a'].pk}/").status_code == 204
+    allocation.refresh_from_db()
+    assert (allocation.status, allocation.stop_id) == ("pending", None)
+    assert StopArrival.objects.count() == 1
+    rows = admin_client.get("/api/v1/core/bus-stops/", {"route_id": fleet["route"].pk}).json()
+    rows = rows["results"] if isinstance(rows, dict) else rows
+    assert [(r["stop_name"], r["stop_order"]) for r in rows] == [("Stop B", 1)]
+    again = admin_client.post("/api/v1/core/bus-stops/", {"route": fleet["route"].pk, "stop_name": "Stop A", "latitude": "17.49", "longitude": "78.38"}, format="json")
+    assert again.status_code == 201, again.data
+    assert admin_client.delete(f"/api/v1/core/bus-stops/{again.data['id']}/").status_code == 204
+    assert not BusStop.objects.filter(pk=again.data["id"]).exists()  # never used, so it really goes

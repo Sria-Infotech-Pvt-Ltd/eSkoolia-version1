@@ -5,6 +5,7 @@ import { widgetsForRole, useWidgetStore, type PortalRole, ALL_WIDGETS } from '@/
 import { usePermissions } from '@/hooks/usePermissions';
 
 export function WidgetManager() {
+  const { can } = usePermissions();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { enabled, toggle } = useWidgetStore();
@@ -19,7 +20,7 @@ export function WidgetManager() {
   }, []);
 
   const role: PortalRole = (me?.portal_type as PortalRole) ?? 'admin';
-  const visibleWidgets = widgetsForRole(role);
+  const visibleWidgets = widgetsForRole(role).filter(w => !w.permission || can(w.permission));
   const leftWidgets    = visibleWidgets.filter(w => w.rail === 'left');
   const rightWidgets   = visibleWidgets.filter(w => w.rail === 'right');
   const enabledCount   = visibleWidgets.filter(w => !w.disabled && !!enabled[w.id]).length;

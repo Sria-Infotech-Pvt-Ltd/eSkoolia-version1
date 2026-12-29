@@ -8,6 +8,7 @@ import {
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { extractListData, type ListApiResponse } from "@/lib/pagination";
 import { useUnsavedChangesGuard } from "@/contexts/UnsavedChangesContext";
+import { MessageDeliveryCard } from "./MessageDeliveryCard";
 
 interface SmtpConfig {
   id: number;
@@ -232,7 +233,7 @@ export function SmtpSettingsPanel() {
       await apiRequestWithRefresh("/api/v1/settings/smtp/test_send/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, to_email: testEmail || undefined }),
+        body: JSON.stringify({ ...draft, config_id: editingId ?? undefined, to_email: testEmail || undefined }),
       });
       setSuccess("Test email sent.");
     } catch (err) {
@@ -266,13 +267,13 @@ export function SmtpSettingsPanel() {
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
         <div>
           <h1 style={{ fontSize: 34, fontWeight: 600, color: "var(--ink-1)", margin: 0, lineHeight: 1.05, letterSpacing: "-0.03em", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-            SMTP{" "}
+            Email &amp; SMS{" "}
             <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "var(--pu)", fontSize: 38, letterSpacing: "-0.02em" }}>
               Settings
             </em>
           </h1>
           <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55, maxWidth: 560 }}>
-            Configure the mail server used to send messages and emails through the ERP. Only one config can be active at a time.
+            Check that messages are going out, and set the mail server and SMS account they are sent from. One mail server is active at a time.
           </p>
         </div>
         {!loading && configs.length > 0 && (
@@ -298,6 +299,8 @@ export function SmtpSettingsPanel() {
           <Loader2 size={16} className="smtp-spin" /> Loading SMTP settings…
         </div>
       )}
+
+      {!loading && !wizardOpen && <MessageDeliveryCard mailboxes={configs.map((c) => `${c.id}${c.is_active}${c.host}${c.from_email}`).join()} />}
 
       {!loading && !wizardOpen && configs.length === 0 && (
         <div style={{ marginTop: 24, border: "1px dashed var(--bd-3)", borderRadius: 14, padding: "34px 24px", textAlign: "center", background: "radial-gradient(circle at 50% 0%, var(--pu-tint), transparent 70%)" }}>

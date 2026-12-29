@@ -82,6 +82,9 @@ export interface Staff {
   id: number;
   staff_no: string;
   staff_id?: string;           // alias / serializer computed
+  staff_photo?: string | null;
+  other_document?: string[];   // name of the uploaded signature
+  imported_at?: string | null; // set when added from a spreadsheet, which carries no files
   biometric_rfid: string;
   first_name: string;
   middle_name: string;
@@ -156,7 +159,7 @@ export interface Staff {
   custom_deductions: Array<{ name: string; amount: number }>;
   status: "active" | "inactive" | "probation" | "terminated" | "offboarded";
   photo: string;
-  is_present: boolean;
+  is_present?: boolean | null; // null: not marked today
   classes_subjects: string;
   email: string;
   phone: string;
@@ -272,6 +275,8 @@ export interface ApprovalChainPolicy {
   l2_trigger_days: number;
   response_window_days: number;
   is_active: boolean;
+  /** The school's one rule for all teaching staff, set in Settings > Leave Policy. */
+  for_teachers: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -308,6 +313,7 @@ export interface LeaveApplication {
   reason: string;
   approval_note: string;
   substitute_staff_name: string;
+  substitute_staff: number | null;
   status: "pending" | "approved" | "rejected";
   coverage_risk: boolean;
   is_on_behalf: boolean;

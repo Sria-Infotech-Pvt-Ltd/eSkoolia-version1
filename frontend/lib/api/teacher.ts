@@ -10,7 +10,7 @@
  * Endpoints are added sprint-by-sprint. Sprint 0 has /teacher/me/.
  */
 
-import { apiRequestWithRefresh } from '@/lib/api-auth';
+import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from '@/lib/api-auth';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -760,7 +760,7 @@ export function saveExamMarks(payload: {
     teacher_remarks?: string;
     is_absent?: boolean;
   }>;
-}): Promise<{ success: boolean; saved_count: number }> {
+}): Promise<{ success: boolean; saved: number; not_entered: number; partly_entered: number }> {
   return teacherPost('/exam-marks/save/', payload);
 }
 
@@ -770,7 +770,7 @@ export function lockExamMarks(payload: {
   class_id: number;
   section_id?: number | null;
   subject_id: number;
-}): Promise<{ success: boolean; locked_count: number }> {
+}): Promise<{ success: boolean; locked: number }> {
   return teacherPost('/exam-marks/lock/', payload);
 }
 
@@ -980,4 +980,63 @@ export function libraryErrorMessage(error: unknown, fallback: string): string {
 export function libraryErrorCode(error: unknown): string {
   const thrown = error as { details?: { error?: { code?: string } } };
   return thrown?.details?.error?.code ?? '';
+}
+
+// ── Class updates and reported absences ───────────────────────────────────────
+
+export type ClassUpdateKind = 'update' | 'announcement' | 'reminder';
+
+export interface ClassUpdateItem {
+  id: number;
+  kind: ClassUpdateKind;
+  kind_label: string;
+  title: string;
+  message: string;
+  class_name: string;
+  teacher: string;
+  created_at: string;
+  is_mine: boolean;
+}
+
+/** GET /api/v1/teacher/updates/ — updates of every class this teacher teaches */
+export function fetchClassUpdates(): Promise<ClassUpdateItem[]> {
+  return teacherGet<ClassUpdateItem[]>('/updates/');
+}
+
+/** POST /api/v1/teacher/updates/ — tells the parents of one section */
+export function postClassUpdate(payload: { class_id: number; section_id: number; kind: ClassUpdateKind; title: string; message: string }): Promise<ClassUpdateItem> {
+  return teacherPost<ClassUpdateItem>('/updates/', payload);
+}
+
+/** DELETE /api/v1/teacher/updates/<id>/ — own updates only */
+export async function deleteClassUpdate(id: number): Promise<void> {
+  const res = await apiRequestWithRefreshResponse(`/api/v1/teacher/updates/${id}/`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Could not delete this update. Please try again.');
+}
+
+// ── Parent grievances ─────────────────────────────────────────────────────────
+
+/** sessionStorage key: a parent's message on its way to the grievance page. */
+export const GRIEVANCE_DRAFT = 'grievance-draft';
+
+export interface GrievancePerson { id: number; name: string; post: string }
+
+export interface Grievance {
+  id: number;
+  student_name: string;
+  parent_name: string;
+  description: string;
+  sent_to: string;
+  answer: string;
+  created_at: string;
+}
+
+/** GET /api/v1/teacher/grievances/ — own ones, and who can take a new one */
+export function fetchGrievances(): Promise<{ people: GrievancePerson[]; results: Grievance[] }> {
+  return teacherGet('/grievances/');
+}
+
+/** POST /api/v1/teacher/grievances/ */
+export function sendGrievance(payload: { student_id: number; assigned_to: number; description: string }): Promise<Grievance> {
+  return teacherPost<Grievance>('/grievances/', payload);
 }

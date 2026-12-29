@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState, useRef } from "react";
+import { ExportButton } from "@/components/common/ExportButton";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { ToastContainer, toast } from "react-toastify";
 import s from "./VisitorBookPanel.module.css";
@@ -546,6 +547,17 @@ export function PhoneCallLogPanel() {
               <span className={s.stepBadge}>03</span>
               <span className={s.sectionTitle}>Browse Call Logs</span>
               <span className={s.sectionSub}>&mdash; view, edit, or delete existing records.</span>
+              <span style={{ marginLeft: "auto" }}>
+                <ExportButton name="phone-calls" load={() => filteredSorted} columns={[
+                  { header: "Date", value: (r) => r.date },
+                  { header: "Name", value: (r) => r.name },
+                  { header: "Phone", value: (r) => r.phone },
+                  { header: "Call", value: (r) => r.call_type === "I" ? "Incoming" : "Outgoing" },
+                  { header: "Duration", value: (r) => r.call_duration },
+                  { header: "Details", value: (r) => r.description },
+                  { header: "Next follow up", value: (r) => r.next_follow_up_date },
+                ]} />
+              </span>
             </div>
 
             <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: "12px", overflow: "hidden" }}>

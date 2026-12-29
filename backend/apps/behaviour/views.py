@@ -1,5 +1,7 @@
 from collections import defaultdict
 
+from apps.core.name_search import full_name_q
+from apps.access_control.permission_classes import user_may
 from django.db import transaction
 from django.db.models import Count, Q, Sum, IntegerField
 from django.db.models.functions import Coalesce
@@ -44,7 +46,7 @@ class SchoolScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):
@@ -117,8 +119,7 @@ class AssignedIncidentViewSet(SchoolScopedModelViewSet):
             queryset = queryset.filter(incident_id=incident_id)
         if name not in (None, ""):
             queryset = queryset.filter(
-                Q(student__first_name__icontains=name)
-                | Q(student__last_name__icontains=name)
+                full_name_q(name, "student__")
                 | Q(student__admission_no__icontains=name)
             )
         if roll_no not in (None, ""):
@@ -246,8 +247,7 @@ class AssignedIncidentViewSet(SchoolScopedModelViewSet):
             queryset = queryset.filter(current_section_id=section_id)
         if keyword:
             queryset = queryset.filter(
-                Q(first_name__icontains=keyword)
-                | Q(last_name__icontains=keyword)
+                full_name_q(keyword)
                 | Q(admission_no__icontains=keyword)
                 | Q(roll_no__icontains=keyword)
             )
@@ -322,7 +322,7 @@ class AssignedIncidentViewSet(SchoolScopedModelViewSet):
             students_qs = students_qs.filter(current_section_id=section_id)
         if name not in (None, ""):
             students_qs = students_qs.filter(
-                Q(first_name__icontains=name) | Q(last_name__icontains=name) | Q(admission_no__icontains=name)
+                full_name_q(name) | Q(admission_no__icontains=name)
             )
         if roll_no not in (None, ""):
             students_qs = students_qs.filter(roll_no__icontains=roll_no)
@@ -402,8 +402,7 @@ class AssignedIncidentViewSet(SchoolScopedModelViewSet):
 
         if keyword:
             queryset = queryset.filter(
-                Q(student__first_name__icontains=keyword)
-                | Q(student__last_name__icontains=keyword)
+                full_name_q(keyword, "student__")
                 | Q(student__admission_no__icontains=keyword)
                 | Q(student__roll_no__icontains=keyword)
             )
@@ -653,7 +652,7 @@ class BehaviourRecordSettingAPIView(APIView):
         if user.is_superuser:
             return
         code = "behaviour.record_setting.view"
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def _get_school(self, request):

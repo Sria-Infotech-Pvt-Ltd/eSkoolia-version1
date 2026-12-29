@@ -1,5 +1,7 @@
+import re
 from datetime import timedelta
 
+from apps.access_control.permission_classes import user_may
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
@@ -58,7 +60,7 @@ class CommunicationPermissionMixin:
         else:
             permission_code = self.required_permission_code
 
-        if not hasattr(request.user, "has_permission_code") or not request.user.has_permission_code(permission_code):
+        if not user_may(request, permission_code):
             raise ValidationError("You do not have permission to access communication features.")
 
 
@@ -341,6 +343,7 @@ class BroadcastAudienceOptionsView(APIView):
 
     def get(self, request):
         from apps.communication.broadcast import teacher_assigned_class_ids
+        from apps.communication.school_mail import delivery_status
         from apps.core.models import Class
 
         user = request.user
@@ -349,11 +352,14 @@ class BroadcastAudienceOptionsView(APIView):
             return Response({"is_teacher": False, "audience_types": [], "classes": []})
 
         is_teacher = user.resolve_portal_type() == "teacher" if hasattr(user, "resolve_portal_type") else False
+        ready = delivery_status(school)
+        ready = {"email_ready": ready["email"]["ready"], "sms_ready": ready["sms"]["ready"]}
 
         if is_teacher:
             class_ids = teacher_assigned_class_ids(user)
             classes = list(Class.objects.filter(id__in=class_ids, school_id=school.id).values("id", "name"))
             return Response({
+                **ready,
                 "is_teacher": True,
                 "audience_types": [BroadcastMessage.AUDIENCE_CLASS_PARENTS],
                 "classes": classes,
@@ -365,6 +371,7 @@ class BroadcastAudienceOptionsView(APIView):
             .order_by("numeric_order", "name")
         )
         return Response({
+            **ready,
             "is_teacher": False,
             "audience_types": [
                 BroadcastMessage.AUDIENCE_ALL_PARENTS,
@@ -403,7 +410,10 @@ class BroadcastMessageView(APIView):
         return Response(BroadcastMessageSerializer(queryset, many=True).data)
 
     def post(self, request):
-        from apps.communication.broadcast import dispatch_broadcast, resolve_recipient_user_ids, teacher_assigned_class_ids
+        from apps.communication.broadcast import (
+            dispatch_broadcast, parents_without_login, resolve_recipient_user_ids, teacher_assigned_class_ids,
+        )
+        from apps.communication.school_mail import delivery_status, worker_alive
 
         user = request.user
         school = user.school
@@ -419,6 +429,15 @@ class BroadcastMessageView(APIView):
         class_ids = request.data.get("class_ids") or []
         channels = [c for c in (request.data.get("channels") or []) if c in {"sms", "push", "email"}]
         scheduled_at_raw = request.data.get("scheduled_at")
+        blanks = re.findall(r"\{\w+\}", message)
+        if blanks:
+            return Response({"error": f"Fill in {', '.join(blanks)} before sending."}, status=status.HTTP_400_BAD_REQUEST)
+        if not channels:
+            return Response({"error": "Choose at least one way to send it."}, status=status.HTTP_400_BAD_REQUEST)
+        ready = delivery_status(school)
+        for channel, name in (("sms", "SMS"), ("email", "Email")):
+            if channel in channels and not ready[channel]["ready"]:
+                return Response({"error": f"{name} is not set up for this school. Add it in Settings > Email & SMS."}, status=status.HTTP_400_BAD_REQUEST)
 
         is_teacher = user.resolve_portal_type() == "teacher" if hasattr(user, "resolve_portal_type") else False
         if is_teacher:
@@ -455,6 +474,10 @@ class BroadcastMessageView(APIView):
             scheduled_at = parsed
 
         recipient_count = len(resolve_recipient_user_ids(school, audience_type, class_ids))
+        no_login = parents_without_login(school, audience_type, class_ids)
+        note = f" {no_login} student(s) have no parent login, so their parents were not reached." if no_login else ""
+        if not recipient_count:
+            return Response({"error": f"Nobody would receive this message.{note}"}, status=status.HTTP_400_BAD_REQUEST)
 
         broadcast = BroadcastMessage.objects.create(
             school=school,
@@ -476,6 +499,8 @@ class BroadcastMessageView(APIView):
             # nothing will ever send it.
             try:
                 from apps.communication.tasks import dispatch_broadcast_task
+                if not worker_alive():
+                    raise ConnectionError("no worker is running")
                 dispatch_broadcast_task.apply_async(args=[broadcast.id], eta=scheduled_at)
             except Exception:
                 broadcast.status = BroadcastMessage.STATUS_FAILED
@@ -490,7 +515,7 @@ class BroadcastMessageView(APIView):
                 "status": "scheduled",
                 "scheduled_at": scheduled_at.isoformat(),
                 "recipient_count": recipient_count,
-                "message": f"Scheduled for {recipient_count} recipient(s) at {scheduled_at.strftime('%d %b, %I:%M %p')}.",
+                "message": f"Scheduled for {recipient_count} recipient(s) at {timezone.localtime(scheduled_at).strftime('%d %b, %I:%M %p')}.",
             }, status=status.HTTP_201_CREATED)
 
         # Immediate send — dispatch synchronously so it works even without a
@@ -506,9 +531,12 @@ class BroadcastMessageView(APIView):
                 {"error": broadcast.error or "Broadcast failed to send."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+        if "email" in channels:
+            mailed = EmailMessageLog.objects.filter(school=school, metadata__dedupe=f"broadcast:{broadcast.pk}").count()
+            note = f" Email goes to {mailed} of them; the others have no email address or switched emails off.{note}" if mailed < broadcast.recipient_count else note
         return Response({
             "id": broadcast.id,
             "status": "sent",
             "recipient_count": broadcast.recipient_count,
-            "message": f"Sent to {broadcast.recipient_count} recipient(s).",
+            "message": f"Sent to {broadcast.recipient_count} recipient(s).{note}",
         }, status=status.HTTP_201_CREATED)

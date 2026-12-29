@@ -110,12 +110,12 @@ export async function apiGetMe(): Promise<MeResponse> {
 }
 
 export async function apiChangePassword(oldPassword: string, newPassword: string): Promise<void> {
-  const token = getAccessToken();
-  await authFetch(
-    "/api/v1/auth/change-password/",
-    { method: "POST", body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }) },
-    token,
-  );
+  const tokens = await apiRequestWithRefresh<{ access: string; refresh: string }>("/api/v1/auth/change-password/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  });
+  setAuthTokens(tokens.access, tokens.refresh); // the change ended every session made with the old password
 }
 
 /** Sends a 6-digit OTP to the registered email address. */

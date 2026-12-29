@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { Plus, Upload, ChevronDown, X, GripVertical } from "lucide-react";
 import {
@@ -699,10 +700,10 @@ export default function HrSetupPage() {
           <p className="text-[13px] text-[#5B5E72] mt-1 m-0">Define your organisation structure — departments and designations.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => toast("Import from CSV — available in full build", "info")}
+          <Link href="/hr/directory" title="Add many staff from one Excel or CSV file, on the Staff List page"
             className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-[13px] font-[600] border border-[#E2E8F0] text-[#475569] bg-white hover:bg-[#f8fafc]">
-            <Upload size={13} /> Import
-          </button>
+            <Upload size={13} /> Import staff
+          </Link>
           <button onClick={() => { 
               setShowAddForm(true); 
               setEditDept(null); 

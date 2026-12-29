@@ -3,6 +3,9 @@ import csv
 from datetime import date, datetime
 from io import BytesIO, StringIO
 
+from apps.access_control.permission_classes import user_may
+from apps.attendance.rates import attended_percent, count_types
+from django.utils import timezone
 from django.http import HttpResponse
 from django.db import IntegrityError, models, transaction
 from django.db.models import Count, Case, When, IntegerField, Max
@@ -18,6 +21,7 @@ from config.pagination import ApiPageNumberPagination
 from apps.core.models import AcademicYear, Class, Section
 from apps.students.models import Student
 
+from .absence import mark_reported_absences, reports_for
 from .holiday_utils import get_calendar_holiday
 from .models import ATTENDANCE_TYPE_CHOICES, StudentAttendance
 from .serializers import (
@@ -72,6 +76,8 @@ class AttendanceTenantMixin:
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         user = request.user
+        if user.school_id:
+            mark_reported_absences(user.school_id)
         # NOTE: intentionally NOT `user.is_staff` — that's Django's generic staff
         # flag, not a school-specific permission grant, and let any is_staff=True
         # account skip the RBAC check regardless of assigned attendance permissions.
@@ -80,11 +86,18 @@ class AttendanceTenantMixin:
         code = self._required_permission_code()
         if code is None:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def school_filter(self, request):
         return {"school_id": request.user.school_id}
+
+class AbsenceReportListAPIView(AttendanceTenantMixin, APIView):
+    """Absences that parents reported, today's and coming ones, for the whole school."""
+
+    def get(self, request):
+        return Response({"results": reports_for(request.user.school_id)})
+
 
 class StudentAttendanceListCreateAPIView(AttendanceTenantMixin, APIView):
     def get(self, request):
@@ -1260,9 +1273,8 @@ class ClassAttendanceSummaryAPIView(AttendanceTenantMixin, APIView):
 
         # Per-class attendance aggregates for the date — only count students
         # who are still active (so deactivated students don't push counts > total).
-        # `signed_in` counts present rows that actually have a sign-in time
-        # so the percentage reflects who really arrived rather than who was
-        # only marked Present in advance.
+        # `signed_in` counts present rows that have a sign-in time. It is extra
+        # information only: a child marked Present is present without it.
         active_student_ids = Student.objects.filter(is_active=True, **school_filter).values_list("id", flat=True)
         # Dedupe to the latest row per student per date — historical duplicate
         # rows (academic_year=NULL bypasses the unique constraint) would
@@ -1285,6 +1297,7 @@ class ClassAttendanceSummaryAPIView(AttendanceTenantMixin, APIView):
                     output_field=IntegerField(),
                 )),
                 absent=Count(Case(When(attendance_type="A", then=1), output_field=IntegerField())),
+                half_day=Count(Case(When(attendance_type="F", then=1), output_field=IntegerField())),
                 late=Count(Case(When(attendance_type="L", then=1), output_field=IntegerField())),
                 holiday=Count(Case(When(attendance_type="H", then=1), output_field=IntegerField())),
             )
@@ -1299,6 +1312,7 @@ class ClassAttendanceSummaryAPIView(AttendanceTenantMixin, APIView):
                     "signed_in": row["signed_in"] or 0,
                     "absent": row["absent"] or 0,
                     "late": row["late"] or 0,
+                    "half_day": row["half_day"] or 0,
                     "holiday": row["holiday"] or 0,
                 }
 
@@ -1307,7 +1321,7 @@ class ClassAttendanceSummaryAPIView(AttendanceTenantMixin, APIView):
         result = []
         for cls_id in all_class_ids:
             total = total_by_class.get(cls_id, 0)
-            c = counts_by_class.get(cls_id, {"present": 0, "signed_in": 0, "absent": 0, "late": 0, "holiday": 0})
+            c = counts_by_class.get(cls_id, {"present": 0, "signed_in": 0, "absent": 0, "late": 0, "half_day": 0, "holiday": 0})
             # Clamp to total to be defensive against stray duplicates.
             present = min(c["present"], total) if total else c["present"]
             signed_in = min(c["signed_in"], total) if total else c["signed_in"]
@@ -1315,8 +1329,8 @@ class ClassAttendanceSummaryAPIView(AttendanceTenantMixin, APIView):
             late = min(c["late"], total) if total else c["late"]
             holiday = min(c["holiday"], total) if total else c["holiday"]
             # holiday days aren't "unmarked" — they were auto-marked by the school calendar.
-            marked = present + absent + late + holiday
-            attended = signed_in + late
+            half_day = min(c["half_day"], total) if total else c["half_day"]
+            marked = present + absent + late + half_day + holiday
             result.append({
                 "class_id": cls_id,
                 "total": total,
@@ -1324,11 +1338,10 @@ class ClassAttendanceSummaryAPIView(AttendanceTenantMixin, APIView):
                 "signed_in": signed_in,
                 "absent": absent,
                 "late": late,
+                "half_day": half_day,
                 "holiday": holiday,
                 "unmarked": max(0, total - marked),
-                # pct now reflects students who actually arrived (signed in or late),
-                # so a class marked Present in advance without sign-ins shows 0%.
-                "pct": round((attended / total) * 100) if total > 0 else 0,
+                "pct": attended_percent(present, late, half_day, absent, digits=0) or 0,
             })
 
         return Response({"date": date_str, "classes": result})
@@ -1363,6 +1376,7 @@ class StudentAttendanceDailySummaryAPIView(AttendanceTenantMixin, APIView):
             present=Count(Case(When(attendance_type="P", then=1), output_field=IntegerField())),
             absent=Count(Case(When(attendance_type="A", then=1), output_field=IntegerField())),
             late=Count(Case(When(attendance_type="L", then=1), output_field=IntegerField())),
+            half_day=Count(Case(When(attendance_type="F", then=1), output_field=IntegerField())),
             holiday=Count(Case(When(attendance_type="H", then=1), output_field=IntegerField())),
         )
         absent_with_reason = latest_rows.filter(attendance_type="A").exclude(notes__isnull=True).exclude(notes="").count()
@@ -1372,7 +1386,8 @@ class StudentAttendanceDailySummaryAPIView(AttendanceTenantMixin, APIView):
         late = counts.get("late") or 0
         holiday = counts.get("holiday") or 0
         # holiday days aren't "unmarked" — they were auto-marked by the school calendar.
-        marked = present + absent + late + holiday
+        half_day = counts.get("half_day") or 0
+        marked = present + absent + late + half_day + holiday
         unmarked = max(0, total - marked)
 
         return Response({
@@ -1383,6 +1398,7 @@ class StudentAttendanceDailySummaryAPIView(AttendanceTenantMixin, APIView):
             "holiday": holiday,
             "absent_with_reason": absent_with_reason,
             "late": late,
+            "half_day": half_day,
             "unmarked": unmarked,
         })
 
@@ -1427,6 +1443,7 @@ class StudentAttendanceDashboardAPIView(AttendanceTenantMixin, APIView):
             present=Count(Case(When(attendance_type="P", then=1), output_field=IntegerField())),
             absent=Count(Case(When(attendance_type="A", then=1), output_field=IntegerField())),
             late=Count(Case(When(attendance_type="L", then=1), output_field=IntegerField())),
+            half_day=Count(Case(When(attendance_type="F", then=1), output_field=IntegerField())),
             leave=Count(Case(When(attendance_type="H", then=1), output_field=IntegerField())),
         )
 
@@ -1436,29 +1453,26 @@ class StudentAttendanceDashboardAPIView(AttendanceTenantMixin, APIView):
         leave = counts.get("leave") or 0
 
         # Calculate percentage
-        attendance_pct = round((present / total * 100), 1) if total > 0 else 0
+        attendance_pct = attended_percent(present, late, counts.get("half_day"), absent) or 0
 
-        # Get last 5 days trend
+        # Last 5 days that were marked: Sundays and holidays have nothing to show
         trend = []
-        for i in range(4, -1, -1):  # Last 5 days including today
-            trend_date = parsed_date - timedelta(days=i)
-            trend_qs = StudentAttendance.objects.filter(
-                attendance_date=trend_date,
-                **school_filter,
+        marked_days = (
+            StudentAttendance.objects.filter(attendance_date__lte=parsed_date, **school_filter)
+            .exclude(attendance_type="H").order_by("-attendance_date")
+            .values_list("attendance_date", flat=True).distinct()[:5]
+        )
+        for trend_date in reversed(list(marked_days)):
+            trend_ids = (
+                StudentAttendance.objects.filter(attendance_date=trend_date, **school_filter)
+                .values("student_id").annotate(latest_id=Max("id")).values("latest_id")
             )
-            trend_ids = trend_qs.values("student_id").annotate(latest_id=Max("id")).values("latest_id")
-            trend_rows = StudentAttendance.objects.filter(id__in=trend_ids)
-            
-            trend_counts = trend_rows.aggregate(
-                p=Count(Case(When(attendance_type="P", then=1), output_field=IntegerField())),
-            )
-            trend_present = trend_counts.get("p") or 0
-            trend_pct = round((trend_present / total * 100), 1) if total > 0 else 0
-            trend.append(trend_pct)
+            trend_counts = StudentAttendance.objects.filter(id__in=trend_ids).aggregate(**count_types())
+            trend.append(attended_percent(**trend_counts) or 0)
 
         # Get last marked time
         last_marked = latest_rows.filter(marked_at__isnull=False).order_by("-marked_at").first()
-        last_updated = last_marked.marked_at.strftime("%I:%M %p") if last_marked else "—"
+        last_updated = timezone.localtime(last_marked.marked_at).strftime("%I:%M %p") if last_marked else "—"
 
         # Count total teachers and marked teachers
         from apps.hr.models import Staff
@@ -2092,7 +2106,7 @@ class StudentAttendanceReportInsightsAPIView(AttendanceTenantMixin, APIView):
         if section_id:
             queryset = queryset.filter(section_id=section_id)
 
-        weekly = defaultdict(lambda: {"present": 0, "absent": 0, "late": 0})
+        weekly = defaultdict(lambda: {"present": 0, "absent": 0, "late": 0, "half_day": 0})
         for att in queryset:
             # Use Sun-Sat calendar week to match the frontend's getWeekRanges() logic.
             # Find the Sunday that starts this week, then count how many full Sun-Sat
@@ -2115,6 +2129,8 @@ class StudentAttendanceReportInsightsAPIView(AttendanceTenantMixin, APIView):
                 weekly[week]["absent"] += 1
             elif att.attendance_type == "L":
                 weekly[week]["late"] += 1
+            elif att.attendance_type == "F":
+                weekly[week]["half_day"] += 1
 
         reason_rows = queryset.filter(attendance_type="A").exclude(notes="").values("notes").annotate(count=Count("id")).order_by("-count")[:10]
         late_rows = queryset.filter(attendance_type="L").exclude(notes="").values("notes").annotate(count=Count("id")).order_by("-count")[:10]
@@ -2122,14 +2138,13 @@ class StudentAttendanceReportInsightsAPIView(AttendanceTenantMixin, APIView):
         weekly_result = []
         for week in sorted(weekly.keys()):
             data = weekly[week]
-            total = data["present"] + data["absent"] + data["late"]
             weekly_result.append(
                 {
                     "week": week,
                     "present": data["present"],
                     "absent": data["absent"],
                     "late": data["late"],
-                    "present_pct": round((data["present"] / total) * 100, 2) if total else 0,
+                    "present_pct": attended_percent(**data, digits=2) or 0,
                 }
             )
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import { Plus, Trash2, X, FileText, Loader2, AlertTriangle } from 'lucide-react';
@@ -43,7 +44,7 @@ function fmtINR(n: number) {
 }
 
 function toISO(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return toLocalISODate(d);
 }
 
 function addDays(d: Date, days: number) {

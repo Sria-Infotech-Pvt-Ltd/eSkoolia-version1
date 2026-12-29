@@ -1,5 +1,7 @@
 import logging
 
+from apps.core.name_search import full_name_q
+from apps.access_control.permission_classes import user_may
 from rest_framework import viewsets, permissions, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -74,7 +76,7 @@ class ChatPermissionMixin:
             return
 
         # Verify user has required permission code
-        if not hasattr(request.user, "has_permission_code") or not request.user.has_permission_code(permission_code):
+        if not user_may(request, permission_code):
             raise PermissionDenied("You do not have permission to access chat.")
 
 
@@ -274,8 +276,7 @@ class ChatViewSet(ChatPermissionMixin, viewsets.ModelViewSet):
         if query:
             # Search for users by first_name, last_name, email, or username
             users = users.filter(
-                Q(first_name__icontains=query) |
-                Q(last_name__icontains=query) |
+                full_name_q(query) |
                 Q(email__icontains=query) |
                 Q(username__icontains=query)
             )

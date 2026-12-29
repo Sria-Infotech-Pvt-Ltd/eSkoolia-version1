@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import json
 import re
+from html import unescape
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -11,6 +12,8 @@ from django.db.models.functions import Coalesce
 from django.contrib.auth import get_user_model
 from django.http import Http404
 from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.utils.html import escape
 from rest_framework import permissions, status, viewsets
 from config.pagination import ApiPageNumberPagination
 from rest_framework.decorators import action
@@ -19,12 +22,18 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from apps.core.deletion import KeepsRecords
 from apps.access_control.models import Role, UserRole
 from apps.core.models import AcademicYear, Class as SchoolClass, Section
 from apps.students.models import Student
+from apps.settings.branding import declaration_text
 from apps.settings.leave_seed import ensure_default_entitlements, ensure_default_leave_types, reset_all_staff_entitlements
 
 from .models import ApprovalChainPolicy, Department, Designation, DepartmentType, LeaveApprovalStep, LeaveDefine, LeaveRequest, LeaveType, Offboarding, PayrollRecord, PayrollSettings, Staff, StaffAttendance, StaffDocument, StaffOnboardDocument, StaffOnboardDraft
+from apps.core.uploads import upload_problem
+from apps.users.passwords import random_password
+from .bulk_import import StaffImportMixin
+from .staff_profile import attendance_of, leave_balances_of, profile_of
 from .serializers import (
     ApprovalChainPolicySerializer,
     DepartmentSerializer,
@@ -44,14 +53,14 @@ from .serializers import (
 )
 
 
-from apps.access_control.permission_classes import CodeByMethod  # noqa: E402
+from apps.access_control.permission_classes import CodeByMethod, ExactCode, user_may  # noqa: E402
 
 
 class SchoolScopedModelViewSet(viewsets.ModelViewSet):
     class HRPagination(PageNumberPagination):
         page_size = 25
         page_size_query_param = "page_size"
-        max_page_size = 100
+        max_page_size = 1000  # the staff pages show everyone at once
 
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = HRPagination
@@ -71,7 +80,7 @@ class SchoolScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):
@@ -512,7 +521,61 @@ def attach_class_labels(school_id, rows):
             row["classes_subjects"] = ", ".join(labels[row["user"]])
 
 
-class StaffViewSet(SchoolScopedModelViewSet):
+def attach_presence(rows):
+    """Adds "is_present" for today to each staff row: True, False, or None while not marked."""
+    marked = dict(
+        StaffAttendance.objects.filter(
+            staff_id__in=[row["id"] for row in rows], attendance_date=timezone.localdate()
+        ).values_list("staff_id", "attendance_type")
+    )
+    for row in rows:
+        code = marked.get(row["id"])
+        row["is_present"] = code in ("P", "F") if code in ("P", "F", "A", "L") else None
+
+
+def copy_onboard_documents(staff, user, related_staff_id, doc_key=None):
+    """Copy this user's onboarding-wizard uploads into the permanent
+    StaffDocument record now that the Staff row exists, then drop the
+    temporary rows — the behavior promised by StaffOnboardDocument's
+    docstring but never previously implemented.
+
+    Scoped by `related_staff_id` (None for a brand-new hire being created,
+    the staff's own id when editing an existing one) — NOT just by
+    `uploaded_by` — so a document mid-upload for one staff member can't be
+    misattached to a different one the same HR user happens to be editing
+    or onboarding concurrently."""
+    only = {"doc_key": doc_key} if doc_key else {}
+    onboard_docs = list(
+        StaffOnboardDocument.objects.filter(uploaded_by=user, related_staff_id=related_staff_id, **only)
+    )
+    if not onboard_docs:
+        return
+    valid_types = dict(StaffDocument.DOCUMENT_TYPE_CHOICES)
+    with transaction.atomic():
+        for doc in onboard_docs:
+            document_type = StaffOnboardDocument.TO_STAFF_DOCUMENT_TYPE.get(doc.doc_key, doc.doc_key)
+            if document_type not in valid_types:
+                document_type = StaffDocument.DOCUMENT_OTHER
+            # A corrected scan often has the same name as the first one: it replaces it.
+            StaffDocument.objects.filter(
+                school=staff.school, staff=staff, document_type=document_type, file_name=doc.file_name,
+            ).delete()
+            StaffDocument.objects.create(
+                school=staff.school,
+                staff=staff,
+                document_type=document_type,
+                file_path=doc.file.name,
+                file_name=doc.file_name,
+                file_size=doc.file_size,
+            )
+        # Only the temporary rows are removed — the underlying stored file
+        # (referenced by StaffDocument.file_path above) is left in place.
+        StaffOnboardDocument.objects.filter(uploaded_by=user, related_staff_id=related_staff_id, **only).delete()
+
+
+class StaffViewSet(StaffImportMixin, KeepsRecords, SchoolScopedModelViewSet):
+    deletes_with = ("hr.StaffDocument", "hr.StaffDocumentRequest", "settings.LeaveBalance")
+    instead = "Use Offboarding, or set the staff member inactive, so the records are kept."
     queryset = Staff.objects.select_related("school", "user", "role", "department", "designation").all()
     serializer_class = StaffSerializer
     filterset_fields = ["role", "department", "designation", "status", "join_date", "gender", "marital_status", "contract_type"]
@@ -527,6 +590,9 @@ class StaffViewSet(SchoolScopedModelViewSet):
         # action itself only ever returns the caller's own record, so no
         # permission code is needed beyond being authenticated.
         "me": None,
+        # Own profile for everyone; another person's is checked in the action.
+        "profile": None,
+        "approvers": "human_resource.approval_chain.view",
     }
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
@@ -535,6 +601,8 @@ class StaffViewSet(SchoolScopedModelViewSet):
         response = super().list(request, *args, **kwargs)
         rows = response.data["results"] if isinstance(response.data, dict) else response.data
         attach_class_labels(request.user.school_id, rows)
+        if user_may(request, "human_resource.staff_attendance.view"):
+            attach_presence(rows)
         return response
 
     def retrieve(self, request, *args, **kwargs):
@@ -796,7 +864,9 @@ class StaffViewSet(SchoolScopedModelViewSet):
         
         if drivers_only and not role_param:
             # Inline relation filter avoids an extra role lookup query.
-            queryset = queryset.filter(role__name__iexact='driver')
+            queryset = queryset.filter(
+                Q(role__name__icontains='driver') | Q(designation__name__icontains='driver')
+            ).distinct()
         
         return queryset.order_by("first_name", "last_name")
 
@@ -869,8 +939,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
         if not matched_user:
             try:
                 username = self._generate_username(staff)
-                # Initial password = staff number (admin sees this in the create response)
-                initial_password = staff.staff_no or "Staff@123"
+                initial_password = random_password()  # shown to the office once, in the answer to this request
                 matched_user = User(
                     username=username,
                     first_name=(staff.first_name or "").strip(),
@@ -952,7 +1021,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
                 return candidate
             candidate_number += 1
 
-    def perform_create(self, serializer):
+    def save_new_staff(self, serializer):
         user = self.request.user
         school = user.school or getattr(self.request, "school", None)
         if not school and not user.is_superuser:
@@ -967,43 +1036,12 @@ class StaffViewSet(SchoolScopedModelViewSet):
         with transaction.atomic():  # no staff record without its login
             staff = serializer.save(school=school, staff_no=staff_no)
             self._ensure_staff_user(staff)
+        return staff
+
+    def perform_create(self, serializer):
         # Uploads made while onboarding a brand-new hire have no staff to attach
         # to yet, so they're tagged related_staff=None at upload time.
-        self._copy_onboard_documents(staff, user, related_staff_id=None)
-
-    def _copy_onboard_documents(self, staff, user, related_staff_id):
-        """Copy this user's onboarding-wizard uploads into the permanent
-        StaffDocument record now that the Staff row exists, then drop the
-        temporary rows — the behavior promised by StaffOnboardDocument's
-        docstring but never previously implemented.
-
-        Scoped by `related_staff_id` (None for a brand-new hire being created,
-        the staff's own id when editing an existing one) — NOT just by
-        `uploaded_by` — so a document mid-upload for one staff member can't be
-        misattached to a different one the same HR user happens to be editing
-        or onboarding concurrently."""
-        onboard_docs = list(
-            StaffOnboardDocument.objects.filter(uploaded_by=user, related_staff_id=related_staff_id)
-        )
-        if not onboard_docs:
-            return
-        valid_types = dict(StaffDocument.DOCUMENT_TYPE_CHOICES)
-        with transaction.atomic():
-            for doc in onboard_docs:
-                document_type = StaffOnboardDocument.TO_STAFF_DOCUMENT_TYPE.get(doc.doc_key, doc.doc_key)
-                if document_type not in valid_types:
-                    document_type = StaffDocument.DOCUMENT_OTHER
-                StaffDocument.objects.create(
-                    school=staff.school,
-                    staff=staff,
-                    document_type=document_type,
-                    file_path=doc.file.name,
-                    file_name=doc.file_name,
-                    file_size=doc.file_size,
-                )
-            # Only the temporary rows are removed — the underlying stored file
-            # (referenced by StaffDocument.file_path above) is left in place.
-            StaffOnboardDocument.objects.filter(uploaded_by=user, related_staff_id=related_staff_id).delete()
+        copy_onboard_documents(self.save_new_staff(serializer), self.request.user, related_staff_id=None)
 
     def create(self, request, *args, **kwargs):
         try:
@@ -1033,7 +1071,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
     def perform_update(self, serializer):
         staff = serializer.save()
         self._ensure_staff_user(staff)
-        self._copy_onboard_documents(staff, self.request.user, related_staff_id=staff.id)
+        copy_onboard_documents(staff, self.request.user, related_staff_id=staff.id)
 
     @action(detail=False, methods=["get"], url_path="me")
     def me(self, request):
@@ -1044,10 +1082,63 @@ class StaffViewSet(SchoolScopedModelViewSet):
         This is what powers the self-service Settings > Staff Profile tab for
         staff who don't have human_resource.staff.view (i.e. aren't admins).
         """
-        queryset = Staff.objects.select_related("school", "user", "role", "department", "designation")
-        if request.user.school_id:
-            queryset = queryset.filter(school_id=request.user.school_id)
+        staff = self._own_staff(request)
+        if not staff:
+            return Response({"detail": "No staff profile linked to this account."}, status=status.HTTP_404_NOT_FOUND)
 
+        data = self.get_serializer(staff).data
+        attach_class_labels(staff.school_id, [data])
+        return Response(mask_self_service_staff_data(data))
+
+    @action(detail=False, methods=["get"], url_path="profile")
+    def profile(self, request):
+        """Classes, week timetable, attendance, leave and documents of one staff member.
+
+        ?staff=<id> for another person (needs the staff permission; attendance and leave need their own),
+        nothing for the caller's own. ?date_from= &date_to= choose the attendance, ?only=attendance leaves out the rest.
+        """
+        own, wanted = self._own_staff(request), request.query_params.get("staff")
+        if wanted and not (own and str(own.pk) == wanted):
+            if not user_may(request, "human_resource.staff.view"):
+                raise PermissionDenied()
+            staff = self.get_queryset().filter(pk=wanted).first() if wanted.isdigit() else None
+            may_attendance = user_may(request, "human_resource.staff_attendance.view")
+            may_leave = user_may(request, "human_resource.apply_leave.view")
+        else:
+            staff, may_attendance, may_leave = own, True, True
+        if staff is None:
+            raise NotFound("Staff not found")
+
+        today = timezone.localdate()
+        try:
+            start = parse_date(request.query_params.get("date_from") or "") or today - timedelta(days=365)
+            end = parse_date(request.query_params.get("date_to") or "") or today
+        except ValueError:
+            raise ValidationError({"date_from": "Enter a valid date."})
+        data = {} if request.query_params.get("only") == "attendance" else profile_of(staff, with_leave=may_leave, request=request)
+        data["attendance"] = attendance_of(staff, start, end) if may_attendance else None
+        return Response(data)
+
+    @action(detail=True, methods=["get", "put", "delete"], url_path="approvers")
+    def approvers(self, request, pk=None):
+        """GET whom to choose from, PUT this person's own approvers, DELETE to follow the school's rules again."""
+        from .approvers import OwnApproversSerializer, approval_of, contact, staff_logins
+
+        staff = self.get_object()
+        if request.method == "GET":
+            return Response({"people": [contact(p) for p in staff_logins(staff.school_id).exclude(pk=staff.user_id)]})
+        if staff.user_id == request.user.pk and not request.user.is_school_admin:
+            raise PermissionDenied("Somebody else has to choose who approves your leave.")
+        if request.method == "DELETE":
+            ApprovalChainPolicy.objects.filter(staff=staff).delete()
+        else:
+            serializer = OwnApproversSerializer(data=request.data, context={"staff": staff})
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        return Response(approval_of(staff))
+
+    def _own_staff(self, request):
+        queryset = self.get_queryset()
         staff = queryset.filter(user_id=request.user.id).first()
         if not staff and request.user.email:
             # Legacy staff rows imported without a user_id — resolve by email
@@ -1056,11 +1147,7 @@ class StaffViewSet(SchoolScopedModelViewSet):
             if staff:
                 staff.user = request.user
                 staff.save(update_fields=["user", "updated_at"])
-
-        if not staff:
-            return Response({"detail": "No staff profile linked to this account."}, status=status.HTTP_404_NOT_FOUND)
-
-        return Response(mask_self_service_staff_data(self.get_serializer(staff).data))
+        return staff
 
     @action(detail=False, methods=["get"], url_path="next-staff-no")
     def next_staff_no(self, request):
@@ -1617,7 +1704,7 @@ class LeaveDefineViewSet(SchoolScopedModelViewSet):
 
 
 class ApprovalChainPolicyViewSet(SchoolScopedModelViewSet):
-    queryset = ApprovalChainPolicy.objects.select_related("school", "designation").all()
+    queryset = ApprovalChainPolicy.objects.select_related("school", "designation").filter(staff__isnull=True)
     serializer_class = ApprovalChainPolicySerializer
     filterset_fields = ["designation"]
     ordering_fields = ["designation_id", "created_at"]
@@ -1636,7 +1723,7 @@ class ApprovalChainPolicyViewSet(SchoolScopedModelViewSet):
         from .approval_chain import role_has_resolvable_target
 
         school_id = request.user.school_id
-        roles = Role.objects.filter(Q(school_id=school_id) | Q(school__isnull=True), is_active=True)
+        roles = Role.objects.filter(Q(school_id=school_id) | Q(school__isnull=True), is_active=True).exclude(portal_type__in=("parent", "student"))
         return Response({
             "roles": [
                 {"id": r.id, "name": r.name, "resolvable": role_has_resolvable_target(r, school_id)}
@@ -1655,14 +1742,22 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
     ordering_fields = ["created_at", "from_date", "to_date"]
     permission_codes = {
         "*": "human_resource.apply_leave.view",
-        "approve": "human_resource.apply_leave.view",
-        "reject": "human_resource.apply_leave.view",
+        # Every staff member may ask for their own leave, and whoever a step is assigned to may
+        # decide it, teachers included. Each action checks that itself.
+        "create": None,
+        "my_leave": None,
+        "my_balance": None,
+        "substitutes": None,
+        "to_approve": None,
+        "approve": None,
+        "reject": None,
         "admin_approve": "human_resource.apply_leave.view",
         "stats": "human_resource.apply_leave.view",
         "coverage": "human_resource.apply_leave.view",
         "apply_on_behalf": "human_resource.apply_leave.apply_on_behalf",
         "full_detail": "human_resource.apply_leave.view",
-        "set_substitute": "human_resource.apply_leave.view",
+        "check": None,  # reads only; other staff checked in the action
+        "set_substitute": None,
     }
 
     def _current_staff(self):
@@ -1746,7 +1841,8 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         from .holiday_utils import compute_leave_days_by_year
 
         days_by_year = compute_leave_days_by_year(
-            leave_request.school_id, leave_request.leave_type, leave_request.from_date, leave_request.to_date
+            leave_request.school_id, leave_request.leave_type, leave_request.from_date, leave_request.to_date,
+            leave_request.half_day_type, leave_request.staff,
         )
         academic_year = (
             AcademicYear.objects.filter(school_id=leave_request.school_id, is_current=True).first()
@@ -1788,8 +1884,8 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         who actually performed the bypass — never the other way around.
         Finalizes the request as Approved and deducts the balance, same as
         a normal final approval would."""
-        from .approval_chain import get_policy_for_staff, resolve_l1_approver, resolve_l2_approver, DEFAULT_RESPONSE_WINDOW_DAYS
-        from .holiday_utils import compute_leave_days
+        from .approval_chain import get_policy_for_staff, l2_applies, resolve_l1_approver, resolve_l2_approver, DEFAULT_RESPONSE_WINDOW_DAYS
+        from .holiday_utils import request_days
 
         with transaction.atomic():
             staff = leave_request.staff
@@ -1817,13 +1913,7 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
 
             bypass_or_create(1, lambda: resolve_l1_approver(staff, policy))
 
-            l2_required = False
-            if policy and policy.l2_approver_role and policy.l2_trigger_days:
-                duration = compute_leave_days(
-                    leave_request.school_id, leave_request.leave_type, leave_request.from_date, leave_request.to_date,
-                )
-                l2_required = duration >= policy.l2_trigger_days
-            if 2 in existing_steps or l2_required:
+            if 2 in existing_steps or l2_applies(policy, request_days(leave_request)):
                 bypass_or_create(2, lambda: resolve_l2_approver(staff, policy))
 
             leave_request.status = LeaveRequest.STATUS_APPROVED
@@ -2057,12 +2147,14 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
             if not bypass_reason:
                 raise ValidationError({"approval_note": "A reason is required to bypass the approval chain."})
 
-        serializer = self.get_serializer(data=request.data)
+        if not request.data.get("staff"):
+            raise ValidationError({"staff": "Select the staff member to apply leave for."})
+        serializer = self.get_serializer(
+            data=request.data, context={**self.get_serializer_context(), "on_behalf": True},
+        )
         serializer.is_valid(raise_exception=True)
 
-        staff = serializer.validated_data.get("staff")
-        if not staff:
-            raise ValidationError({"staff": "Select the staff member to apply leave for."})
+        staff = serializer.validated_data["staff"]
         if user.school_id and staff.school_id != user.school_id:
             raise ValidationError({"staff": "Selected staff member does not belong to your school."})
 
@@ -2075,6 +2167,54 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
             start_chain(leave_request)
 
         return Response(self.get_serializer(leave_request).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"], url_path="check")
+    def check(self, request):
+        """What a request would come to before it is filed: the days it uses
+        up, the days beyond the balance, or the rule that stands in its way."""
+        from .approval_chain import planned_approvers
+        from .leave_rules import available_balance, unpaid_days
+        from .holiday_utils import compute_leave_days
+        from .serializers import _plain_number
+
+        user = request.user
+        on_behalf = bool(request.data.get("staff"))
+        if on_behalf and not user_may(request, "human_resource.apply_leave.apply_on_behalf"):
+            raise PermissionDenied("You can only check leave for yourself.")
+        serializer = self.get_serializer(
+            data=request.data, context={**self.get_serializer_context(), "on_behalf": on_behalf},
+        )
+        problem = ""
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as error:
+            problem = next((str(m[0] if isinstance(m, list) else m) for m in error.detail.values()), "")
+
+        def picked(queryset, key):
+            value = str(request.data.get(key) or "")
+            return queryset.filter(school_id=user.school_id, pk=value).first() if value.isdigit() else None
+
+        def picked_date(key):
+            try:
+                return parse_date(str(request.data.get(key) or ""))
+            except ValueError:  # well formed but impossible, such as 2026-02-31
+                return None
+
+        staff = picked(Staff.objects, "staff") if on_behalf else self._current_staff()
+        leave_type = picked(LeaveType.objects, "leave_type")
+        dates = [picked_date("from_date"), picked_date("to_date")]
+        if not (staff and leave_type and all(dates)) or dates[1] < dates[0] or (dates[1] - dates[0]).days > 366:
+            return Response({"days": None, "unpaid_days": 0, "available_days": None, "problem": problem})
+        half = request.data.get("half_day_type") or ""
+        available = available_balance(staff, leave_type, dates[0].year)
+        used = compute_leave_days(staff.school_id, leave_type, *dates, half, staff)
+        return Response({
+            "approvers": planned_approvers(staff, used),
+            "days": _plain_number(used),
+            "unpaid_days": _plain_number(unpaid_days(staff, leave_type, *dates, half)),
+            "available_days": None if available is None else _plain_number(available),
+            "problem": problem,
+        })
 
     @action(detail=True, methods=["get"], url_path="detail")
     def full_detail(self, request, pk=None):
@@ -2148,6 +2288,38 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
             "substitute_staff_name": leave_request.substitute_staff_name,
         })
 
+    @action(detail=False, methods=["get"], url_path="to-approve")
+    def to_approve(self, request):
+        """Requests waiting for the signed-in person's own decision."""
+        waiting = LeaveRequest.objects.filter(
+            school_id=request.user.school_id, status=LeaveRequest.STATUS_PENDING,
+            approval_steps__status=LeaveApprovalStep.STATUS_PENDING, approval_steps__approver=request.user,
+        ).values_list("pk", flat=True)
+        rows = self.get_queryset().filter(pk__in=list(waiting)).order_by("from_date")
+        return Response({"results": self.get_serializer(rows, many=True).data})
+
+    @action(detail=False, methods=["get"], url_path="substitutes")
+    def substitutes(self, request):
+        """Colleagues who could stand in: for the caller's own dates, or for ?request= they may see."""
+        from .substitutes import substitute_options
+
+        wanted = request.query_params.get("request")
+        if wanted:
+            leave_request = self.get_queryset().filter(pk=wanted).first() if wanted.isdigit() else None
+            if not leave_request:
+                raise NotFound("Leave request not found.")
+            staff, start, end = leave_request.staff, leave_request.from_date, leave_request.to_date
+        else:
+            staff = self._current_staff()
+            try:
+                start = parse_date(request.query_params.get("from_date") or "")
+                end = parse_date(request.query_params.get("to_date") or "") or start
+            except ValueError:
+                start = end = None
+            if not staff or not start or end < start:
+                return Response({"results": []})
+        return Response({"results": substitute_options(staff, start, end)})
+
     @action(detail=False, methods=["get"], url_path="my-leave")
     def my_leave(self, request):
         """Self-service: the current user's own submitted leave requests only
@@ -2185,45 +2357,16 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         which is scoped to one existing leave_request's staff rather than
         "whoever is asking" — kept as its own read path so it never needs an
         existing leave request to answer "what's my balance right now"."""
-        from apps.settings.models import LeaveBalance
-        from apps.settings.leave_seed import resolve_entitlements_for_staff
-
         staff = self._current_staff()
         if not staff:
             return Response({"leave_balances": [], "staff_linked": False})
 
-        school_id = staff.school_id
-        year = timezone.localdate().year
-        academic_year = (
-            AcademicYear.objects.filter(school_id=school_id, is_current=True).first()
-            or AcademicYear.objects.filter(school_id=school_id, is_active=True).order_by("-start_date").first()
-        )
-        entitled_days_by_type = resolve_entitlements_for_staff(school_id, academic_year, staff.role_id)
-
-        leave_balances = []
-        for lt in LeaveType.objects.filter(school_id=school_id, is_active=True).order_by("name"):
-            balance = LeaveBalance.objects.filter(staff_id=staff.id, leave_type_id=lt.id, year=year).first()
-            entitled_days = entitled_days_by_type.get(lt.id)
-            if balance and balance.total_days:
-                total_days = float(balance.total_days)
-                used_days = float(balance.used_days)
-                available_days = float(balance.available_days)
-            elif entitled_days is not None:
-                total_days = float(entitled_days)
-                used_days = float(balance.used_days) if balance else 0.0
-                available_days = total_days + (float(balance.carried_forward) if balance else 0.0) - used_days
-            else:
-                total_days = used_days = available_days = None
-            leave_balances.append({
-                "leave_type_id": lt.id,
-                "leave_type_name": lt.name,
-                "is_paid": lt.is_paid,
-                "available_days": available_days,
-                "total_days": total_days,
-                "used_days": used_days,
-            })
-
-        return Response({"leave_balances": leave_balances, "staff_linked": True, "staff_gender": staff.gender})
+        ensure_default_leave_types(staff.school_id)
+        types = LeaveType.objects.filter(school_id=staff.school_id, is_active=True).order_by("name")
+        return Response({
+            "leave_balances": leave_balances_of(staff), "staff_linked": True, "staff_gender": staff.gender,
+            "leave_types": LeaveTypeSerializer(types, many=True, context=self.get_serializer_context()).data,
+        })
 
     @action(detail=True, methods=["post"], url_path="substitute")
     def set_substitute(self, request, pk=None):
@@ -2233,13 +2376,36 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         # against a staff member editing someone else's request), which
         # would silently reassign this request's owner if an HR admin who
         # also has a Staff record used the generic update path instead.
+        from .approval_chain import current_step
+
         leave_request = self.get_object()
-        name = (request.data.get("substitute_staff_name") or "").strip()
-        if len(name) > 150:
-            raise ValidationError({"substitute_staff_name": "Must be 150 characters or fewer."})
-        leave_request.substitute_staff_name = name
-        leave_request.save(update_fields=["substitute_staff_name", "updated_at"])
-        return Response({"substitute_staff_name": leave_request.substitute_staff_name})
+        step = current_step(leave_request)
+        deciding = step is not None and step.approver_id == request.user.id
+        if not deciding and not user_may(request, "human_resource.apply_leave.edit"):
+            raise PermissionDenied("Only the person approving this leave can change the substitute.")
+        before = leave_request.substitute_staff_id
+        if request.data.get("substitute_staff"):
+            serializer = self.get_serializer(
+                leave_request, data={"substitute_staff": request.data["substitute_staff"]}, partial=True,
+            )
+            serializer.is_valid(raise_exception=True)
+            leave_request.substitute_staff = serializer.validated_data["substitute_staff"]
+            leave_request.substitute_staff_name = serializer.validated_data["substitute_staff_name"]
+        else:  # a name typed in, for someone who is not on the staff list
+            name = (request.data.get("substitute_staff_name") or "").strip()
+            if len(name) > 150:
+                raise ValidationError({"substitute_staff_name": "Must be 150 characters or fewer."})
+            if name != leave_request.substitute_staff_name:
+                leave_request.substitute_staff = None
+            leave_request.substitute_staff_name = name
+        leave_request.save(update_fields=["substitute_staff", "substitute_staff_name", "updated_at"])
+        if leave_request.status == LeaveRequest.STATUS_APPROVED and leave_request.substitute_staff_id != before:
+            from apps.communication import events
+            events.substitute_chosen(leave_request)
+        return Response({
+            "substitute_staff": leave_request.substitute_staff_id,
+            "substitute_staff_name": leave_request.substitute_staff_name,
+        })
 
 
 class StaffAttendanceViewSet(SchoolScopedModelViewSet):
@@ -2341,10 +2507,18 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
             leave=Count("id", filter=Q(attendance_type="L")),
             half_day=Count("id", filter=Q(attendance_type="F")),
             holiday=Count("id", filter=Q(attendance_type="H")),
-            late_arrivals=Count("id", filter=Q(arrival_time__isnull=False)),
             marked=Count("id"),
         )
         present = counts.get("present", 0)
+
+        from .attendance_policy import PolicyLookup
+
+        policies = PolicyLookup(request.user.school_id)
+        late_arrivals = sum(
+            policies.is_late(role_id, arrival)
+            for role_id, arrival in records.filter(attendance_type__in=["P", "F"], arrival_time__isnull=False)
+            .values_list("staff__role_id", "arrival_time")
+        )
 
         return Response({
             "total_staff": total_staff,
@@ -2353,7 +2527,7 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
             "leave": counts.get("leave", 0),
             "half_day": counts.get("half_day", 0),
             "holiday": counts.get("holiday", 0),
-            "late_arrivals": counts.get("late_arrivals", 0),
+            "late_arrivals": late_arrivals,
             "marked": counts.get("marked", 0),
             "present_pct": round((present / total_staff) * 100) if total_staff else 0,
         })
@@ -2404,6 +2578,7 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
             columns=columns,
             filename=f"staff_attendance_{date_str}",
             title=f"Staff Attendance ({date_str})",
+            school=request.user.school,
         )
 
     @action(detail=False, methods=["get"], url_path="monthly-report")
@@ -2712,8 +2887,6 @@ class OffboardingViewSet(SchoolScopedModelViewSet):
 # Staff Onboarding Wizard — Temporary Document Endpoints
 # ─────────────────────────────────────────────────────────────────────────────
 
-_ALLOWED_CONTENT_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/jpg"}
-_MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 class StaffOnboardDocumentListView(APIView):
@@ -2762,20 +2935,9 @@ class StaffOnboardDocumentUploadView(APIView):
         if not doc_label:
             doc_label = doc_key.replace("_", " ").title()
 
-        # Validate file size
-        if file.size > _MAX_UPLOAD_BYTES:
-            return Response(
-                {"success": False, "message": "File size must be 5 MB or less."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Validate content type
-        content_type = file.content_type or ""
-        if content_type not in _ALLOWED_CONTENT_TYPES:
-            return Response(
-                {"success": False, "message": "Only PDF, JPEG, and PNG files are allowed."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        if problem := upload_problem(file):
+            return Response({"success": False, "message": problem}, status=status.HTTP_400_BAD_REQUEST)
+        content_type = file.content_type
 
         school = getattr(request.user, "school", None)
 
@@ -2806,7 +2968,12 @@ class StaffOnboardDocumentUploadView(APIView):
             content_type=content_type,
         )
         serializer = StaffOnboardDocumentSerializer(doc)
-        return Response({"success": True, "data": serializer.data}, status=status.HTTP_201_CREATED)
+        data = serializer.data
+        if related_staff and doc_key == StaffDocument.DOCUMENT_SIGNED_ONBOARDING_FORM:
+            # The form comes back signed after the person has joined, so it is
+            # filed at once instead of waiting for the whole form to be saved.
+            copy_onboard_documents(related_staff, request.user, related_staff.id, doc_key=doc_key)
+        return Response({"success": True, "data": data}, status=status.HTTP_201_CREATED)
 
 
 class StaffOnboardDocumentPreviewView(APIView):
@@ -2996,33 +3163,10 @@ class StaffOnboardDraftDeleteView(APIView):
 # ── Blank onboarding form PDF ─────────────────────────────────────────────────
 
 def _school_header_flowables(school, inner_w):
-    """Builds the school-branding block shown above the form title, pulled
-    from Settings > Document Branding — the same central source every other
-    print/PDF feature in the app uses (see apps.settings.branding). Returns
-    [] if the header image can't be built for any reason, so PDF generation
-    never fails just because branding couldn't be rendered."""
-    if school is None:
-        return []
+    """The school header (Settings > Document Branding) above the form title."""
+    from apps.settings.branding import reportlab_header
 
-    from io import BytesIO
-
-    from reportlab.lib import colors
-    from reportlab.lib.units import mm
-    from reportlab.platypus import HRFlowable, Image, Spacer
-
-    try:
-        from apps.settings.branding import get_header_image_bytes
-        img_bytes = get_header_image_bytes(school)
-        # Bounded to a header-height strip regardless of the source image's
-        # aspect ratio — a wide generated header fills the width; an
-        # uploaded full-page letterhead shrinks to fit instead of
-        # dominating the page.
-        header_img = Image(BytesIO(img_bytes), width=inner_w, height=25 * mm, kind="proportional")
-    except Exception:
-        return []
-
-    BORDER = colors.HexColor("#E8E8F0")
-    return [header_img, Spacer(1, 6), HRFlowable(width=inner_w, thickness=0.75, color=BORDER), Spacer(1, 6)]
+    return reportlab_header(school, inner_w)
 
 
 class StaffOnboardBlankFormView(APIView):
@@ -3089,13 +3233,16 @@ class StaffOnboardBlankFormView(APIView):
         L_MARGIN = R_MARGIN = 18 * mm
         INNER_W = PAGE_W - L_MARGIN - R_MARGIN
 
-        title_style  = ParagraphStyle("FormTitle",  fontName="Helvetica-Bold",   fontSize=16, textColor=INK,   spaceAfter=2)
+        title_style  = ParagraphStyle("FormTitle",  fontName="Helvetica-Bold",   fontSize=16, leading=20, textColor=INK, spaceAfter=2)
         sub_style    = ParagraphStyle("FormSub",    fontName="Helvetica",         fontSize=8,  textColor=MUTED,  spaceAfter=6)
         section_style= ParagraphStyle("Section",    fontName="Helvetica-Bold",   fontSize=9,  textColor=BRAND,  spaceBefore=10, spaceAfter=4)
         label_style  = ParagraphStyle("Label",      fontName="Helvetica-Bold",   fontSize=7.5,textColor=INK)
         hint_style   = ParagraphStyle("Hint",       fontName="Helvetica-Oblique",fontSize=6.5,textColor=MUTED)
         note_style   = ParagraphStyle("Note",       fontName="Helvetica",         fontSize=7,  textColor=MUTED, spaceAfter=2)
         footer_style = ParagraphStyle("Footer",     fontName="Helvetica",         fontSize=6.5,textColor=MUTED, alignment=1)
+
+        # The built-in PDF fonts have no empty-box character.
+        CHECKBOX = "[&nbsp;&nbsp;&nbsp;] "
 
         # ── Helpers ────────────────────────────────────────────────────────
         def _line(label: str, required: bool = False, hint: str = "") -> list:
@@ -3115,9 +3262,9 @@ class StaffOnboardBlankFormView(APIView):
                 result.append(Paragraph(hint, hint_style))
             return result
 
-        def _two_col(*pairs) -> list:
+        def _two_col(*pairs, width=INNER_W) -> list:
             """Lays out up to 4 label/required pairs in two side-by-side columns."""
-            col = INNER_W / 2 - 3 * mm
+            col = width / 2 - 3 * mm
             rows = []
             it = iter(pairs)
             for left in it:
@@ -3171,7 +3318,7 @@ class StaffOnboardBlankFormView(APIView):
 
         def _checkbox_list(items: list[str], cols: int = 2) -> Table:
             """Renders a grid of checkboxes."""
-            symbol = "☐  "
+            symbol = CHECKBOX
             rows = []
             row = []
             for i, item in enumerate(items):
@@ -3216,7 +3363,7 @@ class StaffOnboardBlankFormView(APIView):
             header_data = [[
                 Paragraph("<b>STAFF ONBOARDING FORM</b>", title_style),
                 Paragraph(
-                    f'<font color="#94A3B8">{(school.name if school else "") or "Eskoolia School Management"} · {copy_label}</font>',
+                    f'<font color="#94A3B8">{copy_label}</font>',
                     ParagraphStyle("HR", fontName="Helvetica", fontSize=7.5, textColor=MUTED, alignment=2)
                 ),
             ]]
@@ -3248,8 +3395,9 @@ class StaffOnboardBlankFormView(APIView):
             id_items = _two_col(
                 ("Staff Code", True), ("Biometric / RFID Code", False),
                 ("Status", True),     ("Date of Form", False),
+                width=INNER_W - 30*mm,
             )
-            id_col = Table([[item] for item in id_items], colWidths=[INNER_W - 28*mm])
+            id_col = Table([[item] for item in id_items], colWidths=[INNER_W - 30*mm])
             id_col.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
 
             top_row = Table([[id_col, ""]], colWidths=[INNER_W - 32*mm, 32*mm], rowHeights=[32*mm])
@@ -3316,7 +3464,7 @@ class StaffOnboardBlankFormView(APIView):
                 ("City", True), ("State / District", True), ("Pin Code", True),
             )
             story += _line("Country", required=True)
-            story.append(Paragraph("☐  Permanent address same as current address", note_style))
+            story.append(Paragraph(f"{CHECKBOX}Permanent address same as current address", note_style))
             story.append(Spacer(1, 4))
             story.append(Paragraph("Permanent Address (if different)", label_style))
             story += _line("Address Line 1")
@@ -3380,7 +3528,7 @@ class StaffOnboardBlankFormView(APIView):
                 ("Bank Name", False),          ("Branch Name", False),
                 ("Account Holder Name", False),("Account Number", False),
                 ("IFSC Code", False),          ("Bank-linked Mobile No.", False),
-                ("Basic Salary (₹)", False),   ("", False),
+                ("Basic Salary (Rs.)", False),   ("", False),
             )
 
             # ─── Section 10: Documents Submitted ─────────────────────────
@@ -3406,8 +3554,12 @@ class StaffOnboardBlankFormView(APIView):
             # ─── Declaration ──────────────────────────────────────────────
             story += _section("Declaration")
             story.append(Paragraph(
-                "I hereby declare that the information furnished above is true and correct to the best of my knowledge and belief. "
-                "I understand that any false or misleading information may result in disqualification / termination of service.",
+                declaration_text(
+                    school, "staff_onboarding",
+                    "I hereby declare that the information furnished above is true and correct to the best of my knowledge and belief. "
+                    "I understand that any false or misleading information may result in disqualification / termination of service.",
+                    staffName="the undersigned",
+                ),
                 note_style,
             ))
             story.append(Spacer(1, 14))
@@ -3436,7 +3588,8 @@ class StaffOnboardBlankFormView(APIView):
             story.append(Spacer(1, 8))
             story.append(HRFlowable(width=INNER_W, thickness=0.4, color=BORDER))
             story.append(Paragraph(
-                "Eskoolia School Management System · Confidential · For internal HR use only",
+                f"{escape(school.name)} · Confidential · For internal HR use only" if school
+                else "Confidential · For internal HR use only",
                 footer_style,
             ))
 
@@ -3515,11 +3668,15 @@ class StaffOnboardFilledFormView(APIView):
 
         # Sanitise: all values to strings, strip control characters
         def _s(key: str, default: str = "") -> str:
-            """Return form_data[key] as a safe stripped string."""
+            """form_data[key] as text for the PDF: characters like & and < made
+            safe for its markup, dates the way people write them."""
             v = form_data.get(key, default)
             if v is None:
                 return default
-            return str(v).strip()
+            text = str(v).strip()
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+                text = "-".join(reversed(text.split("-")))
+            return escape(text)
 
         # ── Build PDF ──────────────────────────────────────────────────────
         try:
@@ -3548,7 +3705,7 @@ class StaffOnboardFilledFormView(APIView):
         L_MARGIN = R_MARGIN = 18 * mm
         INNER_W = PAGE_W - L_MARGIN - R_MARGIN
 
-        title_style   = ParagraphStyle("FT",  fontName="Helvetica-Bold",   fontSize=15, textColor=INK,   spaceAfter=2)
+        title_style   = ParagraphStyle("FT",  fontName="Helvetica-Bold",   fontSize=15, leading=18, textColor=INK, spaceAfter=2)
         section_style = ParagraphStyle("SEC", fontName="Helvetica-Bold",   fontSize=8.5,textColor=BRAND,  spaceBefore=8, spaceAfter=3)
         label_style   = ParagraphStyle("LBL", fontName="Helvetica-Bold",   fontSize=7,  textColor=MUTED)
         value_style   = ParagraphStyle("VAL", fontName="Helvetica",         fontSize=8,  textColor=INK)
@@ -3577,9 +3734,9 @@ class StaffOnboardFilledFormView(APIView):
             ]))
             return t
 
-        def _two_fields(pairs: list[tuple[str, str]]) -> list:
+        def _two_fields(pairs: list[tuple[str, str]], width=INNER_W) -> list:
             """Two label+value pairs side by side."""
-            col = (INNER_W / 2) - 2 * mm
+            col = (width / 2) - 2 * mm
             rows = []
             it = iter(pairs)
             for left in it:
@@ -3668,7 +3825,7 @@ class StaffOnboardFilledFormView(APIView):
             ("Status", status_val),
             ("Date of Form", _s("joining_date")),
         ]
-        id_rows = _two_fields(id_pairs)
+        id_rows = _two_fields(id_pairs, width=INNER_W - 30*mm)
         id_col = Table([[r] for r in id_rows], colWidths=[INNER_W - 30*mm])
         id_col.setStyle(TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -3797,13 +3954,17 @@ class StaffOnboardFilledFormView(APIView):
             ("Bank Name",          _s("bank_name")),         ("Branch", _s("bank_branch")),
             ("Account Holder",     _s("bank_account_name")), ("Account Number", _s("bank_account_no")),
             ("IFSC Code",          _s("ifsc_code")),         ("Bank Mobile", _s("bank_mobile")),
-            ("Basic Salary (₹)",   _s("basic_salary_input")),("Salary Mode", _s("salary_mode")),
+            ("Basic Salary (Rs.)", _s("basic_salary_input")),("Salary Mode", _s("salary_mode")),
         ])
 
         # ─── Declaration / Signatures ─────────────────────────────────────
         story += _section("Declaration")
         story.append(Paragraph(
-            "I hereby declare that the information furnished above is true and correct to the best of my knowledge and belief.",
+            declaration_text(
+                school, "staff_onboarding",
+                "I hereby declare that the information furnished above is true and correct to the best of my knowledge and belief.",
+                staffName=unescape(staff_name),
+            ),
             ParagraphStyle("NOTE2", fontName="Helvetica", fontSize=7, textColor=MUTED, spaceAfter=2),
         ))
         story.append(Spacer(1, 12))
@@ -3829,8 +3990,8 @@ class StaffOnboardFilledFormView(APIView):
         story.append(Spacer(1, 8))
         story.append(HRFlowable(width=INNER_W, thickness=0.4, color=BORDER))
         story.append(Paragraph(
-            f"Eskoolia School Management System · Confidential · "
-            f"Generated for {staff_name} · For internal HR use only",
+            (f"{escape(school.name)} · " if school else "")
+            + f"Confidential · Generated for {staff_name} · For internal HR use only",
             footer_style,
         ))
 
@@ -3843,7 +4004,7 @@ class StaffOnboardFilledFormView(APIView):
             rightMargin=R_MARGIN,
             topMargin=14 * mm,
             bottomMargin=12 * mm,
-            title=f"Staff Onboarding – {staff_name}",
+            title=f"Staff Onboarding – {unescape(staff_name)}",
             author="Eskoolia HR",
         )
         doc.build(story)
@@ -3851,7 +4012,7 @@ class StaffOnboardFilledFormView(APIView):
         pdf_bytes = buf.getvalue()
 
         from django.http import HttpResponse as DjResponse
-        safe_name = staff_name.replace(" ", "_").replace("/", "-")[:40]
+        safe_name = re.sub(r"[^\w.-]+", "_", unescape(staff_name))[:40]
         filename = f"onboarding-{safe_name}.pdf"
 
         response = DjResponse(pdf_bytes, content_type="application/pdf")

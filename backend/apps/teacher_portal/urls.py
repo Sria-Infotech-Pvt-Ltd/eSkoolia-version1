@@ -1,4 +1,5 @@
 from django.urls import path
+from .grievances import TeacherGrievancesView
 from .library_views import (
     LibraryBookRequestsView,
     LibraryBookSearchView,
@@ -27,6 +28,9 @@ from .views import (
     LessonPlanDetailView,
     LessonTopicListView,
     TeacherNoticesView,
+    TeacherAbsencesView,
+    TeacherClassUpdateDeleteView,
+    TeacherClassUpdatesView,
     TeacherMessagesView,
     StudentResultsView,
     # Sprint 8 — Marks Entry
@@ -68,6 +72,9 @@ urlpatterns = [
     # Sprint 7 — Notices & Messages
     path("notices/",                     TeacherNoticesView.as_view(),          name="teacher-notices"),
     path("messages/",                    TeacherMessagesView.as_view(),         name="teacher-messages"),
+    path("absences/",                    TeacherAbsencesView.as_view(),         name="teacher-absences"),
+    path("updates/",                     TeacherClassUpdatesView.as_view(),     name="teacher-class-updates"),
+    path("updates/<int:pk>/",            TeacherClassUpdateDeleteView.as_view(), name="teacher-class-update-delete"),
     # Sprint 8 — Marks Entry
     path("exam-marks/",                  TeacherExamListView.as_view(),         name="teacher-exam-marks-list"),
     path("exam-marks/students/",         TeacherExamStudentsView.as_view(),     name="teacher-exam-marks-students"),
@@ -79,6 +86,7 @@ urlpatterns = [
     # Library
     path("library/overview/",                                   LibraryOverviewView.as_view(),     name="teacher-library-overview"),
     path("library/my-class/",                                   LibraryMyClassView.as_view(),      name="teacher-library-my-class"),
+    path("grievances/", TeacherGrievancesView.as_view(), name="teacher-grievances"),
     path("library/my-class/loans/<int:issue_id>/remind/",       LibraryRemindView.as_view(),       name="teacher-library-remind"),
     path("library/my-books/",                                   LibraryMyBooksView.as_view(),      name="teacher-library-my-books"),
     path("library/my-books/loans/<int:issue_id>/renew/",        LibraryRenewView.as_view(),        name="teacher-library-renew"),

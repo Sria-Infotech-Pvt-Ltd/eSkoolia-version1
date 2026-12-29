@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { toLocalISODate } from '@/lib/local-date';
 import { inspireHubStore } from './inspireHubStore';
 
 /**
@@ -112,7 +113,7 @@ export default function CompetitionForm({ schoolId, value, onSaved, houses, stud
   const HOUSES = (houses && houses.length >= 2) ? houses : DEFAULT_HOUSES;
   const [form, setForm] = useState(
     value || {
-      name: '', date: new Date().toISOString().slice(0, 10),
+      name: '', date: toLocalISODate(),
       level: 'intra_school', comp_type: 'academic',
       sport_type: '',
       location: '', opponent: '', notes: '',

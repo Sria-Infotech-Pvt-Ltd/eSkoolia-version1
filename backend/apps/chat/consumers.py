@@ -45,7 +45,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
     def _get_user_from_token(self, token):
         try:
             # Import inside the method to avoid AppRegistryNotReady error
-            from rest_framework_simplejwt.authentication import JWTAuthentication
+            from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
             from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
             
             authenticator = JWTAuthentication()

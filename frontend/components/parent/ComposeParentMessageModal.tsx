@@ -28,7 +28,7 @@ const inputStyle: React.CSSProperties = {
 };
 
 export default function ComposeParentMessageModal({ childId, replyTo, onClose, onSent }: Props) {
-  const [teachers, setTeachers] = useState<ChildTeacherItem[]>([]);
+  const [teachers, setTeachers] = useState<ChildTeacherItem[] | null>(null);
   const [recipientId, setRecipientId] = useState<number | "">(replyTo?.recipientId ?? "");
   const [subject, setSubject] = useState(replyTo ? `Re: ${replyTo.subject}` : "");
   const [body, setBody] = useState("");
@@ -37,7 +37,11 @@ export default function ComposeParentMessageModal({ childId, replyTo, onClose, o
 
   useEffect(() => {
     if (replyTo) return;
-    fetchChildTeachers(childId).then(setTeachers).catch(() => setTeachers([]));
+    fetchChildTeachers(childId).then((all) => {
+      setTeachers(all);
+      const own = all.find((t) => t.role === "Class Teacher");
+      if (own) setRecipientId((chosen) => chosen || own.id);
+    }).catch(() => setTeachers([]));
   }, [childId, replyTo]);
 
   async function handleSend(e: React.FormEvent) {
@@ -91,8 +95,8 @@ export default function ComposeParentMessageModal({ childId, replyTo, onClose, o
                 Message which teacher?
               </label>
               <select style={inputStyle} value={recipientId} onChange={(e) => setRecipientId(e.target.value ? Number(e.target.value) : "")}>
-                <option value="">{teachers.length === 0 ? "Loading teachers…" : "Choose a teacher"}</option>
-                {teachers.map((t) => <option key={t.id} value={t.id}>{t.name} — {t.role}</option>)}
+                <option value="">{!teachers ? "Loading teachers…" : teachers.length ? "Choose a teacher" : "No teacher is assigned to this class yet"}</option>
+                {(teachers ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} — {t.role}</option>)}
               </select>
             </div>
           )}

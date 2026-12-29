@@ -3,11 +3,12 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from apps.attendance.rates import attended_percent
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import Coalesce
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from .permissions import IsStudentPortalUser
 
@@ -49,13 +50,14 @@ class StudentMeView(APIView):
                 present=Count("id", filter=Q(attendance_type="P")),
                 late=Count("id", filter=Q(attendance_type="L")),
                 absent=Count("id", filter=Q(attendance_type="A")),
+                half_day=Count("id", filter=Q(attendance_type="F")),
                 total=Count("id", filter=~Q(attendance_type="H")),
             )
             present = int(agg.get("present") or 0)
             late = int(agg.get("late") or 0)
             absent = int(agg.get("absent") or 0)
             total = int(agg.get("total") or 0)
-            pct = round(((present + late) / total) * 100, 1) if total > 0 else None
+            pct = attended_percent(**agg)
             attendance = {
                 "present": present,
                 "late": late,
@@ -120,7 +122,7 @@ class StudentAttendanceView(APIView):
         total = int(summary.get("total") or 0)
         present = int(summary.get("present") or 0)
         late = int(summary.get("late") or 0)
-        pct = round(((present + late) / total) * 100, 1) if total > 0 else None
+        pct = attended_percent(**summary)
 
         recent_records = [
             {
@@ -334,7 +336,7 @@ class StudentFeesView(APIView):
             .order_by("due_date", "id")
         )
 
-        assignments = list(assignments_qs[:120])
+        assignments = list(assignments_qs)
         assignment_ids = [row.id for row in assignments]
         posted_payments_by_assignment = {}
         if assignment_ids:

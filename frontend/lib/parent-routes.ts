@@ -1,7 +1,5 @@
 import {
-  LayoutGrid, Users, CalendarDays, CreditCard, Bell, GraduationCap,
-  BookOpen, FileText, Star, Leaf, Shield, MessageCircle, Trophy,
-  Bus, Activity, User,
+  LayoutGrid, CalendarDays, CreditCard, Bell, GraduationCap, BookOpen, FileText, Star, Shield, MessageCircle, Trophy, Activity, User,
 } from "lucide-react";
 import type { ModuleRoute } from "@/lib/routes";
 
@@ -39,6 +37,7 @@ export const PARENT_MODULES: ModuleRoute[] = [
     permission: "academics",
     sub: [
       { label: "Timetable",  path: "/parent/timetable", icon: CalendarDays },
+      { label: "Calendar",   path: "/parent/calendar",  icon: CalendarDays },
       { label: "Syllabus",   path: "/parent/syllabus",  icon: BookOpen     },
       { label: "Homework",   path: "/parent/homework",  icon: FileText     },
       { label: "Grades",     path: "/parent/results",   icon: Star         },
@@ -55,10 +54,8 @@ export const PARENT_MODULES: ModuleRoute[] = [
     ic: "#0d7a55",
     permission: "attendance",
     sub: [
-      { label: "Daily Log",    path: "/parent/attendance", icon: CalendarDays },
-      { label: "Apply Leave",  path: "/parent/attendance", icon: Leaf         },
-      { label: "Calendar",     path: "/parent/attendance", icon: CalendarDays },
-      { label: "Holidays",     path: "/parent/attendance", icon: Shield       },
+      { label: "Daily Log & Report Absence", path: "/parent/attendance", icon: CalendarDays },
+      { label: "Holidays",     path: "/parent/calendar",   icon: Shield       },
     ],
   },
   {
@@ -71,7 +68,6 @@ export const PARENT_MODULES: ModuleRoute[] = [
     permission: "fees",
     sub: [
       { label: "Fee Summary",  path: "/parent/fees", icon: CreditCard },
-      { label: "Receipts",     path: "/parent/fees", icon: FileText   },
     ],
   },
   {
@@ -84,9 +80,8 @@ export const PARENT_MODULES: ModuleRoute[] = [
     // Always visible — communication is a core parent feature
     sub: [
       { label: "Notices",      path: "/parent/notices",  icon: Bell          },
+      { label: "Class Updates", path: "/parent/updates", icon: GraduationCap },
       { label: "Messages",     path: "/parent/messages", icon: MessageCircle },
-      { label: "PTMs",         path: "/parent/notices",  icon: Users         },
-      { label: "Permissions",  path: "/parent/notices",  icon: FileText      },
     ],
   },
   {
@@ -113,7 +108,6 @@ export const PARENT_MODULES: ModuleRoute[] = [
     sub: [
       { label: "Behaviour",      path: "/parent/behaviour", icon: Star     },
       { label: "Health Log",     path: "/parent/health",    icon: Activity },
-      { label: "Sports & Clubs", path: "/parent/children",  icon: Trophy   },
     ],
   },
   {
@@ -127,19 +121,7 @@ export const PARENT_MODULES: ModuleRoute[] = [
     // data, self-scoped server-side via Guardian.user.
     sub: [],
   },
-  {
-    id: "parent-transport",
-    name: "Transport",
-    path: "/parent/home",
-    icon: Bus,
-    bg: "#FCE6F0",
-    ic: "#992558",
-    permission: "transport",
-    sub: [
-      { label: "Bus Tracking", path: "/parent/home",     icon: Bus   },
-      { label: "Pickup Auth",  path: "/parent/children", icon: Users },
-    ],
-  },
+  // Transport comes back here when parents get a bus page; its links only led to Home and Children.
 ];
 
 // getVisibleParentModules() was removed — use useVisibleModules() from

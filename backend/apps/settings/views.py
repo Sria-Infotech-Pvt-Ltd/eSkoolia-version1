@@ -1,6 +1,7 @@
 import os
 from decimal import Decimal
 
+from apps.access_control.permission_classes import user_may
 from django.conf import settings as django_settings
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status, viewsets
@@ -11,12 +12,19 @@ from rest_framework.response import Response
 
 from django.http import HttpResponse
 
-from apps.core.models import Holiday
+from apps.communication.sms import companies
+from apps.core.models import AcademicYear, Holiday
 from apps.hr.models import LeaveType
 from apps.tenancy.models import School, SchoolTenant
 
 from .audit import log_settings_action
-from .branding import get_header_image_bytes, normalize_image_to_png, rasterize_pdf_first_page
+from .branding import (
+    crop_letterhead,
+    get_header_image_bytes,
+    normalize_image_to_png,
+    rasterize_pdf_first_page,
+    school_identity,
+)
 from .carry_forward import compute_carry_forward, run_carry_forward
 from .leave_seed import ensure_default_leave_types
 from .models import (
@@ -25,6 +33,7 @@ from .models import (
     LeaveBalance,
     SchoolAttendancePolicy,
     SchoolPolicyDocument,
+    SchoolSMSSettings,
     SchoolSMTPSettings,
     SettingsAuditLog,
     StaffHolidayExclusion,
@@ -37,6 +46,7 @@ from .serializers import (
     SchoolAttendancePolicySerializer,
     SchoolInfoSerializer,
     SchoolPolicyDocumentSerializer,
+    SchoolSMSSettingsSerializer,
     SchoolSMTPSettingsSerializer,
     SettingsAuditLogSerializer,
     StaffHolidayExclusionSerializer,
@@ -67,7 +77,7 @@ class SchoolScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):
@@ -94,9 +104,7 @@ class SchoolInfoView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         user = self.request.user
-        if not user.is_superuser and not (
-            hasattr(user, "has_permission_code") and user.has_permission_code("settings.school_info.view")
-        ):
+        if not user.is_superuser and not user_may(self.request, "settings.school_info.view"):
             raise PermissionDenied("You do not have permission to view school info.")
         if not user.school_id:
             raise ValidationError({"school": ["Your account is not linked to a school."]})
@@ -140,9 +148,7 @@ class SchoolInfoLogoUploadView(generics.GenericAPIView):
 
     def post(self, request):
         user = request.user
-        if not user.is_superuser and not (
-            hasattr(user, "has_permission_code") and user.has_permission_code("settings.school_info.view")
-        ):
+        if not user.is_superuser and not user_may(request, "settings.school_info.view"):
             raise PermissionDenied("You do not have permission to edit school info.")
         if not user.school_id:
             raise ValidationError({"school": ["Your account is not linked to a school."]})
@@ -178,10 +184,11 @@ class SchoolInfoLogoUploadView(generics.GenericAPIView):
         return Response(self.get_serializer(tenant).data, status=status.HTTP_201_CREATED)
 
 
-def _require_document_branding_access(user):
+def _require_document_branding_access(request):
+    user = request.user
     if user.is_superuser:
         return
-    if not (hasattr(user, "has_permission_code") and user.has_permission_code("settings.document_branding.view")):
+    if not user_may(request, "settings.document_branding.view"):
         raise PermissionDenied("You do not have permission to manage document branding.")
     if not user.school_id:
         raise ValidationError({"school": ["Your account is not linked to a school."]})
@@ -199,7 +206,7 @@ class DocumentBrandingSettingsView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         user = self.request.user
-        _require_document_branding_access(user)
+        _require_document_branding_access(self.request)
         branding, _created = DocumentBrandingSettings.objects.get_or_create(school_id=user.school_id)
         return branding
 
@@ -225,7 +232,7 @@ class DocumentBrandingUploadLetterheadView(generics.GenericAPIView):
     MAX_FILE_SIZE = 5 * 1024 * 1024  # 5MB, matches the existing school-logo upload limit
 
     def post(self, request):
-        _require_document_branding_access(request.user)
+        _require_document_branding_access(request)
 
         uploaded = request.FILES.get("file")
         if uploaded is None:
@@ -243,8 +250,9 @@ class DocumentBrandingUploadLetterheadView(generics.GenericAPIView):
                 rendered_png = rasterize_pdf_first_page(raw_bytes)
             else:
                 rendered_png = normalize_image_to_png(raw_bytes)
+            rendered_png = crop_letterhead(rendered_png)
         except Exception:
-            raise ValidationError({"file": ["Could not read this file — it may be corrupted or an unsupported format."]})
+            raise ValidationError({"file": ["Could not read this file — it may be blank, damaged or an unsupported format."]})
 
         from django.core.files.base import ContentFile
 
@@ -283,6 +291,38 @@ class DocumentBrandingHeaderImageView(generics.GenericAPIView):
         return HttpResponse(png_bytes, content_type="image/png")
 
 
+class DocumentBrandingPrintInfoView(generics.GenericAPIView):
+    """GET what a printed document needs besides the header image: the school's
+    details, its current academic year and the declaration texts.
+
+    Open to every signed-in user of the school, like the header image: the
+    accountant printing a receipt or HR printing a joining form has no access
+    to Settings > Document Branding, but their paper must still carry it."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        school = request.user.school
+        if school is None:
+            raise ValidationError({"school": ["Your account is not linked to a school."]})
+        identity = school_identity(school)
+        identity.pop("logo_url")
+        branding = DocumentBrandingSettings.objects.filter(school=school).first() or DocumentBrandingSettings()
+        prefix = "declaration_"
+        year = (
+            AcademicYear.objects.filter(school=school, is_current=True).first()
+            or AcademicYear.objects.filter(school=school, is_active=True).order_by("-start_date").first()
+        )
+        return Response({
+            "school": identity,
+            "academic_year": year.name if year else "",
+            "declarations": {
+                f.name[len(prefix):]: getattr(branding, f.name)
+                for f in DocumentBrandingSettings._meta.fields if f.name.startswith(prefix)
+            },
+        })
+
+
 class DocumentBrandingPreviewView(generics.GenericAPIView):
     """POST unsaved branding params → PNG preview. Never touches the DB.
     Only the style/layout fields are accepted; school identity (name, logo,
@@ -299,7 +339,7 @@ class DocumentBrandingPreviewView(generics.GenericAPIView):
     }
 
     def post(self, request):
-        _require_document_branding_access(request.user)
+        _require_document_branding_access(request)
         if not request.user.school_id:
             raise ValidationError({"school": ["Your account is not linked to a school."]})
 
@@ -403,14 +443,16 @@ class LeaveBalanceViewSet(SchoolScopedModelViewSet):
         correction — separate from the carry-forward engine's own writes."""
         instance = self.get_object()
         try:
-            delta = float(request.data.get("delta_days"))
-        except (TypeError, ValueError):
+            delta = Decimal(str(request.data.get("delta_days")))
+            if not delta.is_finite():
+                raise ValueError
+        except (ArithmeticError, ValueError):
             raise ValidationError({"delta_days": ["A numeric delta_days is required."]})
         instance.total_days = instance.total_days + delta
         instance.save(update_fields=["total_days", "updated_at"])
         log_settings_action(
             self.request, "leave_balance.adjust", object_type="LeaveBalance", object_id=instance.pk,
-            changes={"delta_days": delta, "reason": request.data.get("reason", "")},
+            changes={"delta_days": str(delta), "reason": request.data.get("reason", "")},
         )
         return Response(self.get_serializer(instance).data)
 
@@ -419,9 +461,7 @@ class LeaveCarryForwardYearsView(generics.GenericAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        if not request.user.is_superuser and not (
-            hasattr(request.user, "has_permission_code") and request.user.has_permission_code("settings.leave_policy.view")
-        ):
+        if not request.user.is_superuser and not user_may(request, "settings.leave_policy.view"):
             raise PermissionDenied("You do not have permission to view leave data.")
         years = list(
             LeaveBalance.objects.filter(school_id=request.user.school_id)
@@ -432,20 +472,24 @@ class LeaveCarryForwardYearsView(generics.GenericAPIView):
         return Response({"years": years})
 
 
+def _carry_forward_years(request):
+    try:
+        from_year, to_year = int(request.data.get("from_year")), int(request.data.get("to_year"))
+    except (TypeError, ValueError):
+        raise ValidationError({"non_field_errors": ["Choose the year to carry from and the year to carry to."]})
+    if to_year != from_year + 1 or not 2000 <= from_year <= 2100:
+        raise ValidationError({"non_field_errors": ["Leave can only be carried into the very next year, such as 2026 to 2027."]})
+    return from_year, to_year
+
+
 class LeaveCarryForwardPreviewView(generics.GenericAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
         user = request.user
-        if not user.is_superuser and not (
-            hasattr(user, "has_permission_code") and user.has_permission_code("settings.leave_policy.view")
-        ):
+        if not user.is_superuser and not user_may(request, "settings.leave_policy.view"):
             raise PermissionDenied("You do not have permission to run carry-forward.")
-        try:
-            from_year = int(request.data.get("from_year"))
-            to_year = int(request.data.get("to_year"))
-        except (TypeError, ValueError):
-            raise ValidationError({"non_field_errors": ["from_year and to_year are required."]})
+        from_year, to_year = _carry_forward_years(request)
         rows = compute_carry_forward(user.school_id, from_year, to_year)
         return Response({"from_year": from_year, "to_year": to_year, "rows": rows})
 
@@ -455,15 +499,9 @@ class LeaveCarryForwardRunView(generics.GenericAPIView):
 
     def post(self, request):
         user = request.user
-        if not user.is_superuser and not (
-            hasattr(user, "has_permission_code") and user.has_permission_code("settings.leave_policy.view")
-        ):
+        if not user.is_superuser and not user_may(request, "settings.leave_policy.view"):
             raise PermissionDenied("You do not have permission to run carry-forward.")
-        try:
-            from_year = int(request.data.get("from_year"))
-            to_year = int(request.data.get("to_year"))
-        except (TypeError, ValueError):
-            raise ValidationError({"non_field_errors": ["from_year and to_year are required."]})
+        from_year, to_year = _carry_forward_years(request)
         log = run_carry_forward(user.school_id, from_year, to_year, user)
         log_settings_action(
             request, "leave_carry_forward.run", object_type="CarryForwardLog", object_id=log.pk,
@@ -480,9 +518,7 @@ class LeaveCarryForwardHistoryView(generics.ListAPIView):
         user = self.request.user
         if not user.school_id:
             return CarryForwardLog.objects.none()
-        if not user.is_superuser and not (
-            hasattr(user, "has_permission_code") and user.has_permission_code("settings.leave_policy.view")
-        ):
+        if not user.is_superuser and not user_may(self.request, "settings.leave_policy.view"):
             raise PermissionDenied("You do not have permission to view carry-forward history.")
         return CarryForwardLog.objects.filter(school_id=user.school_id)
 
@@ -501,9 +537,7 @@ class LeaveOpeningBalanceImportView(generics.GenericAPIView):
         from apps.hr.models import Staff
 
         user = request.user
-        if not user.is_superuser and not (
-            hasattr(user, "has_permission_code") and user.has_permission_code("settings.leave_policy.view")
-        ):
+        if not user.is_superuser and not user_may(request, "settings.leave_policy.view"):
             raise PermissionDenied("You do not have permission to import leave balances.")
 
         upload = request.FILES.get("file")
@@ -602,6 +636,8 @@ class SchoolSMTPSettingsViewSet(SchoolScopedModelViewSet):
         if not school and not user.is_superuser:
             raise PermissionDenied("School context is required.")
         instance = serializer.save(school=school, updated_by=user)
+        if not SchoolSMTPSettings.objects.filter(school=school, is_active=True).exists():
+            instance.activate()  # the first mailbox a school adds is meant to be used
         log_settings_action(self.request, "smtp.create", object_type="SchoolSMTPSettings", object_id=instance.pk)
 
     def perform_update(self, serializer):
@@ -620,6 +656,21 @@ class SchoolSMTPSettingsViewSet(SchoolScopedModelViewSet):
         log_settings_action(request, "smtp.activate", object_type="SchoolSMTPSettings", object_id=instance.pk)
         return Response(self.get_serializer(instance).data)
 
+    @action(detail=False, methods=["get"], url_path="delivery-status")
+    def delivery_status(self, request):
+        """Is e-mail and SMS really working for this school? Counts the last 30 days."""
+        from apps.communication.school_mail import delivery_status
+
+        return Response(delivery_status(request.user.school))
+
+    @action(detail=False, methods=["post"], url_path="send-waiting")
+    def send_waiting(self, request):
+        from apps.communication.school_mail import send_waiting
+
+        count = send_waiting(request.user.school)
+        log_settings_action(request, "smtp.send_waiting", object_type="SchoolSMTPSettings")
+        return Response({"success": True, "message": f"Sending {count} waiting email(s) now."})
+
     @action(detail=False, methods=["post"])
     def test_send(self, request):
         """Send a test email using UNSAVED form data (no config needs to be
@@ -631,14 +682,25 @@ class SchoolSMTPSettingsViewSet(SchoolScopedModelViewSet):
         if not to_email:
             raise ValidationError({"to_email": ["No recipient email available."]})
 
+        password = data.get("password", "")
+        if not password and str(data.get("config_id") or "").isdigit():
+            # The form never shows a saved password. Use it only for the server
+            # and account it was saved for, so it cannot be sent anywhere else.
+            saved = self.get_queryset().filter(pk=data["config_id"]).first()
+            if saved and (saved.host, saved.username) == (data.get("host"), data.get("username", "")):
+                password = saved.password
+
         try:
             connection_kwargs = dict(
                 host=data["host"],
                 port=int(data["port"]),
                 username=data.get("username", ""),
-                password=data.get("password", ""),
+                password=password,
                 use_tls=bool(data.get("use_tls", True)),
+                timeout=20,
             )
+            if connection_kwargs["port"] == 465:  # this port is encrypted from the first byte
+                connection_kwargs.update(use_ssl=True, use_tls=False)
         except (KeyError, ValueError, TypeError):
             raise ValidationError({"non_field_errors": ["host and port are required to send a test email."]})
 
@@ -647,7 +709,7 @@ class SchoolSMTPSettingsViewSet(SchoolScopedModelViewSet):
         connection = EmailBackend(**connection_kwargs, fail_silently=False)
         message = EmailMultiAlternatives(
             subject="Eskoolia SMTP test email",
-            body="This is a test email sent from Settings > SMTP Settings.",
+            body="This is a test email sent from Settings > Email & SMS.",
             from_email=data.get("from_email") or connection_kwargs["username"],
             to=[to_email],
             connection=connection,
@@ -659,6 +721,58 @@ class SchoolSMTPSettingsViewSet(SchoolScopedModelViewSet):
 
         log_settings_action(request, "smtp.test_send", object_type="SchoolSMTPSettings")
         return Response({"success": True, "message": f"Test email sent to {to_email}."})
+
+
+class SchoolSMSSettingsView(generics.GenericAPIView):
+    """Settings > Email & SMS: the school's own SMS account (one per school)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = SchoolSMSSettingsSerializer
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not request.user.school_id or not user_may(request, "settings.smtp.view"):
+            raise PermissionDenied("You do not have permission to perform this action.")
+
+    def _own(self):
+        return SchoolSMSSettings.objects.filter(school_id=self.request.user.school_id).first()
+
+    def get(self, request):
+        own = self._own()
+        return Response({**(self.get_serializer(own).data if own else {"has_token": False}), "companies": companies()})
+
+    def put(self, request):
+        serializer = self.get_serializer(self._own(), data=request.data)
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save(school_id=request.user.school_id, updated_by=request.user)
+        log_settings_action(request, "sms.update", object_type="SchoolSMSSettings", object_id=instance.pk)
+        return Response(self.get_serializer(instance).data)
+
+    def delete(self, request):
+        own = self._own()
+        if own:
+            log_settings_action(request, "sms.delete", object_type="SchoolSMSSettings", object_id=own.pk)
+            own.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SchoolSMSTestView(SchoolSMSSettingsView):
+    """Send one text with the saved account, and say what the provider answered."""
+
+    def post(self, request):
+        from apps.communication.sms import send_sms
+
+        phone = str(request.data.get("to_phone") or "").strip()
+        if not phone:
+            raise ValidationError({"to_phone": ["Enter a mobile number."]})
+        school = request.user.school
+        result, _, error = send_sms(phone, f"Test message from {school.name}.", school=school)
+        if result != "sent":
+            raise ValidationError({"non_field_errors": [f"Not sent: {error}"]})
+        log_settings_action(request, "sms.test_send", object_type="SchoolSMSSettings")
+        return Response({"success": True, "message": f"Test SMS sent to {phone}."})
+
+    get = put = delete = None
 
 
 class SettingsAuditLogViewSet(viewsets.ReadOnlyModelViewSet):
@@ -673,7 +787,7 @@ class SettingsAuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to view the audit log.")
 
     def get_queryset(self):

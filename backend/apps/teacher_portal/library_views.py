@@ -18,7 +18,7 @@ from rest_framework import status as http_status
 from rest_framework.exceptions import ValidationError as FieldValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.core.exceptions import ConflictError
 from apps.library.models import BookRequest, LibraryActivityLog

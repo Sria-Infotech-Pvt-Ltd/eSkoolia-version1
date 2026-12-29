@@ -1,5 +1,6 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -10,7 +11,9 @@ import {
   type FeesAssignment,
   type FeesGroup,
   type FeesType,
+  scheduleTotal,
 } from "@/lib/fees-api";
+import { usePermissions } from "@/hooks/usePermissions";
 
 export type FeeLineOverride = {
   overrideAmount?: string;
@@ -27,6 +30,8 @@ export type FeePlanState = {
 export const EMPTY_FEE_PLAN: FeePlanState = { feeGroupId: "", concessionId: "", overrides: {} };
 
 export type FeeAssignmentPayload = {
+  /** The saved fee this changes; missing for a fee that is added. */
+  id?: number;
   fees_type: number;
   due_date: string;
   amount: string;
@@ -39,6 +44,10 @@ export interface StudentFeesStepHandle {
   /** Every resolved fee-plan line, ready to POST to /api/v1/fees/assignments/ (academic_year + student still need to be added by the caller). */
   getAssignmentPayloads: () => FeeAssignmentPayload[];
   hasSelection: () => boolean;
+  /** What must be put right before the plan can be saved, or "" when it is fine. */
+  problem: () => string;
+  /** Edit mode: saved fees of the old group, to be taken off when another group is chosen. */
+  feesToRemove: () => FeesAssignment[];
 }
 
 export type FeePlanSummary = {
@@ -76,7 +85,7 @@ function initials(name: string): string {
 }
 
 function fmtInr(n: number): string {
-  return "₹" + (Number.isFinite(n) ? n : 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  return "₹" + (Number.isFinite(n) ? n : 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 }
 
 function round2(n: number): number {
@@ -84,7 +93,7 @@ function round2(n: number): number {
 }
 
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  return toLocalISODate();
 }
 
 type ResolvedLine = {
@@ -99,6 +108,12 @@ type ResolvedLine = {
   finalAmount: number;
   dueDate: string;
   structureLabel: string;
+  /** The fee as it is saved now (edit mode). */
+  saved?: FeesAssignment;
+  /** Saved discount / concession that stays because nothing else was chosen. */
+  keptOff: number;
+  /** More than one means the fee is split into terms; those are changed from Fees → Assignment. */
+  terms: number;
 };
 
 const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function StudentFeesStep(
@@ -119,6 +134,9 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
   },
   ref
 ) {
+  const { me, can } = usePermissions();
+  // The server lets only these people save a fee plan; everyone else skips this step.
+  const canAssignFees = can("fees.fees_master.add");
   const [groups, setGroups] = useState<FeesGroup[]>([]);
   const [types, setTypes] = useState<FeesType[]>([]);
   const [schedules, setSchedules] = useState<FeeSchedule[]>([]);
@@ -128,11 +146,12 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
   const [groupYearsWithData, setGroupYearsWithData] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
   const [openOfferFor, setOpenOfferFor] = useState<number | null>(null);
+  const isEdit = !isDraft;
   const autoSelectedRef = useRef(false);
   const restoredFromExistingRef = useRef(false);
 
   useEffect(() => {
-    if (!academicYearId) return;
+    if (!academicYearId || !canAssignFees) return;
     let cancelled = false;
     setLoading(true);
     Promise.all([
@@ -160,7 +179,7 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [academicYearId]);
+  }, [academicYearId, canAssignFees]);
 
   const filteredGroups = useMemo(() => {
     const clsNum = Number(classId);
@@ -170,6 +189,19 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
       return g.applicable_classes.includes(clsNum);
     });
   }, [groups, classId]);
+
+  const savedByType = useMemo(() => {
+    const byType = new Map<number, FeesAssignment & { terms: number }>();
+    [...(existingAssignments ?? [])].sort((a, b) => a.due_date.localeCompare(b.due_date)).forEach((a) => {
+      const first = byType.get(Number(a.fees_type));
+      const add = (x?: string, y?: string) => (Number(x || 0) + Number(y || 0)).toFixed(2);
+      byType.set(Number(a.fees_type), first ? {
+        ...first, amount: add(first.amount, a.amount), discount_amount: add(first.discount_amount, a.discount_amount),
+        concession_amount: add(first.concession_amount, a.concession_amount), terms: first.terms + 1,
+      } : { ...a, terms: 1 });
+    });
+    return byType;
+  }, [existingAssignments]);
 
   // Reconstruct the saved plan from existing FeeAssignment rows (edit mode) once
   // both the assignments and the fee-type pool have arrived, so a student who
@@ -182,21 +214,28 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
     if (restoredFromExistingRef.current) return;
     if (!existingAssignments || existingAssignments.length === 0) return;
     if (types.length === 0) return;
-    const groupId = types.find((t) => t.id === existingAssignments[0].fees_type)?.fees_group;
+    // The group most of the saved fees belong to (a carried-over balance sits in another one).
+    const count = new Map<number, number>();
+    existingAssignments.forEach((a) => {
+      const id = types.find((t) => t.id === a.fees_type)?.fees_group;
+      if (id) count.set(id, (count.get(id) ?? 0) + 1);
+    });
+    const groupId = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (!groupId) return;
     restoredFromExistingRef.current = true;
     autoSelectedRef.current = true;
     const overrides: FeePlanState["overrides"] = {};
-    existingAssignments.forEach((a) => {
-      overrides[a.fees_type] = { overrideAmount: a.amount };
+    savedByType.forEach((a, type) => {
+      overrides[type] = { overrideAmount: a.amount };
     });
     onChange({ ...value, feeGroupId: String(groupId), overrides });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingAssignments, types]);
 
   // Auto-select the first applicable group once data loads, so the table isn't empty by default.
+  // Not in edit mode: changing a phone number must not charge the student a fee.
   useEffect(() => {
-    if (autoSelectedRef.current) return;
+    if (autoSelectedRef.current || isEdit) return;
     if (existingAssignments === undefined) return; // still waiting to know whether to restore instead
     if (value.feeGroupId) {
       autoSelectedRef.current = true;
@@ -227,10 +266,10 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
     return types.filter(
       (t) =>
         String(t.fees_group) === value.feeGroupId &&
-        (t.status ?? "active").toLowerCase() === "active" &&
+        ((t.status ?? "active").toLowerCase() === "active" || savedByType.has(t.id)) &&
         (!t.academic_year || String(t.academic_year) === academicYearId)
     );
-  }, [types, value.feeGroupId, academicYearId]);
+  }, [types, value.feeGroupId, academicYearId, savedByType]);
 
   const resolvedLines: ResolvedLine[] = useMemo(() => {
     return groupTypes.map((feesType) => {
@@ -242,7 +281,7 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
             (s.status ?? "active").toLowerCase() === "active"
         ) || null;
 
-      const standardAmount = schedule ? parseFloat(schedule.amount || "0") : parseFloat(feesType.amount || "0");
+      const standardAmount = schedule ? scheduleTotal(schedule) : parseFloat(feesType.amount || "0");
       const override = value.overrides[feesType.id];
       const overrideAmountRaw = override?.overrideAmount?.trim();
       const isOverridden = !!overrideAmountRaw;
@@ -252,10 +291,15 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
       const specialOfferRaw = override?.specialOfferPct?.trim();
       const specialOfferPct = specialOfferRaw ? Math.min(100, Math.max(0, parseFloat(specialOfferRaw) || 0)) : 0;
       const totalPct = Math.min(100, concessionPct + specialOfferPct);
-      const concessionAmount = round2((baseAmount * totalPct) / 100);
+      // A discount already agreed stays until another concession or offer is chosen here.
+      const saved = savedByType.get(feesType.id);
+      const keptOff = saved && (saved.terms > 1 || (!selectedConcession && !specialOfferRaw))
+        ? round2(parseFloat(saved.discount_amount || "0") + parseFloat(saved.concession_amount || "0"))
+        : 0;
+      const concessionAmount = keptOff || round2((baseAmount * totalPct) / 100);
       const finalAmount = round2(baseAmount - concessionAmount);
 
-      const dueDate = schedule?.due_date || todayISO();
+      const dueDate = saved?.due_date || schedule?.due_date || todayISO();
       const structureLabel = feesType.default_structure || schedule?.collection_frequency || "Custom";
 
       return {
@@ -270,11 +314,27 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
         finalAmount,
         dueDate,
         structureLabel,
+        saved,
+        keptOff,
+        terms: saved?.terms ?? 0,
       };
     });
-  }, [groupTypes, schedules, value.feeGroupId, value.overrides, selectedConcession]);
+  }, [groupTypes, schedules, value.feeGroupId, value.overrides, selectedConcession, savedByType]);
 
-  const annualTotal = useMemo(() => resolvedLines.reduce((sum, r) => sum + r.finalAmount, 0), [resolvedLines]);
+  // In edit mode a fee this student never had is added only when it is filled in or its group is chosen.
+  const savedGroupId = useMemo(() => {
+    const line = resolvedLines.find((r) => r.saved);
+    return line ? String(line.feesType.fees_group) : "";
+  }, [resolvedLines]);
+  const linesToSave = useMemo(
+    () => resolvedLines.filter((r) => {
+      const typed = value.overrides[r.feesType.id];
+      return !isEdit || r.saved || savedGroupId !== value.feeGroupId || typed?.overrideAmount?.trim() || typed?.specialOfferPct?.trim();
+    }),
+    [resolvedLines, isEdit, savedGroupId, value.feeGroupId, value.overrides]
+  );
+
+  const annualTotal = useMemo(() => linesToSave.reduce((sum, r) => sum + r.finalAmount, 0), [linesToSave]);
 
   const selectedGroup = useMemo(
     () => filteredGroups.find((g) => String(g.id) === value.feeGroupId) || groups.find((g) => String(g.id) === value.feeGroupId) || null,
@@ -285,20 +345,20 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
     onSummaryChange?.({
       groupName: selectedGroup?.name || "",
       concessionName: selectedConcession?.name || "",
-      lineCount: resolvedLines.length,
+      lineCount: linesToSave.length,
       annualTotal,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGroup, selectedConcession, resolvedLines.length, annualTotal]);
+  }, [selectedGroup, selectedConcession, linesToSave.length, annualTotal]);
 
   useImperativeHandle(
     ref,
     () => ({
       getAssignmentPayloads: () =>
-        resolvedLines.map((r) => {
+        linesToSave.filter((r) => r.terms < 2).map((r) => {
           const override = value.overrides[r.feesType.id];
           const reasonParts: string[] = [];
-          if (r.isOverridden) {
+          if (r.isOverridden && r.baseAmount !== r.standardAmount) {
             reasonParts.push(`Amount overridden from ${fmtInr(r.standardAmount)} to ${fmtInr(r.baseAmount)} at enrollment.`);
           }
           if (selectedConcession) {
@@ -311,17 +371,39 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
             reasonParts.push(`Note: ${override.reason.trim()}`);
           }
           return {
+            ...(r.saved ? { id: r.saved.id } : {}),
             fees_type: r.feesType.id,
             due_date: r.dueDate,
             amount: r.baseAmount.toFixed(2),
-            discount_amount: "0.00",
-            concession_amount: r.concessionAmount.toFixed(2),
+            discount_amount: r.keptOff ? r.saved?.discount_amount ?? "0.00" : "0.00",
+            concession_amount: r.keptOff ? r.saved?.concession_amount ?? "0.00" : r.concessionAmount.toFixed(2),
             reason: reasonParts.join(" "),
           };
         }),
-      hasSelection: () => resolvedLines.length > 0,
+      hasSelection: () => linesToSave.length > 0,
+      problem: () => {
+        for (const r of linesToSave) {
+          const typed = value.overrides[r.feesType.id];
+          const amountChanged = !!typed?.overrideAmount?.trim() && Number(typed.overrideAmount) !== Number(r.saved?.amount ?? r.standardAmount);
+          if (typed?.overrideAmount?.trim() && !(Number(typed.overrideAmount) >= 0)) return `${r.feesType.name}: enter an amount of 0 or more.`;
+          const offer = typed?.specialOfferPct?.trim();
+          if (offer && !(Number(offer) >= 0 && Number(offer) <= 100)) return `${r.feesType.name}: the special offer must be between 0 and 100%.`;
+          if (r.finalAmount < 0) return `${r.feesType.name}: the discount is more than the fee.`;
+          if ((amountChanged || offer) && !typed?.reason?.trim()) return `${r.feesType.name}: enter the reason for the changed fee.`;
+        }
+        return "";
+      },
+      feesToRemove: () => {
+        if (!isEdit || !value.feeGroupId || linesToSave.length === 0) return [];
+        const keep = new Set(resolvedLines.map((r) => r.feesType.id));
+        const oldGroups = new Set(types.filter((t) => savedByType.has(t.id) && t.name !== "Previous Year Dues").map((t) => t.fees_group));
+        return (existingAssignments ?? []).filter((a) => {
+          const type = types.find((t) => t.id === Number(a.fees_type));
+          return !!type && !keep.has(type.id) && oldGroups.has(type.fees_group) && type.name !== "Previous Year Dues" && savedGroupId !== value.feeGroupId;
+        });
+      },
     }),
-    [resolvedLines, value.overrides, selectedConcession]
+    [resolvedLines, linesToSave, value.overrides, value.feeGroupId, selectedConcession, existingAssignments, savedByType, savedGroupId, types, isEdit]
   );
 
   const setOverride = (feesTypeId: number, patch: Partial<FeeLineOverride>) => {
@@ -355,13 +437,23 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
         <span className="fp-counter">{sectionCounter}</span>
       </header>
 
-      {missingPrereqs ? (
+      {me && !canAssignFees ? (
+        <div className="fp-empty">
+          Fees are assigned by the accounts office after the student is saved. You can go to the next step.
+        </div>
+      ) : missingPrereqs ? (
         <div className="fp-empty">
           Select an academic year and class in <strong>Academic placement</strong> first — fee groups are matched to
           the student&apos;s class.
         </div>
       ) : (
         <>
+          {isEdit && savedGroupId !== value.feeGroupId && savedByType.size > 0 && value.feeGroupId && (
+            <div className="fp-empty" role="alert">
+              Another fee group is chosen. When you save, the unpaid fees of the old group are taken off and these are added.
+              Fees that already have payments stay.
+            </div>
+          )}
           <div className="fp-summary">
             <div className="fp-summary-left">
               <span className="fp-avatar">{initials(studentDisplayName)}</span>
@@ -459,7 +551,7 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
                     return (
                       <tr key={r.feesType.id}>
                         <td>
-                          <div className="fp-fee-name">{r.feesType.name}</div>
+                          <div className="fp-fee-name">{r.feesType.name}{!linesToSave.includes(r) && <span className="fp-muted"> (not charged)</span>}</div>
                           <span className="fp-structure-badge">{r.structureLabel}</span>
                         </td>
                         <td className="fp-amount-cell">{fmtInr(r.standardAmount)}</td>
@@ -469,6 +561,7 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
                             min={0}
                             className="fp-input"
                             placeholder="As standard"
+                            disabled={r.terms > 1}
                             value={override?.overrideAmount ?? ""}
                             onChange={(e) => setOverride(r.feesType.id, { overrideAmount: e.target.value })}
                           />
@@ -476,10 +569,14 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
                         <td>
                           {selectedConcession ? (
                             <div className="fp-concession-line">{selectedConcession.name} ({r.concessionPct}%)</div>
+                          ) : r.keptOff > 0 ? (
+                            <div className="fp-concession-line">Saved discount {fmtInr(r.keptOff)}</div>
                           ) : (
-                            <div className="fp-concession-line fp-muted">No concession</div>
+                            <div className="fp-concession-line fp-muted">{r.specialOfferPct > 0 ? `Special offer ${r.specialOfferPct}% (−${fmtInr(r.concessionAmount)})` : "No concession"}</div>
                           )}
-                          {openOfferFor === r.feesType.id ? (
+                          {r.terms > 1 ? (
+                            <span className="fp-muted">Split into {r.terms} terms. Change it in Fees → Assignment.</span>
+                          ) : openOfferFor === r.feesType.id ? (
                             <input
                               type="number"
                               min={0}
@@ -496,11 +593,12 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
                               + Add special offer %
                             </button>
                           )}
-                          {(r.isOverridden || r.specialOfferPct > 0) && (
+                          {r.terms < 2 && (r.isOverridden || r.specialOfferPct > 0) && (
                             <input
                               type="text"
                               className="fp-input fp-input-sm fp-reason-input"
-                              placeholder="Reason for this change (for the audit log)"
+                              placeholder="Reason for this change (needed)"
+                              aria-label={`Reason for changing ${r.feesType.name}`}
                               value={override?.reason ?? ""}
                               onChange={(e) => setOverride(r.feesType.id, { reason: e.target.value })}
                             />
@@ -527,7 +625,7 @@ const StudentFeesStep = forwardRef<StudentFeesStepHandle, Props>(function Studen
                 <tfoot>
                   <tr>
                     <td colSpan={4}>
-                      <strong>Annual total ({resolvedLines.length} fee type{resolvedLines.length === 1 ? "" : "s"})</strong>
+                      <strong>Annual total ({linesToSave.length} fee type{linesToSave.length === 1 ? "" : "s"})</strong>
                     </td>
                     <td className="fp-amount-cell fp-final-amount">
                       <strong>{fmtInr(annualTotal)}</strong>

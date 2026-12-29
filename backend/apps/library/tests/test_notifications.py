@@ -69,7 +69,7 @@ def no_external(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("SMS or email must not be sent while notify_sms_email_enabled is off")
 
-    monkeypatch.setattr(notifications, "send_sms_twilio", refuse)
+    monkeypatch.setattr(notifications, "send_sms", refuse)
     monkeypatch.setattr(notifications, "send_email_sendgrid", refuse)
 
 
@@ -252,8 +252,8 @@ def test_a_failing_push_does_not_stop_the_notification_row(school, book, monkeyp
 @pytest.fixture
 def externals(monkeypatch):
     calls = {"sms": [], "email": [], "sms_status": "sent", "email_status": "sent"}
-    monkeypatch.setattr(notifications, "send_sms_twilio", lambda to, text: calls["sms"].append(to) or (calls["sms_status"], "twilio", ""))
-    monkeypatch.setattr(notifications, "send_email_sendgrid", lambda to, subject, text: calls["email"].append(to) or (calls["email_status"], "sendgrid", ""))
+    monkeypatch.setattr(notifications, "send_sms", lambda to, text, school=None: calls["sms"].append(to) or (calls["sms_status"], "twilio", ""))
+    monkeypatch.setattr(notifications, "send_email_sendgrid", lambda to, subject, text, school=None: calls["email"].append(to) or (calls["email_status"], "sendgrid", ""))
     return calls
 
 

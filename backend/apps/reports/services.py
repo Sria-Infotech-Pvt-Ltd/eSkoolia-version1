@@ -2,17 +2,28 @@ from __future__ import annotations
 
 from datetime import date
 
-from django.db.models import Avg, Count, F, Q
+from django.db.models import Avg, Count, F, Q, Sum
 
 from apps.attendance.models import StudentAttendance
 from apps.behaviour.models import AssignedIncident
 from apps.core.models import Item
 from apps.exams.models import ExamMarkRegister
 from apps.fees.models import Payment
+from apps.fees.services import paid_between
 from apps.finance.models import LedgerEntry
 from apps.hr.models import StaffAttendance
 from apps.library.models import BookIssue
 from apps.students.models import Student
+
+LEFT = ("transferred", "passed_out", "dropped")  # students who were here and have gone
+
+
+def _by_name(first_name: str, last_name: str, keyword: str) -> Q:
+    """Every word must be in the first or the last name, so a full name works too."""
+    match = Q()
+    for word in keyword.split():
+        match &= Q(**{f"{first_name}__icontains": word}) | Q(**{f"{last_name}__icontains": word})
+    return match
 
 
 class ReportQueryService:
@@ -47,12 +58,7 @@ class ReportQueryService:
             "assignment__fees_type__name",
         )
 
-        queryset = ReportQueryService._apply_date_range(
-            queryset,
-            "paid_at__date",
-            filters.get("start_date"),
-            filters.get("end_date"),
-        )
+        queryset = queryset.filter(paid_between(filters.get("start_date"), filters.get("end_date")))
 
         if filters.get("student_id"):
             queryset = queryset.filter(student_id=filters["student_id"])
@@ -62,14 +68,13 @@ class ReportQueryService:
             queryset = queryset.filter(student__current_section_id=filters["section_id"])
         if filters.get("method"):
             queryset = queryset.filter(method=filters["method"])
-        if filters.get("status"):
-            queryset = queryset.filter(status=filters["status"])
+        # Reversed and failed payments are not money collected; ask for them by status.
+        queryset = queryset.filter(status=filters.get("status") or "posted")
         if filters.get("keyword"):
             keyword = filters["keyword"]
             queryset = queryset.filter(
                 Q(student__admission_no__icontains=keyword)
-                | Q(student__first_name__icontains=keyword)
-                | Q(student__last_name__icontains=keyword)
+                | _by_name("student__first_name", "student__last_name", keyword)
                 | Q(transaction_reference__icontains=keyword)
             )
 
@@ -118,14 +123,14 @@ class ReportQueryService:
             "current_class",
             "current_section",
             "guardian",
-        ).filter(school_id=school_id).only(
+        ).filter(school_id=school_id, is_deleted=False).only(
             "id",
             "admission_no",
             "roll_no",
             "first_name",
             "last_name",
             "gender",
-            "is_disabled",
+            "status",
             "current_class__name",
             "current_section__name",
             "guardian__full_name",
@@ -141,35 +146,19 @@ class ReportQueryService:
             queryset = queryset.filter(id=filters["student_id"])
         if filters.get("gender"):
             queryset = queryset.filter(gender=filters["gender"])
-        if "is_disabled" in filters:
-            queryset = queryset.filter(is_disabled=filters["is_disabled"])
+        if filters["status"] == "left":
+            queryset = queryset.filter(status__in=LEFT)
+        elif filters["status"] != "all":
+            queryset = queryset.filter(status=filters["status"])
         if filters.get("keyword"):
             keyword = filters["keyword"]
             queryset = queryset.filter(
                 Q(admission_no__icontains=keyword)
                 | Q(roll_no__icontains=keyword)
-                | Q(first_name__icontains=keyword)
-                | Q(last_name__icontains=keyword)
+                | _by_name("first_name", "last_name", keyword)
             )
 
         return queryset.order_by("first_name", "last_name", "id")
-
-    @staticmethod
-    def guardian_report(school_id: int, filters: dict):
-        queryset = ReportQueryService.student_list(school_id, filters).filter(guardian__isnull=False)
-        if filters.get("keyword"):
-            keyword = filters["keyword"]
-            queryset = queryset.filter(
-                Q(guardian__full_name__icontains=keyword)
-                | Q(guardian__phone__icontains=keyword)
-                | Q(guardian__email__icontains=keyword)
-            )
-        return queryset
-
-    @staticmethod
-    def student_dormitory(school_id: int, filters: dict):
-        # Keep current behavior aligned with available converted schema while preserving PHP route contract.
-        return ReportQueryService.student_list(school_id, filters)
 
     @staticmethod
     def student_attendance(school_id: int, filters: dict):
@@ -204,6 +193,12 @@ class ReportQueryService:
             queryset = queryset.filter(section_id=filters["section_id"])
         if filters.get("attendance_type"):
             queryset = queryset.filter(attendance_type=filters["attendance_type"])
+
+        if filters.get("keyword"):
+            keyword = filters["keyword"]
+            queryset = queryset.filter(
+                Q(student__admission_no__icontains=keyword) | _by_name("student__first_name", "student__last_name", keyword)
+            )
 
         return queryset.order_by("-attendance_date", "student_id")
 
@@ -241,6 +236,13 @@ class ReportQueryService:
         if filters.get("subject_id"):
             queryset = queryset.filter(subject_id=filters["subject_id"])
 
+        if filters.get("keyword"):
+            keyword = filters["keyword"]
+            queryset = queryset.filter(
+                Q(student__admission_no__icontains=keyword) | _by_name("student__first_name", "student__last_name", keyword)
+                | Q(subject__name__icontains=keyword) | Q(exam_term__title__icontains=keyword)
+            )
+
         return queryset.order_by("student_id", "id")
 
     @staticmethod
@@ -254,22 +256,45 @@ class ReportQueryService:
         if filters.get("section_id"):
             queryset = queryset.filter(section_id=filters["section_id"])
 
-        return (
-            queryset.values(
-                exam_term_name=F("exam_term__title"),
-                class_name=F("school_class__name"),
-                section_name=F("section__name"),
-            )
-            .annotate(
-                total_students=Count("student_id", distinct=True),
-                absent_students=Count("id", filter=Q(is_absent=True)),
-                pass_students=Count("id", filter=Q(is_absent=False, total_gpa_point__gt=0)),
-                fail_students=Count("id", filter=Q(is_absent=False, total_gpa_point__lte=0)),
-                avg_marks=Avg("total_marks"),
-                avg_gpa=Avg("total_gpa_point"),
-            )
-            .order_by("exam_term_name", "class_name", "section_name")
-        )
+        if filters.get("keyword"):
+            for word in filters["keyword"].split():
+                queryset = queryset.filter(
+                    Q(school_class__name__icontains=word) | Q(section__name__iexact=word)
+                    | Q(exam_term__title__icontains=word) | Q(subject__name__icontains=word)
+                )
+
+        # One row per student first: a child passes only when every paper is passed,
+        # and is absent only when every paper was missed.
+        papers = queryset.values(
+            "student_id", exam_term_name=F("exam_term__title"), class_name=F("school_class__name"), section_name=F("section__name"),
+        ).annotate(
+            sat=Count("id", filter=Q(is_absent=False)),
+            missed=Count("id", filter=Q(is_absent=True)),
+            failed=Count("id", filter=Q(is_absent=False, total_gpa_point__lte=0)),
+            marks=Sum("total_marks"), points=Sum("total_gpa_point"), count=Count("id"),
+        ).order_by()
+        rows = {}
+        for paper in papers:
+            key = (paper["exam_term_name"] or "", paper["class_name"] or "", paper["section_name"] or "")
+            row = rows.setdefault(key, {
+                "exam_term_name": key[0], "class_name": key[1], "section_name": key[2],
+                "total_students": 0, "absent_students": 0, "pass_students": 0, "fail_students": 0,
+                "marks": 0, "points": 0, "count": 0,
+            })
+            row["total_students"] += 1
+            if not paper["sat"]:
+                row["absent_students"] += 1
+            elif paper["failed"] or paper["missed"]:
+                row["fail_students"] += 1
+            else:
+                row["pass_students"] += 1
+            row["marks"] += paper["marks"] or 0
+            row["points"] += paper["points"] or 0
+            row["count"] += paper["count"]
+        for row in rows.values():
+            row["avg_marks"] = row["marks"] / row["count"]
+            row["avg_gpa"] = row["points"] / row["count"]
+        return [rows[key] for key in sorted(rows)]
 
     @staticmethod
     def library_issue_return(school_id: int, filters: dict):
@@ -315,9 +340,9 @@ class ReportQueryService:
                 Q(book__title__icontains=keyword)
                 | Q(member__card_no__icontains=keyword)
                 | Q(member__student__admission_no__icontains=keyword)
-                | Q(member__student__first_name__icontains=keyword)
+                | _by_name("member__student__first_name", "member__student__last_name", keyword)
                 | Q(member__staff__staff_no__icontains=keyword)
-                | Q(member__staff__first_name__icontains=keyword)
+                | _by_name("member__staff__first_name", "member__staff__last_name", keyword)
             )
 
         return queryset.order_by("-issue_date", "-id")
@@ -334,6 +359,13 @@ class ReportQueryService:
             queryset = queryset.filter(section_id=filters["section_id"])
         if filters.get("subject_id"):
             queryset = queryset.filter(subject_id=filters["subject_id"])
+
+        if filters.get("keyword"):
+            for word in filters["keyword"].split():
+                queryset = queryset.filter(
+                    Q(school_class__name__icontains=word) | Q(section__name__iexact=word)
+                    | Q(subject__name__icontains=word) | Q(exam_term__title__icontains=word)
+                )
 
         return (
             queryset.values(
@@ -386,8 +418,7 @@ class ReportQueryService:
             keyword = filters["keyword"]
             queryset = queryset.filter(
                 Q(staff__staff_no__icontains=keyword)
-                | Q(staff__first_name__icontains=keyword)
-                | Q(staff__last_name__icontains=keyword)
+                | _by_name("staff__first_name", "staff__last_name", keyword)
             )
 
         return queryset.order_by("-attendance_date", "staff_id")
@@ -399,7 +430,7 @@ class ReportQueryService:
             "current_section",
             "transport_route",
             "vehicle",
-        ).filter(school_id=school_id).filter(Q(transport_route__isnull=False) | Q(vehicle__isnull=False)).only(
+        ).filter(school_id=school_id, status="active", is_deleted=False).filter(Q(transport_route__isnull=False) | Q(vehicle__isnull=False)).only(
             "id",
             "admission_no",
             "first_name",
@@ -424,8 +455,7 @@ class ReportQueryService:
             keyword = filters["keyword"]
             queryset = queryset.filter(
                 Q(admission_no__icontains=keyword)
-                | Q(first_name__icontains=keyword)
-                | Q(last_name__icontains=keyword)
+                | _by_name("first_name", "last_name", keyword)
             )
 
         return queryset.order_by("first_name", "last_name")
@@ -512,8 +542,7 @@ class ReportQueryService:
             queryset = queryset.filter(
                 Q(incident__title__icontains=keyword)
                 | Q(student__admission_no__icontains=keyword)
-                | Q(student__first_name__icontains=keyword)
-                | Q(student__last_name__icontains=keyword)
+                | _by_name("student__first_name", "student__last_name", keyword)
             )
 
         return queryset.order_by("-created_at", "-id")

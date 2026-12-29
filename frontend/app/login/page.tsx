@@ -48,6 +48,12 @@ const FACULTY_IMAGES = [
 
 // ─── Root export: wraps auth context ─────────────────────────────────────────
 
+/** The school year running now, from April to March, as 26/27. */
+function schoolSession(now = new Date()) {
+  const first = now.getFullYear() - (now.getMonth() < 3 ? 1 : 0);
+  return `${String(first).slice(2)}/${String(first + 1).slice(2)}`;
+}
+
 export default function LoginPageWrapper() {
   return (
     <AuthProvider>
@@ -226,7 +232,7 @@ function LoginPage() {
               </div>
               <div className="session-group">
                 <span className="material-symbols-outlined">calendar_today</span>
-                <span>Session 24/25</span>
+                <span>Session {schoolSession()}</span>
               </div>
             </div>
             <div className="partner-brand">

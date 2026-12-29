@@ -337,7 +337,7 @@ export default function ExamSetupPage() {
       await deleteExamSetup(row.id);
       loadExams();
     } catch (e) {
-      alert("Failed to delete exam setup");
+      alert(e instanceof Error ? e.message : "Failed to delete exam setup");
     }
   };
 

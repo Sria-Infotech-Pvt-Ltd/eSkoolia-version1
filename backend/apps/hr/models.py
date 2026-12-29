@@ -222,6 +222,8 @@ class Staff(models.Model):
     join_date = models.DateField()
     basic_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    # Added from a spreadsheet, so the photo and signature still have to be uploaded.
+    imported_at = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -259,6 +261,7 @@ class StaffDocument(models.Model):
     DOCUMENT_MEDICAL_CERT = "medical_cert"
     DOCUMENT_POLICE_VERIFICATION = "police_verification"
     DOCUMENT_SIGNED_ONBOARDING_FORM = "signed_onboarding_form"
+    DOCUMENT_CERTIFICATION = "certification"
     DOCUMENT_TYPE_CHOICES = [
         (DOCUMENT_RESUME, "Resume"),
         (DOCUMENT_JOINING_LETTER, "Joining Letter"),
@@ -278,6 +281,7 @@ class StaffDocument(models.Model):
         (DOCUMENT_MEDICAL_CERT, "Medical fitness certificate"),
         (DOCUMENT_POLICE_VERIFICATION, "Police verification certificate"),
         (DOCUMENT_SIGNED_ONBOARDING_FORM, "Signed Onboarding Acknowledgment"),
+        (DOCUMENT_CERTIFICATION, "Certification"),
         (DOCUMENT_OTHER, "Other"),
     ]
 
@@ -302,6 +306,30 @@ class StaffDocument(models.Model):
 
     def __str__(self):
         return f"{self.staff_id} - {self.get_document_type_display()}"
+
+
+class StaffDocumentRequest(models.Model):
+    """A paper a staff member hands in: a new copy of one on file (`replaces`), or a new certificate (`title`)."""
+
+    STATUS_CHOICES = [("pending", "Waiting for HR"), ("approved", "Approved"), ("rejected", "Rejected")]
+
+    school = models.ForeignKey("tenancy.School", on_delete=models.CASCADE, related_name="staff_document_requests")
+    staff = models.ForeignKey(Staff, on_delete=models.CASCADE, related_name="document_requests")
+    replaces = models.ForeignKey(StaffDocument, on_delete=models.SET_NULL, null=True, blank=True, related_name="replacement_requests")
+    document_type = models.CharField(max_length=32, choices=StaffDocument.DOCUMENT_TYPE_CHOICES)
+    title = models.CharField(max_length=120, blank=True)
+    file = models.FileField(upload_to="staff_doc_requests/%Y/%m/")
+    file_name = models.CharField(max_length=255)
+    reason = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending")
+    decided_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    decision_note = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "hr_staff_document_requests"
+        ordering = ["-created_at", "-id"]
 
 
 class LeaveType(models.Model):
@@ -595,6 +623,11 @@ class LeaveRequest(models.Model):
     # a Staff FK since a substitute is often an external/temporary arrangement
     # noted for coordination, not a formal system assignment.
     substitute_staff_name = models.CharField(max_length=150, blank=True)
+    # Set when the substitute is a colleague picked from the list, so they can
+    # be told once the leave is approved. The name above is kept in step.
+    substitute_staff = models.ForeignKey(
+        Staff, on_delete=models.SET_NULL, null=True, blank=True, related_name="substitute_leave_requests",
+    )
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING)
     approved_by = models.ForeignKey(
         "users.User",
@@ -659,6 +692,11 @@ class ApprovalChainPolicy(models.Model):
                    "(designation, any department), which beats (any designation, department), which "
                    "beats the (null, null) 'All Staff' default.",
     )
+    for_teachers = models.BooleanField(
+        default=False,
+        help_text="The school's one rule for all teaching staff (Settings > Leave Policy). A rule for the person's "
+                   "own designation still beats it. Its chosen roles come before the Reporting Manager.",
+    )
     l1_approver_role = models.ForeignKey(
         "access_control.Role", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
         help_text="Role whose holder (matched by Designation name) approves at L1. Only used when the "
@@ -675,6 +713,12 @@ class ApprovalChainPolicy(models.Model):
         default=2, help_text="Days an approver has to act before the request is flagged 'stuck in chain'.",
     )
     is_active = models.BooleanField(default=True, help_text="Inactive rules are skipped during matching.")
+    # One person's own approvers, picked on their profile by name instead of by role. Beats every rule
+    # while valid_until has not passed, for example when the usual approver is away.
+    staff = models.OneToOneField(Staff, on_delete=models.CASCADE, null=True, blank=True, related_name="own_approvers")
+    l1_approver = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    l2_approver = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    valid_until = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -683,6 +727,9 @@ class ApprovalChainPolicy(models.Model):
         ordering = ["designation_id"]
         constraints = [
             models.UniqueConstraint(fields=["school", "designation", "department"], name="uq_hr_chain_policy_scope"),
+            models.UniqueConstraint(
+                fields=["school"], condition=models.Q(for_teachers=True), name="uq_hr_chain_policy_teachers",
+            ),
         ]
 
 

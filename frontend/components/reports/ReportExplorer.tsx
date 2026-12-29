@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { apiRequestWithRefresh } from "@/lib/api-auth";
-import { API_BASE_URL } from "@/lib/api";
-import { getAccessToken } from "@/lib/auth";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { downloadFile } from "@/lib/api/super-admin/billing";
+import { reportCell, type ReportColumn } from "@/lib/report-cell";
 import type { ReportDefinition, ReportFilterField } from "@/lib/reports-config";
 
 type ReportResponse = {
@@ -11,6 +11,9 @@ type ReportResponse = {
   page: number;
   page_size: number;
   total_pages: number;
+  columns: ReportColumn[];
+  /** The money column added up over every row found, not only this page. */
+  total: string | null;
   results: Record<string, unknown>[];
 };
 
@@ -32,12 +35,12 @@ const DEFAULT_FILTER_FIELDS: ReportFilterField[] = [
 const LOOKUP_ENDPOINTS: Record<LookupSource, string> = {
   classes: "/api/v1/core/classes/?page_size=500",
   sections: "/api/v1/core/sections/?page_size=800",
-  students: "/api/v1/students/students/?is_active=true&page_size=1000",
+  students: "/api/v1/students/students/?is_active=true&page_size=10000",
   subjects: "/api/v1/core/subjects/?page_size=500",
-  exams: "/api/v1/exams/exams/?page_size=500",
+  exams: "/api/v1/exams/types/?page_size=500",
   departments: "/api/v1/hr/departments/?page_size=300",
   designations: "/api/v1/hr/designations/?page_size=300",
-  staff: "/api/v1/hr/staff/?page_size=1000",
+  staff: "/api/v1/hr/staff/?page_size=10000",
   routes: "/api/v1/core/transport-routes/?page_size=500",
   vehicles: "/api/v1/core/vehicles/?page_size=500",
   books: "/api/v1/library/books/?page_size=500",
@@ -45,6 +48,8 @@ const LOOKUP_ENDPOINTS: Record<LookupSource, string> = {
   suppliers: "/api/v1/core/suppliers/?page_size=500",
   incidents: "/api/v1/behaviour/incidents/?page_size=500",
 };
+
+const FEE_REPORTS = new Set(["accounts/fee-collection"]);
 
 function toStringId(value: unknown): string {
   if (typeof value === "number") return String(value);
@@ -148,14 +153,21 @@ function createInitialFilters(fields: ReportFilterField[]): Record<string, strin
   }, {});
 }
 
+type ExportFormat = "csv" | "excel" | "pdf";
+const EXPORTS: { format: ExportFormat; label: string }[] = [
+  { format: "csv", label: "Export CSV" },
+  { format: "excel", label: "Export Excel" },
+  { format: "pdf", label: "Export PDF" },
+];
+
 export default function ReportExplorer({ definition }: { definition: ReportDefinition }) {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [error, setError] = useState("");
-  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [count, setCount] = useState(0);
+  const [lookupError, setLookupError] = useState("");
+  const [report, setReport] = useState<ReportResponse | null>(null);
   const [lookupOptions, setLookupOptions] = useState<Record<LookupSource, LookupItem[]>>({} as Record<LookupSource, LookupItem[]>);
+  const latest = useRef(0);
 
   const filterFields = useMemo<ReportFilterField[]>(() => {
     return definition.filterFields && definition.filterFields.length > 0
@@ -163,10 +175,6 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
       : DEFAULT_FILTER_FIELDS;
   }, [definition.filterFields]);
   const [filters, setFilters] = useState<Record<string, string>>(() => createInitialFilters(filterFields));
-
-  useEffect(() => {
-    setFilters(createInitialFilters(filterFields));
-  }, [filterFields]);
 
   useEffect(() => {
     const sources = Array.from(new Set(filterFields.map((field) => field.source).filter(Boolean))) as LookupSource[];
@@ -180,7 +188,10 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
     const loadLookups = async () => {
       const settled = await Promise.allSettled(
         sources.map(async (source) => {
-          const response = await apiRequestWithRefresh<unknown>(LOOKUP_ENDPOINTS[source]);
+          const response = await apiRequestWithRefresh<unknown>(
+            // Fee staff may see fee reports without the Students permission.
+            source === "students" && FEE_REPORTS.has(definition.key) ? "/api/v1/fees/students/?page_size=10000" : LOOKUP_ENDPOINTS[source],
+          );
           return [source, normalizeListPayload(response)] as const;
         }),
       );
@@ -202,7 +213,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
       setLookupOptions(next as Record<LookupSource, LookupItem[]>);
 
       if (hasLookupFailure) {
-        setError("Unable to load some filter dropdown values.");
+        setLookupError("Some of the filter lists could not be loaded. Reload the page to try again.");
       }
     };
 
@@ -211,119 +222,57 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
     return () => {
       isMounted = false;
     };
-  }, [filterFields]);
+  }, [definition.key, filterFields]);
 
-  const columns = useMemo(() => {
-    if (definition.columns && definition.columns.length > 0) {
-      return definition.columns;
-    }
-    if (rows.length === 0) {
-      return [];
-    }
-    return Object.keys(rows[0]).map((key) => ({ key, label: toLabel(key) }));
-  }, [definition.columns, rows]);
-
-  const buildQuery = (targetPage: number, exportFormat?: "csv" | "excel" | "pdf") => {
-    const params = new URLSearchParams();
-    params.set("page", String(targetPage));
-    params.set("page_size", "20");
-
-    filterFields.forEach((field) => {
+  const query = useCallback((extra: Record<string, string>) => {
+    const params = new URLSearchParams(extra);
+    for (const field of filterFields) {
       const value = (filters[field.key] ?? "").trim();
-      if (value.length > 0) {
-        params.set(field.key, value);
-      }
-    });
-
-    if (exportFormat) {
-      params.set("export", exportFormat);
+      if (value) params.set(field.key, value);
     }
-    return params;
-  };
+    return `${definition.endpoint}?${params}`;
+  }, [definition.endpoint, filterFields, filters]);
 
-  const loadData = async (targetPage = page) => {
+  const load = useCallback(async (page: number) => {
+    const ticket = ++latest.current;
     setLoading(true);
     setError("");
     try {
-      const params = buildQuery(targetPage);
-      const data = await apiRequestWithRefresh<ReportResponse>(`${definition.endpoint}?${params.toString()}`);
-      setRows(data.results || []);
-      setPage(data.page || targetPage);
-      setTotalPages(data.total_pages || 1);
-      setCount(data.count || 0);
+      const data = await apiRequestWithRefresh<ReportResponse>(query({ page: String(page), page_size: "20" }));
+      if (ticket === latest.current) setReport(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load report.");
-      setRows([]);
-      setCount(0);
-      setTotalPages(1);
+      if (ticket !== latest.current) return;
+      setError(err instanceof Error ? err.message : "The report could not be loaded.");
+      setReport(null);
     } finally {
-      setLoading(false);
+      if (ticket === latest.current) setLoading(false);
     }
-  };
+  }, [query]);
 
+  // The table always shows what the filters say; typing waits for a short pause.
   useEffect(() => {
-    void loadData(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [definition.key]);
+    const timer = setTimeout(() => void load(1), 300);
+    return () => clearTimeout(timer);
+  }, [load]);
 
-  const resetFilters = async () => {
-    const initial = createInitialFilters(filterFields);
-    setFilters(initial);
-    setPage(1);
-    setLoading(true);
+  const downloadExport = async (format: ExportFormat) => {
+    setExporting(format);
     setError("");
-
     try {
-      const params = new URLSearchParams();
-      params.set("page", "1");
-      params.set("page_size", "20");
-      const data = await apiRequestWithRefresh<ReportResponse>(`${definition.endpoint}?${params.toString()}`);
-      setRows(data.results || []);
-      setTotalPages(data.total_pages || 1);
-      setCount(data.count || 0);
+      const response = await apiRequestWithRefreshResponse(query({ export: format }));
+      const name = /filename="?([^";]+)"?/i.exec(response.headers.get("content-disposition") ?? "")?.[1];
+      downloadFile(await response.blob(), name ?? `${definition.key.replace("/", "-")}.${format === "excel" ? "xlsx" : format}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reset report filters.");
-      setRows([]);
-      setCount(0);
-      setTotalPages(1);
+      setError(err instanceof Error ? err.message : "The report could not be exported.");
     } finally {
-      setLoading(false);
+      setExporting(null);
     }
   };
 
-  const downloadExport = async (format: "csv" | "excel" | "pdf") => {
-    try {
-      setError("");
-      const token = getAccessToken();
-      if (!token) {
-        setError("Please login again to export this report.");
-        return;
-      }
-      const params = buildQuery(page, format);
-      const response = await fetch(`${API_BASE_URL}${definition.endpoint}?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) {
-        throw new Error(`Export failed (${response.status})`);
-      }
-
-      const disposition = response.headers.get("content-disposition") || "";
-      const match = disposition.match(/filename=\"?([^\";]+)\"?/i);
-      const filename = match?.[1] || `${definition.key}.${format === "excel" ? "xlsx" : format}`;
-
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to export report.");
-    }
-  };
+  const columns = report?.columns ?? [];
+  const rows = report?.results ?? [];
+  const page = report?.page ?? 1;
+  const totalPages = report?.total_pages ?? 1;
 
   return (
     <div className="legacy-panel">
@@ -346,29 +295,19 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
         <div className="container-fluid p-0">
           <div className="white-box report-criteria-box">
             <div className="report-criteria-header">
-              <h3>Select Criteria</h3>
+              <h3>Filters</h3>
               <div className="report-export-actions">
-                <button
-                  type="button"
-                  onClick={() => void downloadExport("csv")}
-                  className="report-btn report-btn-csv"
-                >
-                  Export CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void downloadExport("excel")}
-                  className="report-btn report-btn-excel"
-                >
-                  Export Excel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void downloadExport("pdf")}
-                  className="report-btn report-btn-pdf"
-                >
-                  Export PDF
-                </button>
+                {EXPORTS.map(({ format, label }) => (
+                  <button
+                    key={format}
+                    type="button"
+                    onClick={() => void downloadExport(format)}
+                    disabled={exporting !== null || !report?.count}
+                    className={`report-btn report-btn-${format}`}
+                  >
+                    {exporting === format ? "Preparing..." : label}
+                  </button>
+                ))}
               </div>
             </div>
             <div className="row align-items-end">
@@ -388,7 +327,11 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
                       )
                       .map((item) => ({
                         value: toStringId(item.id),
-                        label: displayLabelForSource(field.source as LookupSource, item),
+                        // "A" says little on its own: name the class until one is chosen.
+                        label: [
+                          field.source === "sections" && !filters.class_id && lookupOptions.classes?.find((one) => one.id === item.school_class)?.name,
+                          displayLabelForSource(field.source as LookupSource, item),
+                        ].filter(Boolean).join(" "),
                       }))
                   : [];
 
@@ -421,7 +364,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
                         }}
                         className="report-control"
                       >
-                        <option value="">{field.placeholder || `Select ${field.label}`}</option>
+                        {!field.options && <option value="">All</option>}
                         {finalOptions.map((option) => (
                           <option key={`${field.key}-${option.value || "all"}`} value={option.value}>
                             {option.label}
@@ -454,7 +397,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
                 <div className="report-actions report-actions-inline" id="report-search-action">
                 <button
                   type="button"
-                  onClick={() => void loadData(1)}
+                  onClick={() => void load(1)}
                   disabled={loading}
                   className="report-btn report-btn-primary"
                 >
@@ -462,7 +405,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
                 </button>
                 <button
                   type="button"
-                  onClick={() => void resetFilters()}
+                  onClick={() => setFilters(createInitialFilters(filterFields))}
                   disabled={loading}
                   className="report-btn report-btn-outline"
                 >
@@ -472,18 +415,21 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
               </div>
             </div>
 
-            {error && <div className="mt-2.5 text-[var(--warning)]">{error}</div>}
+            {(error || lookupError) && <div role="alert" className="mt-2.5 text-[var(--warning)]">{error || lookupError}</div>}
           </div>
 
           <div className="white-box report-criteria-box">
-            <div className="report-meta">Total Records: {count}</div>
+            <div className="report-meta" aria-live="polite">
+              {loading && !report ? "Loading..." : `Total Records: ${(report?.count ?? 0).toLocaleString("en-IN")}`}
+              {report?.total != null && ` · Total: ₹${reportCell(report.total, true)}`}
+            </div>
 
             <div className="report-table-wrap">
               <table className="report-table">
                 <thead>
                   <tr>
                     {columns.map((column) => (
-                      <th key={column.key}>
+                      <th key={column.key} style={column.money ? { textAlign: "right" } : undefined}>
                         {column.label}
                       </th>
                     ))}
@@ -493,8 +439,8 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
                   {rows.map((row, idx) => (
                     <tr key={idx}>
                       {columns.map((column) => (
-                        <td key={column.key}>
-                          {String((row[column.key] ?? "") as string)}
+                        <td key={column.key} style={column.money ? { textAlign: "right" } : undefined}>
+                          {reportCell(row[column.key], column.money)}
                         </td>
                       ))}
                     </tr>
@@ -502,7 +448,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
                   {rows.length === 0 && (
                     <tr>
                       <td colSpan={Math.max(columns.length, 1)}>
-                        No data found. Use filters and click Search.
+                        {loading ? "Loading..." : error ? "The report could not be shown." : "Nothing matches these filters."}
                       </td>
                     </tr>
                   )}
@@ -514,7 +460,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
               <button
                 type="button"
                 disabled={page <= 1 || loading}
-                onClick={() => void loadData(page - 1)}
+                onClick={() => void load(page - 1)}
                 className="report-btn report-btn-outline"
               >
                 Previous
@@ -525,7 +471,7 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
               <button
                 type="button"
                 disabled={page >= totalPages || loading}
-                onClick={() => void loadData(page + 1)}
+                onClick={() => void load(page + 1)}
                 className="report-btn report-btn-outline"
               >
                 Next

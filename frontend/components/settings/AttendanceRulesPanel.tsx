@@ -98,7 +98,7 @@ const WIZARD_HELP_STEPS = [
   { label: "Grace & Breaks", description: "How late staff can arrive/leave without penalty, missing-punch grace, and break duration." },
   { label: "Hours & Overtime", description: "Minimum hours for a full/half day, when overtime kicks in, and its pay multipliers on regular days vs. holidays." },
   { label: "Weekly Offs", description: "Which days of the week are off under this policy." },
-  { label: "Late Marks & Alerts", description: "How many late marks convert to a Loss-of-Pay day, and whether/when absence alerts fire and who gets notified." },
+  { label: "Late Marks & Alerts", description: "Your rule for late marks and long absences, shown to staff. Pay is not changed and alerts are not sent by the system." },
   { label: "Review", description: "Check the whole policy at a glance before saving." },
 ];
 
@@ -216,7 +216,7 @@ export function AttendanceRulesPanel() {
 
   const loadRoles = async () => {
     try {
-      const data = await apiRequestWithRefresh<ListApiResponse<RoleOption>>("/api/v1/access-control/roles/?page_size=200");
+      const data = await apiRequestWithRefresh<ListApiResponse<RoleOption>>("/api/v1/access-control/roles/?page_size=200&minimal=1");
       // portal_type isn't reliably set for legacy/seeded roles (e.g. the default
       // "Parent" role provisioned by apps/tenancy/provisioning.py has no portal_type,
       // so it defaults to "admin") — match on name too so it's actually excluded.
@@ -347,7 +347,7 @@ export function AttendanceRulesPanel() {
             </em>
           </h1>
           <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55, maxWidth: 560 }}>
-            Multiple named policies per school (e.g. Teaching vs. Non-Teaching Staff) — shown to staff for transparency. One policy is marked default.
+            Working hours and weekly offs for your staff. Make one rule set for everyone, or one for each group of roles.
           </p>
         </div>
         {!loading && policies.length > 0 && (
@@ -356,6 +356,12 @@ export function AttendanceRulesPanel() {
             {policies.length} {policies.length === 1 ? "policy" : "policies"} configured
           </div>
         )}
+      </div>
+
+      <div style={{ marginTop: 18, borderRadius: 12, background: "var(--bg-2)", padding: "12px 16px", fontSize: 12.5, lineHeight: 1.6, color: "var(--ink-2)" }}>
+        <strong style={{ color: "var(--ink-1)" }}>Applied for you:</strong> shift start and grace time decide who is late in staff attendance; weekly offs are not counted as leave.
+        <br />
+        <strong style={{ color: "var(--ink-1)" }}>Shown to staff only:</strong> breaks, hours, overtime, late mark deductions and absence alerts. Nothing is taken from pay and no alert is sent by these.
       </div>
 
       {error && (
@@ -717,7 +723,7 @@ function AttendanceWizard({
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, fontWeight: 600, color: "var(--ink-2)", gridColumn: "1 / -1", background: "var(--bg-2)", borderRadius: 10, padding: "12px 14px" }}>
             <input type="checkbox" checked={Boolean(draft.absence_alert_enabled)} onChange={(e) => set("absence_alert_enabled", e.target.checked)} />
-            <Bell size={15} /> Enable absence alerts
+            <Bell size={15} /> Show an absence rule to staff
           </label>
           {draft.absence_alert_enabled && (
             <>

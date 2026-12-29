@@ -13,7 +13,6 @@ import { inspireHubStore } from './inspireHubStore';
  *  ★ Smart "💡 suggest" pre-fills contribution text relevant to the position+context.
  *  ★ Sticky toolbar: search · position filter · select-all · bulk position · bulk AI.
  *  ★ Confetti micro-celebration when a 1st place is assigned (no extra deps).
- *  ★ Demo students appear if the parent didn't pass any, so the modal feels alive.
  */
 
 const POSITIONS = [

@@ -1,11 +1,15 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useRef, useState, useCallback, useEffect } from "react";
 import type { ChangeEvent, DragEvent, ReactNode } from "react";
+import { openUploadedFile } from "@/lib/open-uploaded-file";
 
 export type DocumentStatus = "idle" | "validating" | "uploading" | "success" | "error";
 
 export interface DocumentState {
+  /** The saved record, once uploaded. */
+  id?: number;
   status: DocumentStatus;
   fileName: string;
   url: string | null;
@@ -24,10 +28,7 @@ export interface DocumentsUploadState {
   udid_card?: DocumentState;
 }
 
-export interface CustomDocMeta { id: string; name: string; note: string; dueDate: string; }
-export interface MarksheetMeta { id: string; name: string; }
-
-export interface StudentDocumentsUploadProps {
+interface StudentDocumentsUploadProps {
   documents: DocumentsUploadState;
   onPickFile: (documentType: DocumentType, file: File) => void | Promise<void>;
   onDeleteFile?: (documentType: DocumentType) => void;
@@ -38,24 +39,26 @@ export interface StudentDocumentsUploadProps {
   onPendingChange?: (pending: DocumentPendingMap) => void;
   /** Error shown when a required document is neither uploaded nor marked pending. */
   requiredDocsError?: string | null;
+  /** Something the office should know while collecting papers. */
+  note?: ReactNode;
   sectionCounter?: string;
   navButtonsSlot?: ReactNode;
   categoryName?: string;
   isPwD?: boolean;
-  initialCustomDocs?: CustomDocMeta[];
-  initialMarksheets?: MarksheetMeta[];
-  onCustomDocsMetaChange?: (docs: CustomDocMeta[]) => void;
-  onMarksheetMetaChange?: (sheets: MarksheetMeta[]) => void;
+  /** Dates promised earlier, when an enrolment is opened again. */
+  initialPending?: DocumentPendingMap;
+  /** Marksheets and other papers, shown under the cards. */
+  extraPapers?: ReactNode;
 }
 
-type CardSpec = { key: DocumentType; title: string; badge: { label: string; variant: "req" | "mask" | "opt" }; iconLabel: string; iconVariant: "purple" | "pill"; idleDescription: string; };
+type CardSpec = { key: DocumentType; title: string; badge: { label: string; variant: "req" | "opt" }; iconLabel: string; iconVariant: "purple" | "pill"; idleDescription: string; };
 
 const CARDS: ReadonlyArray<CardSpec> = [
   { key: "birth_certificate", title: "Birth certificate", badge: { label: "REQUIRED", variant: "req" }, iconLabel: "BC", iconVariant: "purple", idleDescription: "Government-issued proof of date of birth. PDF, JPG, or PNG up to 5 MB." },
-  { key: "aadhaar_card", title: "Aadhaar card", badge: { label: "MASKED", variant: "mask" }, iconLabel: "ID", iconVariant: "purple", idleDescription: "We store only the last 4 digits. The full number is never saved to disk or shared." },
+  { key: "aadhaar_card", title: "Aadhaar card", badge: { label: "OPTIONAL", variant: "opt" }, iconLabel: "ID", iconVariant: "purple", idleDescription: "Only signed-in school staff and the parent can open it. PDF, JPG, or PNG up to 5 MB." },
   { key: "caste_certificate", title: "Caste certificate", badge: { label: "REQUIRED", variant: "req" }, iconLabel: "CC", iconVariant: "purple", idleDescription: "Required for the selected reserved category. PDF, JPG, or PNG up to 5 MB." },
   { key: "udid_card", title: "UDID / disability certificate", badge: { label: "REQUIRED", variant: "req" }, iconLabel: "PD", iconVariant: "purple", idleDescription: "Unique Disability ID issued by the government. PDF, JPG, or PNG up to 5 MB." },
-  { key: "medical_information", title: "Medical information", badge: { label: "OPTIONAL", variant: "opt" }, iconLabel: "MR", iconVariant: "pill", idleDescription: "Allergies, ongoing conditions, emergency contact for medical decisions. Stored encrypted." },
+  { key: "medical_information", title: "Medical information", badge: { label: "OPTIONAL", variant: "opt" }, iconLabel: "MR", iconVariant: "pill", idleDescription: "Allergies, ongoing conditions, emergency contact for medical decisions." },
   { key: "transfer_certificate", title: "Transfer Certificate (TC)", badge: { label: "OPTIONAL", variant: "opt" }, iconLabel: "TC", iconVariant: "purple", idleDescription: "Previous school Transfer Certificate and last attended report card. Required for lateral admissions." },
 ];
 
@@ -95,16 +98,14 @@ export function getMissingRequiredDocuments(
     })
     .map((c) => c.title);
 }
-interface CustomDoc { id: string; name: string; dueDate: string; fileObj: File | null; fileName: string; uploadedAt: string | null; note: string; url?: string; }
-interface MarksheetEntry { id: string; name: string; fileObj: File | null; fileName: string; url: string | null; }
 interface PreviewEntry { title: string; fileObj: File; }
-type DeleteConfirm = { key: string; fileName: string; isCustom: boolean; isMarksheet: boolean };
+type DeleteConfirm = { key: DocumentType; fileName: string };
 
 export function StudentDocumentsUpload({
   documents, onPickFile, onDeleteFile, consentChecked, onConsentChange, consentError,
-  onPendingChange, requiredDocsError,
+  onPendingChange, note, requiredDocsError,
   sectionCounter = "05 / 06", navButtonsSlot, categoryName, isPwD,
-  initialCustomDocs, initialMarksheets, onCustomDocsMetaChange, onMarksheetMetaChange,
+  initialPending, extraPapers,
 }: StudentDocumentsUploadProps) {
   const birthCertRef = useRef<HTMLInputElement | null>(null);
   const aadhaarRef = useRef<HTMLInputElement | null>(null);
@@ -114,35 +115,17 @@ export function StudentDocumentsUpload({
   const udidRef = useRef<HTMLInputElement | null>(null);
 
   const [localFileObjects, setLocalFileObjects] = useState<Partial<Record<DocumentType, File>>>({});
-  const [pendingMap, setPendingMap] = useState<DocumentPendingMap>({});
-  const [customDocs, setCustomDocs] = useState<CustomDoc[]>(() => (initialCustomDocs || []).map(d => ({ ...d, fileObj: null, fileName: "", uploadedAt: null, url: undefined })));
-  const [newDocName, setNewDocName] = useState("");
-  const [newDocDue, setNewDocDue] = useState("");
-  const [newDocFile, setNewDocFile] = useState<File | null>(null);
-  const [newDocFileName, setNewDocFileName] = useState("");
-  const [newDocError, setNewDocError] = useState("");
-  const newDocFileRef = useRef<HTMLInputElement | null>(null);
-  const [marksheetEntries, setMarksheetEntries] = useState<MarksheetEntry[]>(() => (initialMarksheets || []).map(m => ({ ...m, fileObj: null, fileName: "", url: null })));
-  const [newMarkName, setNewMarkName] = useState("");
-  const [newMarkFile, setNewMarkFile] = useState<File | null>(null);
-  const [newMarkFileName, setNewMarkFileName] = useState("");
-  const [newMarkError, setNewMarkError] = useState("");
-  const newMarkFileRef = useRef<HTMLInputElement | null>(null);
-  const markReplaceRefs = useRef<Record<string, HTMLInputElement | null>>({});
-  const customReplaceRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [pendingMap, setPendingMap] = useState<DocumentPendingMap>(initialPending ?? {});
   const [previewEntry, setPreviewEntry] = useState<PreviewEntry | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirm | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
-
-  useEffect(() => { onCustomDocsMetaChange?.(customDocs.map(d => ({ id: d.id, name: d.name, note: d.note, dueDate: d.dueDate }))); }, [customDocs]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onMarksheetMetaChange?.(marksheetEntries.map(m => ({ id: m.id, name: m.name }))); }, [marksheetEntries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { onPendingChange?.(pendingMap); }, [pendingMap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visibleCards = cardsFor(categoryName, isPwD);
   const stateOf = (key: DocumentType): DocumentState => documents[key] ?? EMPTY_DOC_STATE;
-  const todayISO = new Date().toISOString().slice(0, 10);
-  const maxDueISO = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const todayISO = toLocalISODate();
+  const maxDueISO = toLocalISODate(new Date(Date.now() + 45 * 24 * 60 * 60 * 1000));
   const refFor = (key: DocumentType) => { if (key === "birth_certificate") return birthCertRef; if (key === "aadhaar_card") return aadhaarRef; if (key === "caste_certificate") return casteRef; if (key === "udid_card") return udidRef; if (key === "transfer_certificate") return transferCertRef; return medicalRef; };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>, documentType: DocumentType) => {
@@ -161,37 +144,15 @@ export function StudentDocumentsUpload({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleCards, documents]);
 
-  const confirmDelete = (key: string, fileName: string, isCustom: boolean, isMarksheet = false) => setDeleteConfirm({ key, fileName, isCustom, isMarksheet });
   const executeDelete = () => {
     if (!deleteConfirm) return;
-    if (deleteConfirm.isMarksheet) { setMarksheetEntries(prev => prev.filter(m => m.id !== deleteConfirm.key)); }
-    else if (deleteConfirm.isCustom) { setCustomDocs(prev => prev.filter(d => d.id !== deleteConfirm.key)); }
-    else { const docKey = deleteConfirm.key as DocumentType; setLocalFileObjects((prev) => { const next = { ...prev }; delete next[docKey]; return next; }); onDeleteFile?.(docKey); }
+    const { key } = deleteConfirm;
+    setLocalFileObjects((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    onDeleteFile?.(key);
     setDeleteConfirm(null);
   };
   const togglePending = (key: DocumentType) => setPendingMap(prev => ({ ...prev, [key]: { enabled: !(prev[key]?.enabled ?? false), dueDate: prev[key]?.dueDate ?? "" } }));
   const setPendingDue = (key: DocumentType, val: string) => setPendingMap(prev => ({ ...prev, [key]: { ...(prev[key] ?? { enabled: true }), dueDate: val } }));
-
-  const addCustomDoc = () => {
-    if (!newDocName.trim()) { setNewDocError("Please enter a document name."); return; }
-    if (customDocs.length >= 10) { setNewDocError("Maximum 10 custom documents allowed."); return; }
-    setNewDocError("");
-    const id = "custom-" + Date.now();
-    setCustomDocs(prev => [...prev, { id, name: newDocName.trim(), dueDate: newDocDue, fileObj: newDocFile, fileName: newDocFileName, uploadedAt: newDocFile ? new Date().toLocaleString("en-IN") : null, note: "", url: newDocFile ? URL.createObjectURL(newDocFile) : undefined }]);
-    setNewDocName(""); setNewDocDue(""); setNewDocFile(null); setNewDocFileName("");
-    if (newDocFileRef.current) newDocFileRef.current.value = "";
-  };
-  const addMarksheet = () => {
-    if (!newMarkName.trim()) { setNewMarkError("Please enter a name for this marksheet."); return; }
-    if (marksheetEntries.length >= 10) { setNewMarkError("Maximum 10 marksheets allowed."); return; }
-    setNewMarkError("");
-    const id = "mark-" + Date.now();
-    setMarksheetEntries(prev => [...prev, { id, name: newMarkName.trim(), fileObj: newMarkFile, fileName: newMarkFileName, url: newMarkFile ? URL.createObjectURL(newMarkFile) : null }]);
-    setNewMarkName(""); setNewMarkFile(null); setNewMarkFileName("");
-    if (newMarkFileRef.current) newMarkFileRef.current.value = "";
-  };
-  const replaceMarksheet = (id: string, file: File | null) => { if (!file) return; setMarksheetEntries(prev => prev.map(m => m.id === id ? { ...m, fileObj: file, fileName: file.name, url: URL.createObjectURL(file) } : m)); };
-  const replaceCustomDoc = (id: string, file: File | null) => { if (!file) return; setCustomDocs(prev => prev.map(d => d.id === id ? { ...d, fileObj: file, fileName: file.name, url: URL.createObjectURL(file), uploadedAt: new Date().toLocaleString("en-IN") } : d)); };
 
   const stateClass = (state: DocumentState) => state.status === "success" ? "is-success" : state.status === "error" ? "is-error" : state.status === "uploading" ? "is-uploading" : "";
   const iconContent = (state: DocumentState, fallbackLabel: string) => state.status === "success" ? "v" : state.status === "error" ? "x" : fallbackLabel;
@@ -206,6 +167,7 @@ export function StudentDocumentsUpload({
         </div>
         <span className="doc-counter">{sectionCounter}</span>
       </header>
+      {note ? <p className="doc-subtitle" role="note">{note}</p> : null}
       {requiredDocsError ? <p className="error-msg" role="alert">{requiredDocsError}</p> : null}
 
       {visibleCards.map((spec) => (
@@ -247,13 +209,13 @@ export function StudentDocumentsUpload({
                   <button type="button" className="doc-icon-btn" title="Preview" onClick={() => setPreviewEntry({ title: spec.title, fileObj: localFile })}>Preview</button>
                 )}
                 {state.status === "success" && state.url && !localFile && (
-                  <a href={state.url} target="_blank" rel="noopener noreferrer" className="doc-icon-btn">Preview</a>
+                  <button type="button" onClick={() => void openUploadedFile(state.url as string)} className="doc-icon-btn">Preview</button>
                 )}
                 {state.status === "success" && (
-                  <button type="button" className="doc-icon-btn doc-icon-btn-danger" title="Delete" onClick={() => confirmDelete(spec.key, state.fileName || spec.title, false)}>Delete</button>
+                  <button type="button" className="doc-icon-btn doc-icon-btn-danger" title="Delete" onClick={() => setDeleteConfirm({ key: spec.key, fileName: state.fileName || spec.title })}>Delete</button>
                 )}
               </div>
-              <div className="doc-pending-row">
+              {spec.badge.variant === "req" && state.status !== "success" && <div className="doc-pending-row">
                 <label className="doc-pending-label"><input type="checkbox" checked={pending?.enabled ?? false} onChange={() => togglePending(spec.key)} className="doc-pending-check" />Mark as pending</label>
                 {pending?.enabled && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -261,87 +223,13 @@ export function StudentDocumentsUpload({
                     <input type="date" className="doc-pending-date" value={pending.dueDate} min={todayISO} max={maxDueISO} onChange={(e) => setPendingDue(spec.key, e.target.value)} />
                   </div>
                 )}
-              </div>
+              </div>}
             </article>
           );
         })}
       </div>
 
-      {/* Section 1: Previous Academic Marksheets */}
-      <div className="doc-subsection">
-        <h4 className="doc-subsection-title">Previous Academic Marksheets</h4>
-        <p className="doc-subsection-note">Upload previous year marksheets or report cards (PDF or image, max 10)</p>
-        {marksheetEntries.length < 10 && (
-          <div className="doc-add-row">
-            <input type="text" className="doc-add-input" placeholder="e.g. Class 5 Report Card, Annual Marksheet 2023"
-              value={newMarkName} onChange={(e) => { setNewMarkName(e.target.value); if (newMarkError) setNewMarkError(""); }} />
-            <button type="button" className="doc-pick-btn" onClick={() => newMarkFileRef.current?.click()}>
-              {newMarkFileName ? newMarkFileName.slice(0, 20) + (newMarkFileName.length > 20 ? "..." : "") : "Choose file"}
-            </button>
-            <input ref={newMarkFileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: "none" }}
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) { setNewMarkFile(f); setNewMarkFileName(f.name); } e.target.value = ""; }} />
-            <button type="button" className="doc-add-btn" onClick={addMarksheet}>+ Add</button>
-          </div>
-        )}
-        {newMarkError && <p className="doc-err-msg">{newMarkError}</p>}
-        {marksheetEntries.length > 0 && (
-          <div className="doc-file-list">
-            {marksheetEntries.map((entry) => (
-              <div key={entry.id} className="doc-file-row">
-                <span className="doc-file-icon">PDF</span>
-                <div className="doc-file-info">
-                  <span className="doc-file-name">{entry.name}</span>
-                  {entry.fileName ? <span className="doc-file-fname">{entry.fileName}</span> : <span className="doc-file-fname doc-file-fname-warn">No file attached</span>}
-                </div>
-                <div className="doc-file-actions">
-                  {entry.fileObj && <button type="button" className="doc-act-btn" onClick={() => setPreviewEntry({ title: entry.name, fileObj: entry.fileObj! })}>Preview</button>}
-                  <input ref={(el) => { markReplaceRefs.current[entry.id] = el; }} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: "none" }} onChange={(e) => { replaceMarksheet(entry.id, e.target.files?.[0] || null); e.target.value = ""; }} />
-                  <button type="button" className="doc-act-btn" onClick={() => markReplaceRefs.current[entry.id]?.click()}>{entry.fileName ? "Replace" : "Upload"}</button>
-                  <button type="button" className="doc-act-btn doc-act-danger" onClick={() => confirmDelete(entry.id, entry.name, false, true)}>Delete</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Section 2: Custom Documents */}
-      <div className="doc-subsection">
-        <h4 className="doc-subsection-title">Custom Documents</h4>
-        <p className="doc-subsection-note">Add any additional documents required by your school (max 10)</p>
-        {customDocs.length < 10 && (
-          <div className="doc-add-row">
-            <input type="text" className="doc-add-input" placeholder="Document name (e.g. Bonafide Certificate)"
-              value={newDocName} onChange={(e) => { setNewDocName(e.target.value); if (newDocError) setNewDocError(""); }} />
-            <button type="button" className="doc-pick-btn" onClick={() => newDocFileRef.current?.click()}>
-              {newDocFileName ? newDocFileName.slice(0, 20) + (newDocFileName.length > 20 ? "..." : "") : "Choose file"}
-            </button>
-            <input ref={newDocFileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: "none" }}
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) { setNewDocFile(f); setNewDocFileName(f.name); } e.target.value = ""; }} />
-            <button type="button" className="doc-add-btn" onClick={addCustomDoc}>+ Add</button>
-          </div>
-        )}
-        {newDocError && <p className="doc-err-msg">{newDocError}</p>}
-        {customDocs.length > 0 && (
-          <div className="doc-file-list">
-            {customDocs.map((doc) => (
-              <div key={doc.id} className="doc-file-row">
-                <span className="doc-file-icon">DOC</span>
-                <div className="doc-file-info">
-                  <span className="doc-file-name">{doc.name}</span>
-                  {doc.fileName ? <span className="doc-file-fname">{doc.fileName}</span> : <span className="doc-file-fname doc-file-fname-warn">No file attached</span>}
-                </div>
-                <div className="doc-file-actions">
-                  {doc.fileObj && <button type="button" className="doc-act-btn" onClick={() => setPreviewEntry({ title: doc.name, fileObj: doc.fileObj! })}>Preview</button>}
-                  <input ref={(el) => { customReplaceRefs.current[doc.id] = el; }} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: "none" }} onChange={(e) => { replaceCustomDoc(doc.id, e.target.files?.[0] || null); e.target.value = ""; }} />
-                  <button type="button" className="doc-act-btn" onClick={() => customReplaceRefs.current[doc.id]?.click()}>{doc.fileName ? "Replace" : "Upload"}</button>
-                  <button type="button" className="doc-act-btn doc-act-danger" onClick={() => confirmDelete(doc.id, doc.name, true)}>Delete</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      {extraPapers}
 
       <div className="doc-callout doc-rte">
         <span className="doc-rte-icon" aria-hidden="true">i</span>
@@ -417,7 +305,6 @@ export function StudentDocumentsUpload({
         .doc-icon-pill { background:#fdeff0; color:#be123c; }
         .doc-badge { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px; font-size:10.5px; font-weight:600; letter-spacing:0.6px; text-transform:uppercase; white-space:nowrap; }
         .doc-badge-req { background:#fee2e2; color:#b91c1c; }
-        .doc-badge-mask { background:#ffedd5; color:#9a3412; }
         .doc-badge-opt { background:#f3f4f6; color:#6b7280; }
         .doc-card-title { margin:0; font-size:16px; font-weight:700; color:#111827; }
         .doc-card-body { display:flex; flex-direction:column; gap:4px; }

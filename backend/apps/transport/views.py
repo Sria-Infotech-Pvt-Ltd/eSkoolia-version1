@@ -13,6 +13,7 @@ import math
 from datetime import date as date_cls
 from datetime import timedelta
 
+from django.http import Http404
 from django.db import transaction
 from django.db.models import Avg, Count, Max, Q, Sum
 from django.db.models.functions import TruncMonth
@@ -22,6 +23,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import MethodNotAllowed, ValidationError
 from rest_framework.response import Response
 
+from apps.core.deletion import KeepsRecords
+from apps.core.name_search import full_name_q
 from apps.core.models import AcademicYear
 from apps.core.views import PermissionScopedViewSet, TenantQueryMixin
 
@@ -72,12 +75,14 @@ def _truthy(value):
 
 
 # Transport API Views
-class VehicleViewSet(TenantQueryMixin, PermissionScopedViewSet):
+class VehicleViewSet(KeepsRecords, TenantQueryMixin, PermissionScopedViewSet):
     """
     Vehicles. Filters: vehicle_type, operational_status, route (id), archived
     (true/false; default returns all, as before), compliance (expiring|expired),
     search (number, model, driver).
     """
+
+    instead = "Set the vehicle inactive instead."
 
     model = Vehicle
     serializer_class = VehicleSerializer
@@ -123,8 +128,7 @@ class VehicleViewSet(TenantQueryMixin, PermissionScopedViewSet):
             queryset = queryset.filter(
                 Q(vehicle_no__icontains=search)
                 | Q(vehicle_model__icontains=search)
-                | Q(driver__first_name__icontains=search)
-                | Q(driver__last_name__icontains=search)
+                | full_name_q(search, "driver__")
             )
         # Explicit order: annotated (GROUP BY) querysets drop Meta.ordering, which made pagination unstable.
         return queryset.distinct().order_by("vehicle_no", "id")
@@ -198,11 +202,15 @@ class VehicleViewSet(TenantQueryMixin, PermissionScopedViewSet):
         serializer.save(school=school, academic_year=academic_year)
 
 
-class TransportRouteViewSet(TenantQueryMixin, PermissionScopedViewSet):
+class TransportRouteViewSet(KeepsRecords, TenantQueryMixin, PermissionScopedViewSet):
     """
     Routes. Filters: zone, shift, active (true/false), search (title, code).
     Detail responses include the ordered stops; builder/optimize/analytics unchanged.
+    A new route may be sent with its `stops`; then all of it is saved or none of it.
     """
+
+    deletes_with = ("transport.BusStop",)
+    instead = "Set the route inactive instead."
 
     model = TransportRoute
     serializer_class = TransportRouteSerializer
@@ -256,7 +264,17 @@ class TransportRouteViewSet(TenantQueryMixin, PermissionScopedViewSet):
         if not academic_year:
             raise ValidationError({"academic_year": "No academic year found for your school. Please create one first."})
         
-        serializer.save(school=school, academic_year=academic_year)
+        stops = self.request.data.get("stops") or []
+        if not isinstance(stops, list) or not all(isinstance(stop, dict) for stop in stops):
+            raise ValidationError({"stops": "Send the stops as a list."})
+        with transaction.atomic():
+            route = serializer.save(school=school, academic_year=academic_year)
+            for order, stop in enumerate(stops, start=1):
+                row = BusStopSerializer(data={**stop, "route": route.pk, "stop_order": order}, context=self.get_serializer_context())
+                if not row.is_valid():
+                    reasons = " ".join(str(message) for messages in row.errors.values() for message in messages)
+                    raise ValidationError({"stops": f"Stop {order}: {reasons}"})
+                row.save()
 
     @action(detail=True, methods=["get"], url_path="builder")
     def builder(self, request, pk=None):
@@ -415,7 +433,7 @@ class BusStopViewSet(NoSchoolColumnCreateMixin, TenantQueryMixin, PermissionScop
     
     def get_queryset(self):
         user = self.request.user
-        queryset = BusStop.objects.all()
+        queryset = BusStop.objects.filter(active_status=True)
         if user.school_id:
             queryset = queryset.filter(route__school_id=user.school_id)
         else:
@@ -438,7 +456,7 @@ class BusStopViewSet(NoSchoolColumnCreateMixin, TenantQueryMixin, PermissionScop
         route_id = payload.get("route")
         stop_order = payload.get("stop_order")
         if route_id and (stop_order is None or str(stop_order).strip() == ""):
-            max_order = BusStop.objects.filter(route_id=route_id).order_by("-stop_order").values_list("stop_order", flat=True).first() or 0
+            max_order = BusStop.objects.filter(route_id=route_id, active_status=True).order_by("-stop_order").values_list("stop_order", flat=True).first() or 0
             payload["stop_order"] = max_order + 1
 
         serializer = self.get_serializer(data=payload)
@@ -458,15 +476,22 @@ class BusStopViewSet(NoSchoolColumnCreateMixin, TenantQueryMixin, PermissionScop
         return Response(serializer.data)
 
     def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        route_id = instance.route_id
-        response = super().destroy(request, *args, **kwargs)
-        remaining_stops = BusStop.objects.filter(route_id=route_id).order_by("stop_order", "id")
-        for index, stop in enumerate(remaining_stops, start=1):
-            if stop.stop_order != index:
-                stop.stop_order = index
-                stop.save(update_fields=["stop_order"])
-        return response
+        """Take a stop off its route. Its students go to Pending; a stop with trips behind it is archived, not deleted."""
+        stop = self.get_object()
+        with transaction.atomic():
+            allocation_service.release_allocations(list(stop.allocations.all()))
+            if stop.pickups.exists() or stop.arrivals.exists():
+                stop.buses_heading_to.update(next_stop=None)
+                stop.active_status = False
+                stop.stop_name = f"{stop.stop_name[:170]} (removed, {stop.pk})"  # frees the name for a new stop on this route
+                stop.save(update_fields=["active_status", "stop_name", "updated_at"])
+            else:
+                stop.delete()
+            for index, left in enumerate(BusStop.objects.filter(route_id=stop.route_id, active_status=True).order_by("stop_order", "id"), start=1):
+                if left.stop_order != index:
+                    left.stop_order = index
+                    left.save(update_fields=["stop_order"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=["put"], url_path="reorder")
     def reorder(self, request):
@@ -495,7 +520,7 @@ class BusStopViewSet(NoSchoolColumnCreateMixin, TenantQueryMixin, PermissionScop
             stop.stop_order = int(item["stop_order"])
 
         BusStop.objects.bulk_update(stops, ["stop_order"])  # type: ignore[arg-type]
-        ordered = BusStop.objects.filter(route_id=stops[0].route_id).order_by("stop_order", "id")
+        ordered = BusStop.objects.filter(route_id=stops[0].route_id, active_status=True).order_by("stop_order", "id")
         for index, stop in enumerate(ordered, start=1):
             if stop.stop_order != index:
                 stop.stop_order = index
@@ -991,8 +1016,7 @@ class TransportStaffProfileViewSet(TenantQueryMixin, PermissionScopedViewSet):
         search = (params.get("search") or "").strip()
         if search:
             queryset = queryset.filter(
-                Q(staff__first_name__icontains=search)
-                | Q(staff__last_name__icontains=search)
+                full_name_q(search, "staff__")
                 | Q(staff__staff_no__icontains=search)
                 | Q(staff__driving_license__icontains=search)
             )
@@ -1018,7 +1042,7 @@ class TransportStaffProfileViewSet(TenantQueryMixin, PermissionScopedViewSet):
         staff = staff_eligibility.eligible_staff(request.user.school_id, role or None).exclude(transport_profile__isnull=False)
         search = (request.query_params.get("search") or "").strip()
         if search:
-            staff = staff.filter(Q(first_name__icontains=search) | Q(last_name__icontains=search) | Q(staff_no__icontains=search))
+            staff = staff.filter(full_name_q(search) | Q(staff_no__icontains=search))
         return Response([
             {
                 "id": member.id,
@@ -1060,8 +1084,7 @@ class StudentTransportAllocationViewSet(TenantQueryMixin, PermissionScopedViewSe
         search = (params.get("search") or "").strip()
         if search:
             queryset = queryset.filter(
-                Q(student__first_name__icontains=search)
-                | Q(student__last_name__icontains=search)
+                full_name_q(search, "student__")
                 | Q(student__admission_no__icontains=search)
                 | Q(stop__stop_name__icontains=search)
             )
@@ -1086,7 +1109,7 @@ class StudentTransportAllocationViewSet(TenantQueryMixin, PermissionScopedViewSe
         search = (request.query_params.get("search") or "").strip()
         if search:
             students = students.filter(
-                Q(first_name__icontains=search) | Q(last_name__icontains=search) | Q(admission_no__icontains=search)
+                full_name_q(search) | Q(admission_no__icontains=search)
             )
         return Response([
             {
@@ -1417,6 +1440,9 @@ class TransportDashboardViewSet(PermissionScopedViewSet):
     permission_codes = {"*": DASHBOARD_VIEW}
     http_method_names = ["get", "head", "options"]
 
+    def get_object(self):
+        raise Http404("There is one record for the whole school; it has no number.")
+
     def list(self, request, *args, **kwargs):
         query = ReportQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
@@ -1480,6 +1506,9 @@ class TransportSettingsViewSet(PermissionScopedViewSet):
     permission_classes = [permissions.IsAuthenticated]
     permission_codes = {"*": SETTINGS_VIEW, "save": SETTINGS_EDIT}
     http_method_names = ["get", "put", "patch", "head", "options"]
+
+    def get_object(self):
+        raise Http404("There is one record for the whole school; it has no number.")
 
     def list(self, request, *args, **kwargs):
         return Response(get_settings(request.user.school_id))

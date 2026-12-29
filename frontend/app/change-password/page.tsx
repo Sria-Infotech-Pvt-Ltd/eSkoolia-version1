@@ -313,8 +313,8 @@ function ChangePasswordPage() {
                   <span className="material-symbols-outlined filled">shield_person</span>
                 </div>
                 <div>
-                  <p>End-to-End Encrypted</p>
-                  <span>Your password is hashed and never stored in plain text.</span>
+                  <p>Kept safe</p>
+                  <span>Nobody at the school can see your password.</span>
                 </div>
               </div>
             </div>
@@ -325,7 +325,7 @@ function ChangePasswordPage() {
       {/* Footer */}
       <footer className="compact-footer">
         <p>
-          © 2024 <strong>{SCHOOL_NAME} Institutional Node</strong>.{" "}
+          © {new Date().getFullYear()} <strong>{SCHOOL_NAME}</strong>.{" "}
           <span>eSkoolia Infrastructure</span>
         </p>
         <nav>

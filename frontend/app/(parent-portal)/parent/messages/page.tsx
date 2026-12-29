@@ -13,8 +13,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Send, Mail, MailOpen, Reply, Sparkles } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePortalNotifications } from "@/hooks/usePortalNotifications";
+import { ChildTabs } from "@/components/parent/ChildTabs";
 import { useParentChild } from "@/contexts/ParentChildContext";
-import { fetchParentMessages, type InAppMessageItem } from "@/lib/api/parent";
+import { fetchChildTeachers, fetchParentMessages, type ChildTeacherItem, type InAppMessageItem } from "@/lib/api/parent";
 import ComposeParentMessageModal from "@/components/parent/ComposeParentMessageModal";
 
 function Skeleton({ h = 16 }: { h?: number }) {
@@ -42,6 +43,16 @@ export default function ParentMessagesPage() {
   const [selected, setSelected] = useState<InAppMessageItem | null>(null);
   const [composeReplyTo, setComposeReplyTo] = useState<{ recipientId: number; recipientName: string; subject: string } | undefined>(undefined);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [classTeacher, setClassTeacher] = useState<ChildTeacherItem | undefined>(undefined);
+  const childId = selectedChild?.id;
+
+  useEffect(() => {
+    if (!childId) return;
+    let current = true;
+    setClassTeacher(undefined);
+    fetchChildTeachers(childId).then((all) => { if (current) setClassTeacher(all.find((t) => t.role === "Class Teacher")); }).catch(() => {});
+    return () => { current = false; };
+  }, [childId]);
   const [liveBanner, setLiveBanner] = useState(false);
 
   const load = useCallback(() => {
@@ -89,9 +100,11 @@ export default function ParentMessagesPage() {
         </div>
         <button onClick={() => openCompose(undefined)} disabled={!selectedChild}
           style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 18px", borderRadius: 9, border: "none", background: "#0369A1", color: "#fff", fontSize: 13, fontWeight: 600, cursor: selectedChild ? "pointer" : "default", opacity: selectedChild ? 1 : 0.6 }}>
-          <Send size={15} /> New Message
+          <Send size={15} /> {classTeacher ? `Message class teacher (${classTeacher.name})` : "New Message"}
         </button>
       </div>
+
+      <ChildTabs />
 
       {liveBanner && (
         <div style={{ display: "flex", alignItems: "center", gap: 7, background: "var(--info-soft)", border: "1px solid transparent", borderRadius: 9, padding: "9px 13px", color: "var(--info)", fontSize: 12.5, marginBottom: 16 }}>

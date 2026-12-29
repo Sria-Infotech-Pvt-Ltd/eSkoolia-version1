@@ -1,7 +1,4 @@
-import { FLAT_INDEX } from '@/lib/routes';
-
 export type Intent =
-  | { kind: 'navigate'; path: string; label: string }
   | { kind: 'phone-lookup'; phone: string }
   | { kind: 'report-absence'; query: string }
   | { kind: 'report-bus'; query: string }
@@ -12,15 +9,33 @@ export type Intent =
   | { kind: 'compose-message'; topic: string; raw: string }
   | { kind: 'fuzzy-pages'; query: string };
 
-/** Exact page match against the flat route index */
-function exactPageMatch(norm: string) {
-  return FLAT_INDEX.find(e => {
-    const label = e.label.toLowerCase();
-    const synonyms = (e as { synonyms?: string[] }).synonyms ?? [];
-    return label === norm
-      || label.replace(/\s+/g, '') === norm.replace(/\s+/g, '')
-      || synonyms.some((s: string) => s.toLowerCase() === norm);
-  }) ?? null;
+const DAYS = 'today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thurs?|thu|fri|sat|sun';
+const TIME = '\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm)?';
+const PLAN_VERB = '(?:add|schedule|plan|remind\\s+me(?:\\s+to)?)';
+// "add wednesday 10am staff meeting" and "schedule staff meeting on wednesday at 10am"
+const DAY_FIRST = new RegExp(`^${PLAN_VERB}\\s+(?:on\\s+)?(${DAYS})\\s+(?:at\\s+)?(${TIME})\\s+(.+)$`, 'i');
+const TITLE_FIRST = new RegExp(`^${PLAN_VERB}\\s+(.+?)\\s+(?:on\\s+)?(${DAYS})\\s+(?:at\\s+)?(${TIME})$`, 'i');
+
+/** The date a planner request means: a weekday is the next one still to come. */
+export function plannerDate(day: string, time: string, now = new Date()): { date: Date; time: string } | null {
+  const t = time.toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?$/);
+  if (!t) return null;
+  let hour = Number(t[1]);
+  const minute = Number(t[2] ?? 0);
+  if (t[3] === 'pm' && hour < 12) hour += 12;
+  if (t[3] === 'am' && hour === 12) hour = 0;
+  if (!t[3] && hour >= 1 && hour <= 6) hour += 12; // "at 3" in a school means the afternoon
+  if (hour > 23 || minute > 59) return null;
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute);
+  const name = day.toLowerCase();
+  if (name === 'tomorrow') date.setDate(date.getDate() + 1);
+  else if (name !== 'today') {
+    const wanted = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(name.slice(0, 3));
+    let ahead = (wanted - date.getDay() + 7) % 7;
+    if (ahead === 0 && date < now) ahead = 7;
+    date.setDate(date.getDate() + ahead);
+  }
+  return { date, time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` };
 }
 
 /**
@@ -32,8 +47,9 @@ function exactPageMatch(norm: string) {
  * IntentResolver and then the FAQProvider before falling back to actual
  * page search. See lib/bot/ for that generic, module-agnostic layer.
  *
- * Priority: phone → call-log reporting → exact page match → planner task
- * → compose message → enquiry lookup → fuzzy fallback (resolver/FAQ/pages)
+ * Opening a page is decided before this is called (lib/aiSearch.ts).
+ * Priority: phone → call-log reporting → planner task → compose message
+ * → enquiry lookup → fuzzy fallback (resolver/FAQ/pages)
  */
 export function parseIntent(q: string): Intent {
   const norm = q.toLowerCase().trim();
@@ -70,17 +86,12 @@ export function parseIntent(q: string): Intent {
     return { kind: 'report-emergency', query: norm };
   }
 
-  // 1. Exact page/module match — navigate immediately
-  const exact = exactPageMatch(norm);
-  if (exact) return { kind: 'navigate', path: exact.path, label: exact.label };
-
   // 2. Planner task: "add wednesday 12pm meeting with parents of Anil"
-  const plannerMatch = norm.match(
-    /^add\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(.+)/i
-  );
-  if (plannerMatch) {
-    return { kind: 'planner-task', day: plannerMatch[1], time: plannerMatch[2], title: plannerMatch[3], raw: norm };
-  }
+  const typed = q.trim(); // the title keeps its capital letters
+  const dayFirst = typed.match(DAY_FIRST);
+  if (dayFirst) return { kind: 'planner-task', day: dayFirst[1], time: dayFirst[2], title: dayFirst[3], raw: norm };
+  const titleFirst = typed.match(TITLE_FIRST);
+  if (titleFirst) return { kind: 'planner-task', day: titleFirst[2], time: titleFirst[3], title: titleFirst[1], raw: norm };
 
   // 3. Compose / draft message
   const composeMatch = /^(compose|draft|write|create|generate)\s+(message|msg|reply|note|letter|email|sms|communication)\s+(?:to|for|about)?\s*(.+)/i.exec(norm);

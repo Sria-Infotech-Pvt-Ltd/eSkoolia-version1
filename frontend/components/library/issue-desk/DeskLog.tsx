@@ -46,7 +46,8 @@ export function DeskLog({ refreshKey }: { refreshKey: number }) {
       <h2 style={{ margin: "0 0 4px", fontSize: 15, color: "var(--ink-1)" }}>Today at the Desk</h2>
       {log ? (
         <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 10 }}>
-          {log.counts.issue} issued, {log.counts.return + log.counts.lost + log.counts.damaged} returned, {log.counts.renewal} renewed
+          {log.counts.issue} issued, {log.counts.return} returned, {log.counts.renewal} renewed
+          {log.counts.lost + log.counts.damaged > 0 ? `, ${log.counts.lost + log.counts.damaged} lost or damaged` : null}
         </div>
       ) : null}
       {!log && !error ? <SkeletonRows rows={5} columns={1} /> : null}

@@ -94,8 +94,8 @@ export default function ClassesPanel({ classes, loading, onRefresh, showToast }:
       await apiRequestWithRefresh(`/api/v1/core/classes/${c.id}/`, { method: "DELETE" });
       showToast(`Class "${c.name}" deleted.`);
       onRefresh();
-    } catch {
-      showToast("Failed to delete class.", "error");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to delete class.", "error");
     } finally {
       setDeletingId(null);
     }
@@ -141,8 +141,8 @@ export default function ClassesPanel({ classes, loading, onRefresh, showToast }:
       await apiRequestWithRefresh(`/api/v1/core/sections/${sec.id}/`, { method: "DELETE" });
       showToast(`Section "${sec.name}" deleted.`);
       onRefresh();
-    } catch {
-      showToast("Failed to delete section.", "error");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to delete section.", "error");
     } finally {
       setDeletingSectionId(null);
     }

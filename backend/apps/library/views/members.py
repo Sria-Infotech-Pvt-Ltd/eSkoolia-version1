@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.core.name_search import full_name_q
 from apps.access_control.models import UserRole
 from apps.core.exceptions import PermissionDenied
 from apps.hr.models import Staff
@@ -188,7 +189,7 @@ class LibraryMemberViewSet(LibraryViewSet):
                 .select_related("current_class", "current_section")
             )
             if query:
-                students = students.filter(Q(first_name__icontains=query) | Q(last_name__icontains=query) | Q(admission_no__icontains=query))
+                students = students.filter(full_name_q(query) | Q(admission_no__icontains=query))
             for student in students.order_by("first_name", "last_name", "id")[:limit]:
                 rows.append(
                     {
@@ -206,7 +207,7 @@ class LibraryMemberViewSet(LibraryViewSet):
             staff = Staff.objects.filter(school=school, status=Staff.STATUS_ACTIVE).exclude(library_memberships__isnull=False).annotate(is_teacher=is_teacher)
             staff = staff.filter(is_teacher=(kind == "teacher"))
             if query:
-                staff = staff.filter(Q(first_name__icontains=query) | Q(last_name__icontains=query) | Q(staff_no__icontains=query))
+                staff = staff.filter(full_name_q(query) | Q(staff_no__icontains=query))
             for person in staff.order_by("first_name", "last_name", "id")[:limit]:
                 rows.append(
                     {

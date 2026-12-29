@@ -274,6 +274,34 @@ export default function ChildrenPage() {
               </div>
             </div>
 
+            {/* Subjects */}
+            <div style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden", background: "var(--bg-1)" }}>
+              <div style={{ padding: "13px 18px", borderBottom: "1px solid var(--bd)", display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ width: 26, height: 26, borderRadius: 7, background: "var(--pu-soft)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <GraduationCap size={13} color="var(--pu)" strokeWidth={1.8} />
+                </div>
+                <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--ink-1)" }}>Subjects</span>
+              </div>
+              <div style={{ padding: "16px 20px", display: "grid", gap: 12 }}>
+                {detail.subjects.length === 0 && (
+                  <span style={{ fontSize: 13, color: "var(--ink-3)" }}>The school has not added this child&apos;s subjects yet.</span>
+                )}
+                {Array.from(new Set(detail.subjects.map((item) => item.category))).map((category) => (
+                  <div key={category}>
+                    <div style={{ fontSize: 11.5, color: "var(--ink-3)", marginBottom: 6 }}>{category}</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {detail.subjects.filter((item) => item.category === category).map((item) => (
+                        <span key={item.name} style={{
+                          fontSize: 12.5, fontWeight: 600, padding: "4px 10px", borderRadius: 99,
+                          background: item.chosen ? "var(--pu-soft)" : "var(--bg-2)", color: item.chosen ? "var(--pu)" : "var(--ink-2)",
+                        }}>{item.name}</span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* Attendance */}
             <div style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden", background: "#fff" }}>
               <div style={{ padding: "13px 18px", borderBottom: "1px solid var(--bd)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { downloadCsv } from "@/lib/csv";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download, Search, Plus } from "lucide-react";
@@ -53,22 +54,12 @@ function getClassName(classes: ApiSchoolClass[], id: number | null): string {
   return classes.find((c) => c.id === id)?.name ?? "Unknown";
 }
 
-function exportCSV(rows: ApiInquiry[], filename: string) {
-  const headers = ["Name", "Phone", "Email", "Class", "Stage", "Source", "Assigned", "Query Date", "Follow-up"];
-  const lines = rows.map((i) => [
-    i.full_name, i.phone, i.email || "",
-    i.class_name_resolved || "",
-    i.status, i.source_name || "",
-    i.assigned || "",
-    i.query_date || "",
-    i.next_follow_up_date || "",
-  ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
-  const csv = [headers.join(","), ...lines].join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
+export function exportCSV(rows: ApiInquiry[], filename: string) {
+  downloadCsv(filename, [
+    { header: "Name", value: (i) => i.full_name }, { header: "Phone", value: (i) => i.phone }, { header: "Email", value: (i) => i.email },
+    { header: "Class", value: (i) => i.class_name_resolved }, { header: "Stage", value: (i) => i.status }, { header: "Source", value: (i) => i.source_name },
+    { header: "Assigned", value: (i) => i.assigned }, { header: "Query Date", value: (i) => i.query_date }, { header: "Follow-up", value: (i) => i.next_follow_up_date },
+  ], rows);
 }
 
 export function ClassWorkspace({

@@ -1,14 +1,5 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import ReportExplorer from "@/components/reports/ReportExplorer";
-import ReportNotFound from "@/components/reports/ReportNotFound";
-import { getReportDefinition } from "@/lib/reports-config";
-
-export default function StaffReportPage() {
-    const definition = getReportDefinition("staff");
-    if (!definition) {
-        return <ReportNotFound title="Staff Report" />;
-    }
-    return <ReportExplorer definition={definition} />;
+export default function Page() {
+  redirect("/reports/hr/staff-attendance");
 }
-

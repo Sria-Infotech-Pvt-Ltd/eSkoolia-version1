@@ -1,5 +1,7 @@
 "use client";
 
+import { saveCsv } from "@/lib/csv";
+import { toLocalISODate } from "@/lib/local-date";
 import React, { useEffect, useMemo, useState } from "react";
 import { AreaChart, Area, XAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import {
@@ -250,14 +252,7 @@ function exportCSV(data: AnalyticsData) {
     ["Counsellor", "Total", "Enrolled", "Conversion %"],
     ...data.counsellor_stats.map((c) => [c.assigned, c.total, c.enrolled, c.conversion_pct]),
   ];
-  const csv = rows.map((r) => r.join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `admissions-analytics-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  saveCsv(`admissions-analytics-${toLocalISODate()}.csv`, rows);
 }
 
 /* ─────────────────────── main component ─────────────────────── */

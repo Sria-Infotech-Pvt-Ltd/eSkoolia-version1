@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState, useRef } from "react";
+import { ExportButton } from "@/components/common/ExportButton";
+import { toLocalISODate } from "@/lib/local-date";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { ToastContainer, toast } from "react-toastify";
 import s from "./VisitorBookPanel.module.css";
@@ -131,7 +133,7 @@ export function PostalReceivePanel() {
     }
   };
 
-  const todayDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayDate = useMemo(() => toLocalISODate(), []);
 
   const load = async () => {
     try {
@@ -501,6 +503,16 @@ export function PostalReceivePanel() {
               <span className={s.stepBadge}>03</span>
               <span className={s.sectionTitle}>Browse Postal Receive</span>
               <span className={s.sectionSub}>&mdash; view, edit, or delete existing records.</span>
+              <span style={{ marginLeft: "auto" }}>
+                <ExportButton name="post-received" load={() => filteredSorted} columns={[
+                  { header: "Date", value: (r) => r.date },
+                  { header: "Reference No", value: (r) => r.reference_no },
+                  { header: "From", value: (r) => r.from_title },
+                  { header: "To", value: (r) => r.to_title },
+                  { header: "Address", value: (r) => r.address },
+                  { header: "Note", value: (r) => r.note },
+                ]} />
+              </span>
             </div>
 
             <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: "12px", overflow: "hidden" }}>

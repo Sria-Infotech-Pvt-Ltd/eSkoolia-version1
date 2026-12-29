@@ -73,7 +73,10 @@ def export_competition_pdf(competition_id: int) -> str:
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4)
     styles = getSampleStyleSheet()
+    from apps.settings.branding import reportlab_header
+
     story = [
+        *reportlab_header(comp.school, doc.width),
         Paragraph(f"<b>{comp.name}</b>", styles["Title"]),
         Paragraph(
             f"{comp.date} · {comp.get_level_display()} · {comp.get_comp_type_display()}",

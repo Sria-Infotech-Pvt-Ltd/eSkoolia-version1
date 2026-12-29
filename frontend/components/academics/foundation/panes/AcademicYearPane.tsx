@@ -1,4 +1,5 @@
 "use client"; // force reload 1
+import { toLocalISODate } from "@/lib/local-date";
 import { useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import type { AcademicYear, Toast } from "../types";
@@ -60,8 +61,8 @@ function splitTermDates(startStr: string, endStr: string, count: number): TermDa
     const s = new Date(start + chunk * i);
     const e = new Date(i === count - 1 ? end : start + chunk * (i + 1) - 86400000);
     return {
-      start_date: s.toISOString().slice(0, 10),
-      end_date:   e.toISOString().slice(0, 10),
+      start_date: toLocalISODate(s),
+      end_date:   toLocalISODate(e),
     };
   });
 }
@@ -234,7 +235,7 @@ export default function AcademicYearPane({ years, loading, onRefresh, showToast,
         setPendingDelete(null);
         onRefresh();
       } else {
-        showToast("Failed to delete.", "error");
+        showToast(msg || "Failed to delete.", "error");
       }
     }
     finally { setDelId(null); }

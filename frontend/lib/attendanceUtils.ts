@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import { toast } from 'react-toastify';
 
 export type AttendanceCsvStatus = 'P' | 'A' | 'L';
@@ -103,7 +104,7 @@ function escapeCsvValue(value: string | number | null | undefined): string {
 
 function buildDefaultFilename(records: AttendanceRecord[], providedFilename?: string): string {
   if (providedFilename?.trim()) return providedFilename.trim();
-  const sourceDate = records.find((record) => DATE_PATTERN.test(record.date))?.date ?? new Date().toISOString().slice(0, 10);
+  const sourceDate = records.find((record) => DATE_PATTERN.test(record.date))?.date ?? toLocalISODate();
   return `attendance_export_${sourceDate}.csv`;
 }
 

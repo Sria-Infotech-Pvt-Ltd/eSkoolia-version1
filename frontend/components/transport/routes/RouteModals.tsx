@@ -180,11 +180,23 @@ export function AddRouteWizard({
   const [lngInput, setLngInput] = useState("");
   // Vehicles without a route first.
   const vehicleOptions = [...freePlates, ...plates.filter((p) => !freePlates.includes(p))];
-  const driverOptions = drivers.filter((d) => !d.archived && d.status !== "Inactive" && daysLeft(d.licenceValidTill) >= 0).map((d) => d.name);
-  const attendantOptions = attendants.filter((a) => !a.archived && a.status !== "Inactive" && daysLeft(a.firstAidValidTill) >= 0).map((a) => a.name);
-  const [bus, setBus] = useState(vehicleOptions[0] ?? "");
-  const [driver, setDriver] = useState(driverOptions[0] ?? "");
-  const [attendant, setAttendant] = useState(attendantOptions[0] ?? "");
+  const driverOptions = drivers.filter((d) => !d.archived && d.status !== "Inactive" && daysLeft(d.licenceValidTill) >= 0);
+  const attendantOptions = attendants.filter((a) => !a.archived && a.status !== "Inactive" && daysLeft(a.firstAidValidTill) >= 0);
+  // Only a free vehicle is suggested, with the crew already on it: nothing is taken off another route unless someone picks it.
+  const [bus, setBus] = useState(freePlates[0] ?? "");
+  const crewOf = (plate: string) => ({
+    driver: (plate && driverOptions.find((d) => d.vehicleReg === plate)?.name) || "",
+    attendant: (plate && attendantOptions.find((a) => a.busReg === plate)?.name) || "",
+  });
+  const [driver, setDriver] = useState(() => crewOf(bus).driver);
+  const [attendant, setAttendant] = useState(() => crewOf(bus).attendant);
+  const pickBus = (plate: string) => { setBus(plate); setDriver(crewOf(plate).driver); setAttendant(crewOf(plate).attendant); };
+  const onOther = (plate: string) => (plate && plate !== bus ? ` · now on ${plate}` : "");
+  const moves = [
+    bus && !freePlates.includes(bus) && `${bus} is already on another route and will be moved to this one.`,
+    ...[drivers.find((d) => d.name === driver)?.vehicleReg, attendants.find((a) => a.name === attendant)?.busReg]
+      .map((plate, i) => plate && plate !== bus && `${i ? attendant : driver} will be moved from ${plate} to ${bus || "this route"}.`),
+  ].filter(Boolean);
   const [errors, setErrors] = useState<{ code?: string; name?: string; stops?: string }>({});
 
   const addStop = () => {
@@ -295,24 +307,28 @@ export function AddRouteWizard({
       {step === 3 && (
         <div className="tp-form-grid">
           <Field label="Vehicle" hint="Vehicles without a route listed first">
-            <Select value={bus} onChange={(e) => setBus(e.target.value)}>
+            <Select value={bus} onChange={(e) => pickBus(e.target.value)}>
               <option value="">No vehicle yet</option>
-              {vehicleOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+              {vehicleOptions.map((p) => <option key={p} value={p}>{p}{freePlates.includes(p) ? "" : " · on another route"}</option>)}
             </Select>
           </Field>
-          <Field label="Driver" hint="Only drivers with a valid licence">
-            <Select value={driver} onChange={(e) => setDriver(e.target.value)}>
+          <Field label="Driver" hint={bus ? "Only drivers with a valid licence" : "Choose a vehicle first"}>
+            <Select disabled={!bus} value={driver} onChange={(e) => setDriver(e.target.value)}>
               <option value="">No driver yet</option>
-              {driverOptions.map((n) => <option key={n} value={n}>{n}</option>)}
+              {driverOptions.map((d) => <option key={d.id} value={d.name}>{d.name}{onOther(d.vehicleReg)}</option>)}
             </Select>
           </Field>
-          <Field label="Attendant" hint="First-aid certified attendants">
-            <Select value={attendant} onChange={(e) => setAttendant(e.target.value)}>
+          <Field label="Attendant" hint={bus ? "First-aid certified attendants" : "Choose a vehicle first"}>
+            <Select disabled={!bus} value={attendant} onChange={(e) => setAttendant(e.target.value)}>
               <option value="">No attendant yet</option>
-              {attendantOptions.map((n) => <option key={n} value={n}>{n}</option>)}
+              {attendantOptions.map((a) => <option key={a.id} value={a.name}>{a.name}{onOther(a.busReg)}</option>)}
             </Select>
           </Field>
         </div>
+      )}
+
+      {step >= 3 && moves.length > 0 && (
+        <div role="status" style={{ fontSize: 13, fontWeight: 600, color: T.red, margin: "14px 0" }}>{moves.join(" ")}</div>
       )}
 
       {step === 4 && (

@@ -8,24 +8,14 @@ export interface PinItem {
 }
 
 interface UserPrefs {
-  pins: PinItem[];
+  /** null until the person changes their pins: they then see the shortcuts of their own menu. */
+  pins: PinItem[] | null;
   showQuickAccess: boolean;
   showRecents: boolean;
 }
 
-const DEFAULT_PINS: PinItem[] = [
-  { path: '/attendance/student', label: 'Student Attendance', modId: 'attendance' },
-  { path: '/students/list', label: 'Student Enroll & List', modId: 'students' },
-  { path: '/administration/visitor-book', label: 'Visitor Book', modId: 'admin' },
-  { path: '/administration/admission-query', label: 'Admission Query', modId: 'admin' },
-  { path: '/fees/payments', label: 'Fees Collection', modId: 'fees' },
-  { path: '/transport/bus-tracking', label: 'Live Bus Tracking', modId: 'transport' },
-  { path: '/exams/marks-register', label: 'Marks Register', modId: 'exam' },
-  { path: '/utilities/chat', label: 'Chat', modId: 'utilities' },
-];
-
 const DEFAULT_PREFS: UserPrefs = {
-  pins: DEFAULT_PINS,
+  pins: null,
   showQuickAccess: true,
   showRecents: true,
 };
@@ -67,26 +57,5 @@ export function useUserPrefs() {
     });
   }, []);
 
-  const removePin = useCallback((path: string) => {
-    setPrefs(prev => {
-      const next = { ...prev, pins: prev.pins.filter(p => p.path !== path) };
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(LS_KEY, JSON.stringify(next));
-      }
-      return next;
-    });
-  }, []);
-
-  const addPin = useCallback((pin: PinItem) => {
-    setPrefs(prev => {
-      if (prev.pins.find(p => p.path === pin.path)) return prev;
-      const next = { ...prev, pins: [...prev.pins, pin] };
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(LS_KEY, JSON.stringify(next));
-      }
-      return next;
-    });
-  }, []);
-
-  return { prefs, updatePrefs, savePrefs, addPin, removePin };
+  return { prefs, updatePrefs, savePrefs };
 }

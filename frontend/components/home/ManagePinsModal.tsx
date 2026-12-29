@@ -1,7 +1,8 @@
 'use client';
 import { useState, useMemo } from 'react';
 import { X, Pin, PinOff, Search, Star } from 'lucide-react';
-import { MODULES, FLAT_INDEX } from '@/lib/routes';
+import { useVisiblePages } from '@/hooks/useVisiblePages';
+import { MODULES } from '@/lib/routes';
 import type { PinItem } from '@/lib/userPrefs';
 
 interface Props {
@@ -18,9 +19,10 @@ export function ManagePinsModal({ pins, onAdd, onRemove, onClose }: Props) {
 
   const pinnedPaths = new Set(pins.map(p => p.path));
 
+  const menuPages = useVisiblePages();
   const filteredPages = useMemo(() => {
     const q = query.toLowerCase().trim();
-    return FLAT_INDEX.filter(entry => {
+    return menuPages.filter(entry => {
       if (!q) return true;
       const mod = MODULES.find(m => m.id === entry.modId);
       return (
@@ -28,7 +30,7 @@ export function ManagePinsModal({ pins, onAdd, onRemove, onClose }: Props) {
         (mod?.name ?? '').toLowerCase().includes(q)
       );
     });
-  }, [query]);
+  }, [query, menuPages]);
 
   // Group filtered pages by module
   const grouped = useMemo(() => {
@@ -96,7 +98,7 @@ export function ManagePinsModal({ pins, onAdd, onRemove, onClose }: Props) {
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {pins.map(pin => {
-                const entry = FLAT_INDEX.find(f => f.path === pin.path);
+                const entry = menuPages.find(f => f.path === pin.path);
                 const Icon = entry?.icon;
                 return (
                   <div

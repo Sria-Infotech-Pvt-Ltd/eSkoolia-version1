@@ -1,6 +1,8 @@
+import time
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from django.http import Http404
 from rest_framework import permissions, status, viewsets
@@ -16,11 +18,13 @@ from rest_framework.exceptions import (
 )
 from rest_framework.response import Response
 
+from apps.core.name_search import full_name_q
 from apps.core.models import Class, Section
 from apps.fees.models import FeeAssignment
 from apps.fees.models import Payment as FeePayment
 from apps.hr.models import Staff
 from apps.students.models import Student, StudentMultiClassRecord
+from apps.users.passwords import check_may_manage, manageable_logins, set_temporary_password
 from config.pagination import ApiPageNumberPagination
 
 from .models import (
@@ -32,7 +36,7 @@ from .models import (
     RoleTemplate,
     UserRole,
 )
-from .permission_classes import CanManageRoles, CanManageUserRoles, CanViewPermissions
+from .permission_classes import CanManageRoles, CanManageUserRoles, CanViewPermissions, user_may
 from .serializers import (
     PermissionSerializer,
     RoleMinimalSerializer,
@@ -47,6 +51,17 @@ from .services import (
 )
 
 User = get_user_model()
+
+
+def _student_logins(students):
+    """{student id: login} for students who have one. Looking at a list never creates a login."""
+    found = {s.pk: s.user for s in students if s.user_id}
+    # Older logins are not linked to the student: their username is the admission number.
+    older = {(str(s.admission_no), s.school_id): s.pk for s in students if s.admission_no and not s.user_id}
+    for user in User.objects.filter(username__in=[number for number, _ in older]):
+        if (user.username, user.school_id) in older:
+            found[older[(user.username, user.school_id)]] = user
+    return found
 
 
 class StandardizedAccessControlResponseMixin:
@@ -162,9 +177,22 @@ class PermissionViewSet(StandardizedAccessControlResponseMixin, viewsets.ReadOnl
         return self.success_response("Permission fetched successfully", serializer.data)
 
 
+class CanManageRolesOrListNames(CanManageRoles):
+    """Role managers do everything; attendance-rule editors may only read the short list of role names."""
+
+    def has_permission(self, request, view):
+        if super().has_permission(request, view):
+            return True
+        return (
+            view.action == "list"
+            and request.query_params.get("minimal") == "1"
+            and user_may(request, "settings.attendance_rules.view")
+        )
+
+
 class RoleViewSet(StandardizedAccessControlResponseMixin, viewsets.ModelViewSet):
     serializer_class = RoleSerializer
-    permission_classes = (permissions.IsAuthenticated, CanManageRoles)
+    permission_classes = (permissions.IsAuthenticated, CanManageRolesOrListNames)
     pagination_class = ApiPageNumberPagination
 
     def get_serializer_class(self):
@@ -550,13 +578,12 @@ class LoginAccessControlViewSet(viewsets.ViewSet):
                 students_qs = students_qs.filter(roll_no__icontains=roll_no)
             if search:
                 students_qs = students_qs.filter(
-                    Q(first_name__icontains=search)
-                    | Q(last_name__icontains=search)
+                    full_name_q(search)
                     | Q(admission_no__icontains=search)
                     | Q(roll_no__icontains=search)
                 )
             if name:
-                students_qs = students_qs.filter(Q(first_name__icontains=name) | Q(last_name__icontains=name))
+                students_qs = students_qs.filter(full_name_q(name))
 
             students_qs = students_qs.order_by("admission_no", "id")
 
@@ -578,50 +605,12 @@ class LoginAccessControlViewSet(viewsets.ViewSet):
                     if normalized:
                         parent_users_by_phone.setdefault(normalized, parent_row.user)
 
-            # Fallback for schools where UserRole rows are not yet mapped for students:
-            # match login users by username = admission_no.
-            student_user_by_username = {
-                row.user.username: row.user
-                for row in user_role_qs.select_related("user").order_by("user_id")
-            }
-            admission_usernames = [str(v) for v in students_qs.values_list("admission_no", flat=True) if v]
-            fallback_users = User.objects.filter(username__in=admission_usernames)
-            if request.user.school_id:
-                fallback_users = fallback_users.filter(school_id=request.user.school_id)
-            for user in fallback_users:
-                student_user_by_username.setdefault(user.username, user)
-
-            # Ensure each listed student has a login user and Student role mapping,
-            # so actions (toggle/password) work similar to teacher rows.
-            for student in students_qs:
-                username_value = str(student.admission_no or "").strip()
-                if not username_value:
-                    continue
-
-                student_user = student_user_by_username.get(username_value)
-                if student_user is None:
-                    student_user = User.objects.filter(username=username_value).first()
-
-                if student_user is None:
-                    student_user = User(
-                        username=username_value,
-                        first_name=(student.first_name or "").strip(),
-                        last_name=(student.last_name or "").strip(),
-                        school_id=student.school_id,
-                        access_status=True,
-                    )
-                    student_user.set_password("123456")
-                    student_user.save()
-
-                if not UserRole.objects.filter(user_id=student_user.id, role_id=role.id).exists():
-                    UserRole.objects.create(user_id=student_user.id, role_id=role.id)
-
-                student_user_by_username[username_value] = student_user
+            student_logins = _student_logins(students_qs)
 
             rows = []
             for student in students_qs:
                 admission_value = str(student.admission_no or "")
-                student_user = student_user_by_username.get(admission_value) if admission_value else None
+                student_user = student_logins.get(student.pk)
 
                 guardian_phone = _normalize_phone(getattr(student.guardian, "phone", ""))
                 parent_user = parent_users_by_phone.get(guardian_phone) if guardian_phone else None
@@ -660,12 +649,11 @@ class LoginAccessControlViewSet(viewsets.ViewSet):
         elif search:
             user_role_qs = user_role_qs.filter(
                 Q(user__username__icontains=search)
-                | Q(user__first_name__icontains=search)
-                | Q(user__last_name__icontains=search)
+                | full_name_q(search, "user__")
                 | Q(user__email__icontains=search)
             )
         elif name:
-            user_role_qs = user_role_qs.filter(Q(user__first_name__icontains=name) | Q(user__last_name__icontains=name))
+            user_role_qs = user_role_qs.filter(full_name_q(name, "user__"))
 
         rows = []
         seen = set()
@@ -730,8 +718,9 @@ class LoginAccessControlViewSet(viewsets.ViewSet):
         if not user:
             return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        if not request.user.school_id or user.school_id != request.user.school_id:
-            return Response({"detail": "User does not belong to your school."}, status=status.HTTP_403_FORBIDDEN)
+        check_may_manage(request.user, user)
+        if user.pk == request.user.pk and not enabled:
+            return Response({"detail": "You cannot switch off your own login."}, status=status.HTTP_400_BAD_REQUEST)
 
         user.access_status = enabled
         user.save(update_fields=["access_status"])
@@ -740,28 +729,15 @@ class LoginAccessControlViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["post"], url_path="reset-password")
     def reset_password(self, request):
         user_id = request.data.get("user_id") or request.data.get("id")
-        use_default = _coerce_bool(request.data.get("default_password"))
-        new_password = "123456" if use_default else (request.data.get("password") or "123456")
         if not user_id:
             return Response({"detail": "user_id is required."}, status=status.HTTP_400_BAD_REQUEST)
 
         user = User.objects.filter(id=user_id).first()
         if not user:
             return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        if not request.user.school_id or user.school_id != request.user.school_id:
-            return Response({"detail": "User does not belong to your school."}, status=status.HTTP_403_FORBIDDEN)
-
-        user.set_password(str(new_password))
-        user.save(update_fields=["password"])
-        return Response(
-            {
-                "detail": "Password updated.",
-                "user_id": user.id,
-                "default_password": "123456" if use_default else None,
-            },
-            status=status.HTTP_200_OK,
-        )
+        check_may_manage(request.user, user)
+        password = set_temporary_password(user, (request.data.get("password") or "").strip() or None)
+        return Response({"detail": "Password updated.", "user_id": user.id, "password": password}, status=status.HTTP_200_OK)
 
 
 class DueFeesLoginPermissionViewSet(viewsets.ViewSet):
@@ -820,7 +796,7 @@ class DueFeesLoginPermissionViewSet(viewsets.ViewSet):
         if admission_no:
             students_qs = students_qs.filter(admission_no__icontains=admission_no)
         if name:
-            name_filter = Q(first_name__icontains=name) | Q(last_name__icontains=name)
+            name_filter = full_name_q(name)
             parts = [part for part in name.split(" ") if part]
             if len(parts) >= 2:
                 first_name = parts[0]
@@ -1017,7 +993,7 @@ class LoginPermissionViewSet(viewsets.ViewSet):
         roles = [r for r in visible if (r.name or "").strip().lower() in names]
 
         if any(_is_student_role(r) for r in roles):
-            count = Student.objects.filter(school_id=school_id, is_deleted=False).exclude(admission_no="").count()
+            count = len(_student_logins(Student.objects.filter(school_id=school_id, is_deleted=False).select_related("user")))
         else:
             count = (
                 UserRole.objects.filter(role__in=roles, user__school_id=school_id)
@@ -1027,12 +1003,6 @@ class LoginPermissionViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=["get"], url_path="users")
     def users(self, request):
-        role_slug = (request.query_params.get("role") or "").strip()
-        class_id = request.query_params.get("class_id") or request.query_params.get("class")
-        section_id = request.query_params.get("section_id") or request.query_params.get("section")
-        search = (request.query_params.get("search") or "").strip()
-        status_filter = (request.query_params.get("status") or "all").strip()
-
         try:
             page_num = max(1, int(request.query_params.get("page", 1)))
         except (ValueError, TypeError):
@@ -1042,19 +1012,52 @@ class LoginPermissionViewSet(viewsets.ViewSet):
         except (ValueError, TypeError):
             page_size = 25
 
-        if not role_slug:
-            return Response({"detail": "role query param is required."}, status=status.HTTP_400_BAD_REQUEST)
+        raw_users = self._people(request, request.query_params)
 
+        # ── Counts & pagination ───────────────────────────────────────────────
+        total = len(raw_users)
+        counts = {
+            "total": total,
+            "active": sum(1 for u in raw_users if u["loginAccess"]),
+            "disabled": sum(1 for u in raw_users if not u["loginAccess"]),
+            "neverLoggedIn": sum(1 for u in raw_users if u["lastLogin"] is None),
+        }
+        start = (page_num - 1) * page_size
+        paginated = raw_users[start: start + page_size]
+        total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
+
+        return Response(
+            {
+                "results": paginated,
+                "page": page_num,
+                "pageSize": page_size,
+                "totalPages": total_pages,
+                "filteredCount": total,
+                "counts": counts,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def _people(self, request, params):
+        """Everyone behind the chosen role and filters. The list and "all matching" bulk actions both use this."""
+        role_slug = (params.get("role") or "").strip()
+        class_id = params.get("class_id") or params.get("class")
+        section_id = params.get("section_id") or params.get("section")
+        search = (params.get("search") or "").strip()
+        status_filter = (params.get("status") or "all").strip()
+
+        if not role_slug:
+            raise ValidationError({"detail": "Choose a role."})
         role = self._get_role_by_slug(request, role_slug)
         if not role:
-            return Response({"detail": f"No role matching '{role_slug}' found."}, status=status.HTTP_404_NOT_FOUND)
+            raise NotFound(f"No role matching '{role_slug}' found.")
 
         is_student = _is_student_role(role)
 
         # ── Student path ──────────────────────────────────────────────────────
         if is_student:
             students_qs = Student.objects.select_related(
-                "current_class", "current_section"
+                "current_class", "current_section", "user"
             ).filter(is_deleted=False)
             if request.user.school_id:
                 students_qs = students_qs.filter(school_id=request.user.school_id)
@@ -1065,42 +1068,20 @@ class LoginPermissionViewSet(viewsets.ViewSet):
                 students_qs = students_qs.filter(current_section_id=section_id)
             if search:
                 students_qs = students_qs.filter(
-                    Q(first_name__icontains=search)
-                    | Q(last_name__icontains=search)
+                    full_name_q(search)
                     | Q(admission_no__icontains=search)
                 )
             students_qs = students_qs.order_by("first_name", "last_name")
 
-            admission_nos = [str(s.admission_no) for s in students_qs if s.admission_no]
-            existing_users = {}
-            if admission_nos:
-                qs_users = User.objects.filter(username__in=admission_nos)
-                if request.user.school_id:
-                    qs_users = qs_users.filter(school_id=request.user.school_id)
-                existing_users = {u.username: u for u in qs_users}
+            students = list(students_qs)
+            logins = _student_logins(students)
 
             raw_users = []
-            for student in students_qs:
-                username_val = str(student.admission_no or "").strip()
-                if not username_val:
+            for student in students:
+                user_obj = logins.get(student.pk)
+                if user_obj is None:
                     continue
-
-                user_obj = existing_users.get(username_val)
-                if user_obj is None:
-                    user_obj = User.objects.filter(username=username_val).first()
-                if user_obj is None:
-                    user_obj = User(
-                        username=username_val,
-                        first_name=(student.first_name or "").strip(),
-                        last_name=(student.last_name or "").strip(),
-                        school_id=student.school_id,
-                        access_status=True,
-                    )
-                    user_obj.set_password("123456")
-                    user_obj.save()
-                    if not UserRole.objects.filter(user_id=user_obj.id, role_id=role.id).exists():
-                        UserRole.objects.create(user_id=user_obj.id, role_id=role.id)
-                    existing_users[username_val] = user_obj
+                username_val = user_obj.username
 
                 class_name = student.current_class.name if student.current_class else ""
                 section_name = student.current_section.name if student.current_section else ""
@@ -1128,8 +1109,7 @@ class LoginPermissionViewSet(viewsets.ViewSet):
                 )
             if search:
                 user_role_qs = user_role_qs.filter(
-                    Q(user__first_name__icontains=search)
-                    | Q(user__last_name__icontains=search)
+                    full_name_q(search, "user__")
                     | Q(user__username__icontains=search)
                     | Q(user__email__icontains=search)
                 )
@@ -1171,29 +1151,7 @@ class LoginPermissionViewSet(viewsets.ViewSet):
         elif status_filter == "new":
             raw_users = [u for u in raw_users if u["lastLogin"] is None]
 
-        # ── Counts & pagination ───────────────────────────────────────────────
-        total = len(raw_users)
-        counts = {
-            "total": total,
-            "active": sum(1 for u in raw_users if u["loginAccess"]),
-            "disabled": sum(1 for u in raw_users if not u["loginAccess"]),
-            "neverLoggedIn": sum(1 for u in raw_users if u["lastLogin"] is None),
-        }
-        start = (page_num - 1) * page_size
-        paginated = raw_users[start: start + page_size]
-        total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
-
-        return Response(
-            {
-                "results": paginated,
-                "page": page_num,
-                "pageSize": page_size,
-                "totalPages": total_pages,
-                "filteredCount": total,
-                "counts": counts,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return raw_users
 
     @action(detail=False, methods=["post"], url_path="toggle")
     def toggle(self, request):
@@ -1207,16 +1165,51 @@ class LoginPermissionViewSet(viewsets.ViewSet):
             return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
         if not request.user.school_id or user_obj.school_id != request.user.school_id:
             return Response({"detail": "Unauthorized."}, status=status.HTTP_403_FORBIDDEN)
+        check_may_manage(request.user, user_obj)
+        if user_obj.pk == request.user.pk and not login_access:
+            return Response({"detail": "You cannot switch off your own login."}, status=status.HTTP_400_BAD_REQUEST)
 
         user_obj.access_status = login_access
         user_obj.save(update_fields=["access_status"])
         return Response({"id": str(user_obj.id), "loginAccess": user_obj.access_status}, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=["post"], url_path="bulk-share")
+    def bulk_share(self, request):
+        """Email many parents how to open their dashboard, a few per request; `after` is the last login already done."""
+        from apps.students.families import share_parent_dashboard
+
+        after = str(request.data.get("after") or 0)
+        waiting = self._chosen(request).filter(pk__gt=int(after) if after.isdigit() else 0).order_by("pk")
+        sent, left_out, last, stop_at = 0, [], None, time.monotonic() + 8
+        for user in waiting[:25]:
+            if last and time.monotonic() > stop_at:
+                break
+            last = user.pk
+            try:
+                share_parent_dashboard(user, created_by=request.user)
+                sent += 1
+            except ValueError as problem:
+                left_out.append({"name": user.get_full_name() or user.username, "problem": str(problem)})
+        more = last is not None and waiting.filter(pk__gt=last).exists()
+        return Response({"sent": sent, "left_out": left_out, "next": last if more else None}, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], url_path="share")
+    def share(self, request):
+        """Email a parent (again) how to open their dashboard."""
+        from apps.students.families import share_parent_dashboard
+
+        user_id = str(request.data.get("id") or "")
+        user_obj = User.objects.filter(id=user_id, school_id=request.user.school_id).first() if user_id.isdigit() and request.user.school_id else None
+        if not user_obj:
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            share_parent_dashboard(user_obj, created_by=request.user)
+        except ValueError as problem:
+            return Response({"detail": str(problem)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"message": f"Sign-in details are on their way to {user_obj.email}."}, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=["post"], url_path="reset-password")
     def reset_password(self, request):
-        import secrets
-        import string as _string
-
         user_id = request.data.get("id") or request.data.get("user_id")
         if not user_id:
             return Response({"detail": "id is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1224,104 +1217,39 @@ class LoginPermissionViewSet(viewsets.ViewSet):
         user_obj = User.objects.filter(id=user_id).first()
         if not user_obj:
             return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
-        if not request.user.school_id or user_obj.school_id != request.user.school_id:
-            return Response({"detail": "Unauthorized."}, status=status.HTTP_403_FORBIDDEN)
-
-        alphabet = _string.ascii_letters + _string.digits
-        temp_password = "".join(secrets.choice(alphabet) for _ in range(10))
-        user_obj.set_password(temp_password)
-        user_obj.must_change_password = True
-        user_obj.save(update_fields=["password", "must_change_password"])
-
+        check_may_manage(request.user, user_obj)
         return Response(
-            {
-                "ok": True,
-                "passwordBackup": temp_password,
-                "message": "Password reset successfully.",
-            },
+            {"ok": True, "passwordBackup": set_temporary_password(user_obj), "message": "Password reset successfully."},
             status=status.HTTP_200_OK,
         )
 
+    def _chosen(self, request):
+        """The logins a bulk action is about: the ticked ones, or everyone the page's filters show."""
+        if _coerce_bool(request.data.get("allMatching", False)):
+            ids = [person["id"] for person in self._people(request, request.data)]
+        else:
+            ids = [i for i in request.data.get("ids") or [] if str(i).isdigit()]
+        return manageable_logins(request.user, User.objects.filter(id__in=ids)).exclude(pk=request.user.pk)
+
     @action(detail=False, methods=["post"], url_path="bulk-access")
     def bulk_access(self, request):
-        if not request.user.school_id:
-            return Response({"detail": "School context is required."}, status=status.HTTP_403_FORBIDDEN)
-
-        ids = request.data.get("ids") or []
-        all_matching = _coerce_bool(request.data.get("allMatching", False))
         login_access = _coerce_bool(request.data.get("login_access", request.data.get("loginAccess", False)))
-        role_slug = (request.data.get("role") or "").strip()
-        search = (request.data.get("search") or "").strip()
+        return Response({"affected": self._chosen(request).update(access_status=login_access)}, status=status.HTTP_200_OK)
 
-        if all_matching and role_slug:
-            role = self._get_role_by_slug(request, role_slug)
-            if role:
-                user_ids_qs = UserRole.objects.filter(role_id=role.id).values_list("user_id", flat=True).distinct()
-                target_qs = User.objects.filter(id__in=user_ids_qs, school_id=request.user.school_id)
-                if search:
-                    target_qs = target_qs.filter(
-                        Q(first_name__icontains=search)
-                        | Q(last_name__icontains=search)
-                        | Q(username__icontains=search)
-                    )
-                affected = target_qs.update(access_status=login_access)
-                return Response({"affected": affected}, status=status.HTTP_200_OK)
-        elif ids:
-            safe_ids = [int(i) for i in ids if str(i).lstrip("-").isdigit()]
-            qs = User.objects.filter(id__in=safe_ids, school_id=request.user.school_id)
-            affected = qs.update(access_status=login_access)
-            return Response({"affected": affected}, status=status.HTTP_200_OK)
-
-        return Response({"affected": 0}, status=status.HTTP_200_OK)
+    BULK_RESET_LIMIT = 100
 
     @action(detail=False, methods=["post"], url_path="bulk-reset")
     def bulk_reset(self, request):
-        import secrets
-        import string as _string
-
-        if not request.user.school_id:
-            return Response({"detail": "School context is required."}, status=status.HTTP_403_FORBIDDEN)
-
-        ids = request.data.get("ids") or []
-        all_matching = _coerce_bool(request.data.get("allMatching", False))
-        role_slug = (request.data.get("role") or "").strip()
-        search = (request.data.get("search") or "").strip()
-
-        alphabet = _string.ascii_letters + _string.digits
-
-        def gen_pwd():
-            return "".join(secrets.choice(alphabet) for _ in range(10))
-
-        if all_matching and role_slug:
-            role = self._get_role_by_slug(request, role_slug)
-            if role:
-                user_ids = list(
-                    UserRole.objects.filter(role_id=role.id).values_list("user_id", flat=True).distinct()
-                )
-                target_qs = User.objects.filter(id__in=user_ids, school_id=request.user.school_id)
-                if search:
-                    target_qs = target_qs.filter(
-                        Q(first_name__icontains=search)
-                        | Q(last_name__icontains=search)
-                        | Q(username__icontains=search)
-                    )
-                count = 0
-                for u in target_qs:
-                    u.set_password(gen_pwd())
-                    u.save(update_fields=["password"])
-                    count += 1
-                return Response({"affected": count}, status=status.HTTP_200_OK)
-        elif ids:
-            safe_ids = [int(i) for i in ids if str(i).lstrip("-").isdigit()]
-            qs = User.objects.filter(id__in=safe_ids, school_id=request.user.school_id)
-            count = 0
-            for u in qs:
-                u.set_password(gen_pwd())
-                u.save(update_fields=["password"])
-                count += 1
-            return Response({"affected": count}, status=status.HTTP_200_OK)
-
-        return Response({"affected": 0}, status=status.HTTP_200_OK)
+        """New temporary passwords. They are returned once, so the school can hand them over."""
+        chosen = list(self._chosen(request).order_by("first_name", "last_name", "id")[: self.BULK_RESET_LIMIT + 1])
+        if len(chosen) > self.BULK_RESET_LIMIT:
+            raise ValidationError({"detail": f"Reset at most {self.BULK_RESET_LIMIT} passwords at a time. Choose fewer people."})
+        with transaction.atomic():
+            slips = [
+                {"name": user.get_full_name() or user.username, "username": user.username, "password": set_temporary_password(user)}
+                for user in chosen
+            ]
+        return Response({"affected": len(slips), "passwords": slips}, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=["post"], url_path="set-initial-password")
     def set_initial_password(self, request):
@@ -1337,29 +1265,21 @@ class LoginPermissionViewSet(viewsets.ViewSet):
             return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
         if not request.user.school_id or user_obj.school_id != request.user.school_id:
             return Response({"detail": "Unauthorized."}, status=status.HTTP_403_FORBIDDEN)
+        check_may_manage(request.user, user_obj)
         if user_obj.last_login:
             return Response(
                 {"detail": "This user has already logged in. Use Reset Password instead."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if mode == "default":
-            final_password = "123456"
-        elif mode == "manual":
-            if not manual_password:
-                return Response({"detail": "password is required for manual mode."}, status=status.HTTP_400_BAD_REQUEST)
-            if len(manual_password) < 6:
-                return Response({"detail": "Password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
-            final_password = manual_password
-        else:
+        if mode not in ("default", "manual"):
             return Response({"detail": "Invalid mode. Use 'default' or 'manual'."}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Use set_password() to store a proper hash — never assign plain text.
-        user_obj.set_password(final_password)
-        user_obj.must_change_password = True
+        if mode == "manual" and not manual_password:
+            return Response({"detail": "password is required for manual mode."}, status=status.HTTP_400_BAD_REQUEST)
+        final_password = set_temporary_password(user_obj, manual_password if mode == "manual" else None)
 
         # Ensure the account is active so the user can actually log in.
-        fields_to_update = ["password", "must_change_password"]
+        fields_to_update = []
         if not user_obj.is_active:
             user_obj.is_active = True
             fields_to_update.append("is_active")
@@ -1367,7 +1287,8 @@ class LoginPermissionViewSet(viewsets.ViewSet):
             user_obj.access_status = True
             fields_to_update.append("access_status")
 
-        user_obj.save(update_fields=fields_to_update)
+        if fields_to_update:
+            user_obj.save(update_fields=fields_to_update)
 
         return Response(
             {

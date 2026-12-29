@@ -283,10 +283,8 @@ export async function performAction(action: TransportAction, state: TransportDat
       const route = await tsend<{ id: number }>("/transport-routes/", "POST", {
         title: input.name, code: input.code, shift: ROUTE_SHIFT_VALUE[input.shift],
         first_pickup_time: input.firstPickup || null, fare: defaultStopFare(state.settings.fareSlabs) ?? 0, active_status: true,
+        stops: input.stops.map((stop) => stopBody({ name: stop.name, landmark: "", lat: stop.lat, lng: stop.lng })),
       });
-      for (const [i, stop] of input.stops.entries()) {
-        await tsend("/bus-stops/", "POST", { route: route.id, stop_order: i + 1, ...stopBody({ name: stop.name, landmark: "", lat: stop.lat, lng: stop.lng }) });
-      }
       await applyCrew(state, route.id, input);
       return;
     }

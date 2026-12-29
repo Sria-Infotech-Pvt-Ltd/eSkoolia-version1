@@ -194,6 +194,25 @@ class EmailMessageLog(TimestampedModel):
         return f"Email({self.id}) {self.to_email}"
 
 
+class ClassUpdate(TimestampedModel):
+    """What a teacher tells one class: the day's work, a reminder, an announcement. Read by its parents only."""
+
+    KIND_CHOICES = [("update", "Class update"), ("announcement", "Announcement"), ("reminder", "Reminder")]
+
+    school = models.ForeignKey("tenancy.School", on_delete=models.CASCADE, related_name="class_updates")
+    school_class = models.ForeignKey("core.Class", on_delete=models.CASCADE, related_name="class_updates")
+    section = models.ForeignKey("core.Section", on_delete=models.CASCADE, related_name="class_updates")
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES, default="update")
+    title = models.CharField(max_length=150)
+    message = models.TextField(max_length=2000)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="class_updates")
+
+    class Meta:
+        db_table = "communication_class_updates"
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["school_class", "section"], name="idx_class_update_section")]
+
+
 class NoticeBoard(TimestampedModel):
     notice_title = models.CharField(max_length=255)
     notice_message = models.TextField()
@@ -342,12 +361,9 @@ class BroadcastMessage(TimestampedModel):
     Delivery: an in-app CommunicationNotification is created for every
     resolved recipient (covers both the web notification bell and any
     mobile client hitting the same API — there's no separate mobile-only
-    channel). If 'email' is in channels, a real email is sent via
-    EmailMessageLog's existing send_mail path. If 'sms' is in channels, an
-    EmailSmsLog row is recorded per recipient but NOT actually dispatched —
-    no SMS provider is wired up for general broadcast (only apps.admissions
-    has a Twilio adapter, scoped to admissions follow-ups). This is
-    intentional: better to log honestly than fake a "sent" SMS.
+    channel) when 'push' is in channels. 'email' and 'sms' go through the
+    school's own accounts (Settings > Email & SMS); every attempt and its
+    outcome is kept in EmailMessageLog and EmailSmsLog.
     """
 
     AUDIENCE_ALL_PARENTS = "all_parents"

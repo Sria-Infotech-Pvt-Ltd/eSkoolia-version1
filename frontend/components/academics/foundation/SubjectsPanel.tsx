@@ -98,8 +98,8 @@ export default function SubjectsPanel({ subjects, loading, onRefresh, showToast 
       await apiRequestWithRefresh(`/api/v1/core/subjects/${s.id}/`, { method: "DELETE" });
       showToast(`"${s.name}" deleted.`);
       onRefresh();
-    } catch {
-      showToast("Failed to delete subject.", "error");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to delete subject.", "error");
     } finally {
       setDeletingId(null);
     }

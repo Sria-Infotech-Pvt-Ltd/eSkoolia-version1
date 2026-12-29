@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listMembers } from "@/hooks/useLibraryApi";
+import { ExportButton } from "@/components/common/ExportButton";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePersistentPagination } from "@/hooks/usePersistentPagination";
+import { allPages } from "@/lib/csv";
 import type { Member, MemberListParams, MemberType, RegistrationStatus, Standing } from "@/types/library";
 import { Btn, describeError, inputStyle, Pill, SkeletonRows, StateBox, tdStyle, thStyle, useToast } from "../catalogue/ui";
 import { DuesDrawer } from "./DuesDrawer";
@@ -42,18 +44,18 @@ export function MembersPage() {
     return () => clearTimeout(handle);
   }, [search]);
 
+  const filterParams: MemberListParams = {
+    search: debounced.trim() || undefined,
+    member_type: chip || undefined,
+    standing: standing || undefined,
+    registration: registration || undefined,
+  };
+
   const load = useCallback(async () => {
     const ticket = ++latest.current;
     setLoading(true);
     setError("");
-    const params: MemberListParams = {
-      page,
-      page_size: pageSize,
-      search: debounced.trim() || undefined,
-      member_type: chip || undefined,
-      standing: standing || undefined,
-      registration: registration || undefined,
-    };
+    const params: MemberListParams = { ...filterParams, page, page_size: pageSize };
     try {
       const data = await listMembers(params);
       if (ticket !== latest.current) return;
@@ -99,11 +101,24 @@ export function MembersPage() {
   return (
     <Shell
       actions={
-        can("library.library_members.create") ? (
-          <Btn variant="primary" onClick={() => setRegistering(true)}>
-            Register member
-          </Btn>
-        ) : null
+        <>
+          <ExportButton<Member>
+            name="library-members"
+            load={() => allPages((p) => listMembers({ ...filterParams, page: p, page_size: 100 }))}
+            columns={[
+              { header: "Name", value: (m) => m.display_name }, { header: "Type", value: (m) => MEMBER_TYPE_LABEL[m.member_type] },
+              { header: "Class", value: (m) => m.school_class }, { header: "Section", value: (m) => m.section }, { header: "Card", value: (m) => m.card_no },
+              { header: "Books out", value: (m) => m.active_loans }, { header: "Limit", value: (m) => m.borrowing_limit },
+              { header: "Registration fee", value: (m) => REGISTRATION_PILL[m.registration_status].label }, { header: "Total dues", value: (m) => m.total_dues },
+              { header: "Standing", value: (m) => STANDING_PILL[m.standing].label },
+            ]}
+          />
+          {can("library.library_members.create") ? (
+            <Btn variant="primary" onClick={() => setRegistering(true)}>
+              Register member
+            </Btn>
+          ) : null}
+        </>
       }
     >
       <div role="group" aria-label="Member type" style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>

@@ -26,12 +26,22 @@ function timeAgo(iso: string) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+interface NotificationPrefs {
+  allow_email: boolean;
+  allow_notifications: boolean;
+  mute_all: boolean;
+}
+
+const PREFS_URL = `${API_BASE_URL}/api/v1/utilities/communication/preferences/`;
+
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [prefsError, setPrefsError] = useState('');
 
   const authHeaders = useCallback((): Record<string, string> => {
     const token = getAccessToken();
@@ -86,6 +96,33 @@ export function NotificationBell() {
     setItems(prev => prev.map(n => ({ ...n, is_read: true })));
     setUnreadCount(0);
     fetch(`${BASE}/mark-all-read/`, { method: 'POST', headers: authHeaders() }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!open || prefs) return;
+    fetch(PREFS_URL, { headers: authHeaders() })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d) setPrefs(d); })
+      .catch(() => {});
+  }, [open, prefs, authHeaders]);
+
+  const setPref = async (key: 'allow_email' | 'allow_notifications', on: boolean) => {
+    if (!prefs) return;
+    setPrefsError('');
+    // Turning one switch on also lifts "mute all", keeping the other switch as it was shown.
+    const other = key === 'allow_email' ? 'allow_notifications' : 'allow_email';
+    const change = prefs.mute_all ? { [key]: on, [other]: false, mute_all: false } : { [key]: on };
+    try {
+      const r = await fetch(PREFS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(change),
+      });
+      if (!r.ok) throw new Error();
+      setPrefs(await r.json());
+    } catch {
+      setPrefsError('Not saved. Please try again.');
+    }
   };
 
   const openItem = (n: NotificationItem) => {
@@ -171,6 +208,17 @@ export function NotificationBell() {
                 )}
               </div>
             ))
+          )}
+          {prefs && (
+            <div style={{ padding: '10px 14px', borderTop: '1px solid var(--bd)', display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 11.5, color: 'var(--ink-2)' }}>
+              {([['allow_notifications', 'Bell alerts'], ['allow_email', 'E-mail alerts']] as const).map(([key, label]) => (
+                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={prefs[key] && !prefs.mute_all} onChange={e => void setPref(key, e.target.checked)} />
+                  {label}
+                </label>
+              ))}
+              {prefsError && <span role="alert" style={{ color: 'var(--danger, #DC2626)' }}>{prefsError}</span>}
+            </div>
           )}
         </div>
       )}

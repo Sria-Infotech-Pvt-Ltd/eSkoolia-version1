@@ -1,4 +1,5 @@
 'use client';
+import { AbsenceReports } from "@/components/attendance/AbsenceReports";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Student, StudentNote, LevelFilter, AttendanceStatus } from './types';
@@ -24,7 +25,6 @@ import UnlockEditDialog from './components/UnlockEditDialog';
 import StudentAttendanceImportDialog from './components/StudentAttendanceImportDialog';
 import ConfirmDialogHost, { confirmDialog } from './components/ConfirmDialog';
 import ExportOptionsDialogHost, { exportOptionsDialog } from './components/ExportOptionsDialog';
-import { useCurrentAcademicYear } from '@/hooks/useCurrentAcademicYear';
 
 const LATE_RATIO_THRESHOLD = 0;
 const LATE_MINUTES_BUFFER = 30;
@@ -46,9 +46,6 @@ export default function StudentAttendancePage() {
 
   // -- Date & filters -------------------------------------------
   const [selectedDate, setSelectedDate] = useState<string>(() => formatDate(new Date()));
-  const { year: defaultAcademicYear } = useCurrentAcademicYear('2026-27');
-  const [academicYear, setAcademicYear] = useState(defaultAcademicYear);
-  useEffect(() => { setAcademicYear(defaultAcademicYear); }, [defaultAcademicYear]);
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -992,12 +989,12 @@ export default function StudentAttendancePage() {
         <AttendanceAlert count={kpis.rte_at_risk} />
       )}
 
+      <AbsenceReports url="/api/v1/attendance/absence-reports/" />
+
       <AttendanceKPIs data={kpis} selectedDate={selectedDate} today={currentDay} />
 
       <AttendanceFilterBar
-        academicYear={academicYear}
         levelFilter={levelFilter}
-        onYearChange={setAcademicYear}
         onLevelChange={setLevelFilter}
       />
 

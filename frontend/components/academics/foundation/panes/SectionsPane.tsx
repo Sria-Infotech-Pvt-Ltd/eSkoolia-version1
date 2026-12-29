@@ -183,7 +183,7 @@ export default function SectionsPane({ classes, loading, onRefresh, showToast, o
         setPendingDeleteIds(new Set());
         onRefresh();
       } else {
-        showToast("Failed to delete section.", "error");
+        showToast(msg || "Failed to delete section.", "error");
       }
     }
     finally { setDeletingId(null); }

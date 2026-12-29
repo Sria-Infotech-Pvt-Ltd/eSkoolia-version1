@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Clock } from 'lucide-react';
 import { MODULES, FLAT_INDEX, type ModuleRoute } from '@/lib/routes';
+import { usePermissions } from '@/hooks/usePermissions';
 import { getAccessToken } from '@/lib/auth';
 import { loadRecentsLS } from '@/lib/recentsStore';
 
@@ -11,7 +12,7 @@ interface RecentItem {
   visited_at: string;
 }
 
-type FlatEntry = { modId: string; label: string; path: string; icon?: React.ElementType; bg: string; ic: string };
+type FlatEntry = { modId: string; label: string; path: string; icon?: React.ElementType; bg: string; ic: string; permission?: string | string[] };
 
 function relativeTime(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
@@ -32,6 +33,7 @@ interface Props {
 }
 
 export function RecentsRow({ flatIndex: flatIndexProp, modules: modulesProp }: Props = {}) {
+  const { can } = usePermissions();
   const [recents, setRecents] = useState<RecentItem[]>([]);
   const activeFlatIndex = flatIndexProp ?? FLAT_INDEX;
   const activeModules   = modulesProp   ?? MODULES;
@@ -54,7 +56,7 @@ export function RecentsRow({ flatIndex: flatIndexProp, modules: modulesProp }: P
   }, []);
 
   // Filter to only paths that exist in the active flat index
-  const validRecents = recents.filter(r => activeFlatIndex.some(f => f.path === r.path)).slice(0, 8);
+  const validRecents = recents.filter(r => activeFlatIndex.some(f => f.path === r.path && (Boolean(flatIndexProp) || !f.permission || can(f.permission)))).slice(0, 8);
 
   if (validRecents.length === 0) return null;
 

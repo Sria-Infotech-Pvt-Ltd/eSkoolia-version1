@@ -131,6 +131,10 @@ export default function ClassPeriodsPanel() {
       setError("Period name, start time and end time are required.");
       return;
     }
+    if (endTime.slice(0, 5) <= startTime.slice(0, 5)) {
+      setError("End time must be after start time.");
+      return;
+    }
     try {
       setSaving(true);
       setError("");

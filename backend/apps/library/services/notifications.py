@@ -20,7 +20,8 @@ from django.utils import timezone
 
 from apps.communication.models import CommunicationNotification
 from apps.communication.realtime import push_portal_event
-from apps.transport.services.parent_notifications import send_email_sendgrid, send_sms_twilio
+from apps.communication.sms import send_sms
+from apps.transport.services.parent_notifications import send_email_sendgrid
 from apps.library.models import (
     BookIssue,
     BookRequest,
@@ -105,10 +106,11 @@ def enqueue_event(school_id, event, ids):
 
     def dispatch():
         try:
+            from apps.communication.school_mail import run_in_background
             from apps.library.tasks import deliver_library_event
 
-            # retry=False: with no broker this fails at once instead of stalling the librarian's request.
-            deliver_library_event.apply_async(args=(school_id, event, ids), retry=False)
+            # Never stalls the librarian's request; without a worker this server delivers it.
+            run_in_background(deliver_library_event, school_id, event, ids)
         except Exception:
             # A broker outage must not turn a committed return into an error for the librarian.
             logger.warning("Library event %s could not be queued", event)
@@ -237,8 +239,8 @@ def _send_external(notification, recipient, settings):
         return False
     failed = False
     text = f"{notification.title}: {notification.body}"
-    channels = (("sms", recipient.phone, lambda: send_sms_twilio(recipient.phone, text)),
-                ("email", recipient.email, lambda: send_email_sendgrid(recipient.email, notification.title, text)))
+    channels = (("sms", recipient.phone, lambda: send_sms(recipient.phone, text, school=notification.school)),
+                ("email", recipient.email, lambda: send_email_sendgrid(recipient.email, notification.title, text, school=notification.school)))
     for name, address, send in channels:
         if notification.data.get(name) in ("sent", "skipped"):
             continue

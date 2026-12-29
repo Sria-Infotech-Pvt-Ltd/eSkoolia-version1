@@ -342,6 +342,10 @@ function ParentTopBar() {
                   <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fullName}</div>
                   <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{guardianMe?.relation ?? "Parent"}</div>
                 </div>
+                <Link href="/parent/account" onClick={() => setAvatarOpen(false)}
+                  style={{ width: "100%", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, fontSize: 12.5, color: "var(--ink-1)", textDecoration: "none" }}>
+                  My account
+                </Link>
                 <button onClick={handleLogout} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, border: "none", background: "transparent", fontSize: 12.5, color: "var(--err)", cursor: "pointer" }}>
                   Logout
                 </button>

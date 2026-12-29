@@ -197,6 +197,7 @@ def _vehicle_utilisation(school_id, route_id, month, **_):
 
 def _fee_collection(school_id, route_id, month, **_):
     from apps.fees.models import Payment
+    from apps.fees.services import paid_between
 
     start, end = month_bounds(month)
     allocations = list(_allocated(school_id).select_related("route"))
@@ -205,7 +206,7 @@ def _fee_collection(school_id, route_id, month, **_):
     student_route = {a.student_id: a.route_id for a in allocations}
     paid = dict(
         Payment.objects.filter(
-            student_id__in=student_route.keys(), status="posted", paid_at__date__gte=start, paid_at__date__lte=end,
+            paid_between(start, end), student_id__in=student_route.keys(), status="posted",
         ).filter(
             Q(assignment__fees_type__name__icontains=TRANSPORT_FEE_MATCH)
             | Q(assignment__fees_type__fees_group__name__icontains=TRANSPORT_FEE_MATCH)

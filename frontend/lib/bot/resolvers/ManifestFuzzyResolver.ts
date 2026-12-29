@@ -1,3 +1,4 @@
+import { toLocalISODate } from '@/lib/local-date';
 import type {
   BotAction, BotContext, BotEntityResult, BotModuleManifest,
   DisambiguationResult, IntentResolver, ResolvedIntent,
@@ -8,6 +9,11 @@ import { ALL_MANIFESTS, getFilteredManifests } from '../manifestLoader';
 
 function normalize(q: string): string {
   return q.toLowerCase().trim().replace(/[?.!]+$/, '').replace(/\s+/g, ' ');
+}
+
+/** Whole words only: the surname "Pillai" is not a report that someone is "ill". */
+function wordPattern(phrase: string, flags = 'i'): RegExp {
+  return new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, flags);
 }
 
 const LOOKUP_VERBS = /^(find|search|lookup|show|who is|get|look up)\s+/i;
@@ -27,7 +33,7 @@ const ABSENCE_FILLER_WORDS = /\b(mark|report|is|was|won'?t|cannot|can'?t|come|at
 
 function extractResidualQuery(norm: string, manifest: BotModuleManifest, stripFillerWords = false): string {
   let residual = norm.replace(LOOKUP_VERBS, '');
-  for (const kw of manifest.keywords) residual = residual.replace(kw.toLowerCase(), '');
+  for (const kw of manifest.keywords) residual = residual.replace(wordPattern(kw), '');
   if (stripFillerWords) residual = residual.replace(ABSENCE_FILLER_WORDS, '');
   return residual.replace(/^(student[s]?|for|about)\s+/i, '').replace(/\s+/g, ' ').trim();
 }
@@ -39,7 +45,7 @@ function extractResidualQuery(norm: string, manifest: BotModuleManifest, stripFi
 // due" on a plan without fees_enabled is still a fees query, not a name,
 // even though the fees manifest itself was filtered out upstream.
 function looksLikeNameQuery(norm: string): boolean {
-  const matchesAnyManifestKeyword = ALL_MANIFESTS.some(m => m.keywords.some(kw => norm.includes(kw.toLowerCase())));
+  const matchesAnyManifestKeyword = ALL_MANIFESTS.some(m => m.keywords.some(kw => wordPattern(kw).test(norm)));
   if (matchesAnyManifestKeyword) return false;
   if (LOOKUP_VERBS.test(norm)) return true;
   return /^[a-z][\w\s\-']+$/i.test(norm) && norm.split(/\s+/).length <= 4;
@@ -47,7 +53,7 @@ function looksLikeNameQuery(norm: string): boolean {
 
 function extractAbsenceReason(norm: string): string {
   for (const [word, label] of Object.entries(REASON_WORDS)) {
-    if (norm.includes(word)) return label;
+    if (wordPattern(word).test(norm)) return label;
   }
   return 'Reported via Ask eSkoolia';
 }
@@ -55,26 +61,23 @@ function extractAbsenceReason(norm: string): string {
 async function searchEntities(manifest: BotModuleManifest, params: Record<string, string>): Promise<BotEntityResult[]> {
   const token = getAccessToken();
   const qs = new URLSearchParams(params).toString();
-  try {
-    const res = await fetch(`${API_BASE_URL}${manifest.entity.endpoint}?${qs}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const rows: Record<string, unknown>[] = Array.isArray(data) ? data : (data.results ?? []);
-    return rows.map(row => ({
-      id: row.id as string | number,
-      displayLabel: manifest.entity.displayFields
-        .map(f => row[f])
-        .filter(Boolean)
-        .slice(0, 1)
-        .join(' ') || String(row.id),
-      subtitle: manifest.entity.displayFields.slice(1).map(f => row[f]).filter(Boolean).join(' · '),
-      raw: row,
-    }));
-  } catch {
-    return [];
-  }
+  const res = await fetch(`${API_BASE_URL}${manifest.entity.endpoint}?${qs}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  // "Nothing found" must only ever mean that; AIBot.tsx explains any other answer.
+  if (!res.ok) throw res;
+  const data = await res.json();
+  const rows: Record<string, unknown>[] = Array.isArray(data) ? data : (data.results ?? []);
+  return rows.map(row => ({
+    id: row.id as string | number,
+    displayLabel: manifest.entity.displayFields
+      .map(f => row[f])
+      .filter(Boolean)
+      .slice(0, 1)
+      .join(' ') || String(row.id),
+    subtitle: manifest.entity.displayFields.slice(1).map(f => row[f]).filter(Boolean).join(' · '),
+    raw: row,
+  }));
 }
 
 /** Builds the student-name display label the way the students/attendance
@@ -103,7 +106,7 @@ export class ManifestFuzzyResolver implements IntentResolver {
     const scored = manifests
       .map(m => ({
         manifest: m,
-        score: m.keywords.reduce((acc, kw) => norm.includes(kw.toLowerCase()) ? acc + kw.length : acc, 0),
+        score: m.keywords.reduce((acc, kw) => wordPattern(kw).test(norm) ? acc + kw.length : acc, 0),
       }))
       .filter(s => s.score > 0)
       .sort((a, b) => b.score - a.score);
@@ -207,7 +210,7 @@ export class ManifestFuzzyResolver implements IntentResolver {
       action,
       params: {
         student_id: studentId,
-        attendance_date: new Date().toISOString().slice(0, 10),
+        attendance_date: toLocalISODate(),
         notes: extractAbsenceReason(norm),
         _studentLabel: studentLabel, // display-only, not sent to execute()'s API call
       },

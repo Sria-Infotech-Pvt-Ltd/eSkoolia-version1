@@ -16,7 +16,9 @@ import {
   ClipboardList,
   type LucideIcon,
 } from "lucide-react";
-import { getGroupedReportDefinitions } from "@/lib/reports-config";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useVisibleModules } from "@/hooks/useVisibleModules";
+import { getGroupedReportDefinitions, getReportPermission } from "@/lib/reports-config";
 
 const MODULE_META: Record<string, { label: string; icon: LucideIcon; color: string }> = {
   students: { label: "Student Reports", icon: Users, color: "#3B82F6" },
@@ -31,6 +33,7 @@ const MODULE_META: Record<string, { label: string; icon: LucideIcon; color: stri
   dormitory: { label: "Dormitory Reports", icon: Building2, color: "#0EA5E9" },
   inventory: { label: "Inventory Reports", icon: Package, color: "#84CC16" },
   behaviour: { label: "Behaviour Reports", icon: AlertTriangle, color: "#DC2626" },
+  other: { label: "Other lists", icon: BarChart2, color: "#6B7280" },
 };
 
 function moduleMeta(module: string) {
@@ -44,8 +47,21 @@ function moduleMeta(module: string) {
 }
 
 export default function ReportsHubPage() {
-  const groups = getGroupedReportDefinitions();
-  const modules = Object.keys(groups).sort();
+  const { can } = usePermissions();
+  const menu = useVisibleModules().find((module) => module.id === "reports")?.sub ?? [];
+  const groups: Record<string, { title: string; path: string }[]> = {};
+  Object.entries(getGroupedReportDefinitions()).forEach(([module, defs]) => {
+    const allowed = defs.filter((definition) => {
+      const permission = getReportPermission(definition.key);
+      return !permission || can(permission);
+    });
+    if (allowed.length) groups[module] = allowed.map((definition) => ({ title: definition.title, path: `/reports/${definition.key}` }));
+  });
+  // Lists in this menu that live on their own module's page (Staff List, Fees Due, Student Export)
+  const elsewhere = menu.filter((page) => !page.path.startsWith("/reports/"));
+  if (elsewhere.length) groups.other = elsewhere.map((page) => ({ title: page.label, path: page.path }));
+  const modules = Object.keys(groups).sort((a, b) => Number(a === "other") - Number(b === "other") || a.localeCompare(b));
+  const count = Object.values(groups).reduce((total, reports) => total + reports.length, 0);
 
   return (
     <div>
@@ -64,8 +80,7 @@ export default function ReportsHubPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--ink-1)" }}>Reports</h1>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
-            {Object.values(groups).reduce((total, defs) => total + defs.length, 0)} reports across{" "}
-            {modules.length} modules
+            {count ? `${count} ${count === 1 ? "report" : "reports"} you can open` : "There are no reports for your role. Ask the admin if you need one."}
           </p>
         </div>
       </section>
@@ -120,10 +135,10 @@ export default function ReportsHubPage() {
                 </h3>
               </div>
               <div style={{ padding: "6px 0" }}>
-                {groups[module]!.map((definition) => (
+                {groups[module]!.map((report) => (
                   <Link
-                    key={definition.key}
-                    href={`/reports/${definition.key}`}
+                    key={report.path}
+                    href={report.path}
                     style={{
                       display: "block",
                       padding: "9px 16px",
@@ -132,7 +147,7 @@ export default function ReportsHubPage() {
                     }}
                   >
                     <div style={{ fontSize: 13.5, fontWeight: 550, color: "var(--ink-1)" }}>
-                      {definition.title}
+                      {report.title}
                     </div>
                   </Link>
                 ))}

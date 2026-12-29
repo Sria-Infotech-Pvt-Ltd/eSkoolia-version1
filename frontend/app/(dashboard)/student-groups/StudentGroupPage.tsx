@@ -30,7 +30,6 @@ interface Student {
   classIndex: number
   currentGroupId: number | null  // HOUSE FK (single group)
   clubIds: number[]              // CLUB M2M (multiple clubs)
-  aiHint: string | null
 }
 
 interface Stats {
@@ -60,11 +59,12 @@ interface FilterState {
 
 type ApiList<T> = T[] | { results?: T[] }
 
-const CLASSES = [
-  'Nursery', 'LKG', 'UKG',
-  'Grade 1','Grade 2','Grade 3','Grade 4','Grade 5',
-  'Grade 6','Grade 7','Grade 8','Grade 9','Grade 10',
-]
+/** Class names of these students, in class order. */
+function classesOf(list: Student[]): string[] {
+  const order = new Map<string, number>()
+  list.forEach(s => order.set(s.class, Math.min(s.classIndex, order.get(s.class) ?? Infinity)))
+  return [...order.keys()].sort((a, b) => order.get(a)! - order.get(b)! || a.localeCompare(b, undefined, { numeric: true }))
+}
 
 /** Normalize raw DB class name to a canonical display name. */
 function normalizeClassName(raw: string): string | null {
@@ -197,6 +197,7 @@ export default function StudentGroupPage() {
   const [students, setStudents] = useState<Student[]>([])
   const [stats,    setStats]    = useState<Stats | null>(null)
   const [loading,  setLoading]  = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [studentsLoading, setStudentsLoading] = useState(true)
 
   const [sf, setSF] = useState<FilterState>({ cls:[], sec:[], house:[], club:[], status:'' })
@@ -337,7 +338,6 @@ export default function StudentGroupPage() {
       classIndex: Number(s?.classIndex ?? s?.class_index ?? 99),
       currentGroupId: s?.currentGroupId ?? s?.current_group_id ?? s?.student_group ?? null,
       clubIds: rawClubIds,
-      aiHint: s?.aiHint ?? s?.ai_hint ?? null,
     }
   }
 
@@ -383,7 +383,15 @@ export default function StudentGroupPage() {
     setStudents(asList<any>(s).map(normalizeStudent))
   }, [apiFetch])
 
-  useEffect(() => { void loadAll() }, [loadAll])
+  const start = useCallback(() => {
+    setLoadError('')
+    loadAll().catch(e => {
+      setLoadError(e instanceof Error && e.message ? e.message : 'Could not load the groups.')
+      setLoading(false)
+      setStudentsLoading(false)
+    })
+  }, [loadAll])
+  useEffect(() => { start() }, [start])
 
   const addDefaultGroups = async () => {
     const keyOf = (t: GroupType, n: string) => `${t}:${n.trim().toLowerCase()}`
@@ -413,7 +421,7 @@ export default function StudentGroupPage() {
     if (!swOpen) return
     void apiFetch(`/api/student-groups/sortwell-preview?scope=${swScope}`)
       .then(r => r.json()).then((p: any) => {
-        const list = asList<any>(p)
+        const list = asList<any>(p?.houses ?? p)
         setSWPreview(list.map((x) => ({
           groupId: Number(x?.groupId || 0),
           groupName: String(x?.groupName || '-'),
@@ -422,7 +430,7 @@ export default function StudentGroupPage() {
           bgColor: String(x?.bgColor || x?.bg_color || '#e6f9f5'),
           count: Number(x?.count || 0),
         })))
-      })
+      }).catch(() => setSWPreview([]))
   }, [swOpen, swScope])
 
   // Preserve scroll position when filters change
@@ -445,9 +453,8 @@ export default function StudentGroupPage() {
   const houses = groups.filter(g => g.type === 'HOUSE')
   const clubs  = groups.filter(g => g.type === 'CLUB')
 
-  // Always show all classes from the CLASSES constant so Nursery/LKG/UKG are always visible.
-  // Section pills are derived from actual student data (they vary by school setup).
-  const availableClasses = CLASSES  // Nursery → LKG → UKG → Grade 1 → … → Grade 10
+  // The classes and sections this school's students are in, in class order.
+  const availableClasses = React.useMemo(() => classesOf(students), [students])
   const availableSections = React.useMemo(() =>
     [...new Set(students.map(s => s.section).filter(s => s && s !== '-'))].sort(),
     [students]
@@ -468,8 +475,8 @@ export default function StudentGroupPage() {
       }
       if (sf.cls.length && !sf.cls.includes(s.class)) return false
       if (sf.sec.length && !sf.sec.includes(s.section)) return false
-      if (sf.status.toLowerCase() === 'assigned' && !s.currentGroupId && (s.clubIds || []).length === 0) return false
-      if (sf.status.toLowerCase() === 'unassigned' && (s.currentGroupId || (s.clubIds || []).length > 0)) return false
+      if (sf.status === 'In a house' && !s.currentGroupId) return false
+      if (sf.status === 'No house' && s.currentGroupId) return false
       if (sf.house.length) {
         if (!group || !houses.find(h => h.id === group.id && sf.house.includes(h.name))) return false
       }
@@ -581,9 +588,9 @@ export default function StudentGroupPage() {
         showToast(data.action === 'added'
           ? `${s?.name} joined ${grp.emoji} ${grp.name}`
           : `${s?.name} left ${grp.emoji} ${grp.name}`)
-      } catch {
+      } catch (e) {
         await rStudents()
-        showToast('Save failed - please try again')
+        showToast(e instanceof Error && e.message ? e.message : 'Save failed - please try again')
       } finally { setSavingSid(null) }
     } else {
       // House assignment: single FK
@@ -597,9 +604,9 @@ export default function StudentGroupPage() {
         await rGroups()
         const s = students.find(x => x.id === studentId)
         showToast(grp ? `${s?.name} -> ${grp.emoji} ${grp.name}` : `${s?.name} unassigned`)
-      } catch {
+      } catch (e) {
         await rStudents()
-        showToast('Save failed - please try again')
+        showToast(e instanceof Error && e.message ? e.message : 'Save failed - please try again')
       } finally { setSavingSid(null) }
     }
   }
@@ -614,20 +621,18 @@ export default function StudentGroupPage() {
         : s
     ))
     try {
-      await Promise.all(studentIds.map(sid =>
-        apiFetch('/api/student-groups/club-assign', {
-          method: 'POST',
-          body: JSON.stringify({ studentId: sid, clubId }),
-        })
-      ))
+      await apiFetch('/api/student-groups/bulk-assign', {
+        method: 'POST',
+        body: JSON.stringify({ studentIds, groupId: clubId }),
+      })
       // Sync server state for all updated students
       const refreshed = await apiFetch('/api/student-groups/students').then(r => r.json())
       setStudents(asList<any>(refreshed).map(normalizeStudent))
       await rGroups()
       showToast(`${studentIds.length} student${studentIds.length !== 1 ? 's' : ''} added to ${grp.emoji} ${grp.name}`)
-    } catch {
+    } catch (e) {
       await rStudents()
-      showToast('Some adds failed — please retry')
+      showToast(e instanceof Error && e.message ? e.message : 'Save failed - please try again')
     }
   }
 
@@ -640,8 +645,8 @@ export default function StudentGroupPage() {
         method:'POST',
         body: JSON.stringify({ studentIds: ids, groupId: targetGroupId }),
       })
-    } catch {
-      showToast('Save failed - please try again')
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? e.message : 'Save failed - please try again')
       setBulkSaving(null)
       return
     }
@@ -652,36 +657,27 @@ export default function StudentGroupPage() {
     setBulkSaving(null)
   }
 
-  async function applyAI() {
-    const un = students.filter(s=>s.currentGroupId===null)
-    if (!un.length) { showToast('All students already assigned'); return }
-    await Promise.all(
-      houses.map((h,i) => {
-        const slice = un.filter((_,idx)=>idx%houses.length===i).map(s=>s.id)
-        if (!slice.length) return Promise.resolve()
-        return apiFetch('/api/student-groups/bulk-assign', {
-          method:'POST',
-          body: JSON.stringify({ studentIds:slice, groupId:h.id }),
-        })
-      })
-    )
-    await Promise.all([rGroups(), rStudents()])
-    setAIDismissed(true)
-    showToast(`${un.length} students assigned via AI suggestion`)
+  async function sortIntoHouses(method: string, scope: string) {
+    setSWLoading(true)
+    try {
+      const data = await apiFetch('/api/student-groups/sortwell', {
+        method:'POST',
+        body: JSON.stringify({ method, scope }),
+      }).then(r => r.json())
+      setSWOpen(false)
+      setAIDismissed(true)
+      await Promise.all([rGroups(), rStudents()])
+      showToast(`${data.assigned} students sorted across ${houses.length} houses`)
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? e.message : 'Save failed - please try again')
+    } finally {
+      setSWLoading(false)
+    }
   }
 
-  async function applyDivide() {
-    setSWLoading(true)
-    const res = await apiFetch('/api/student-groups/sortwell', {
-      method:'POST',
-      body: JSON.stringify({ method:swMethod, scope:swScope }),
-    })
-    const data = await res.json()
-    setSWLoading(false)
-    setSWOpen(false)
-    await Promise.all([rGroups(), rStudents(),
-      apiFetch('/api/student-groups/stats').then(r=>r.json()).then((st) => setStats(normalizeStats(st)))])
-    showToast(`OK ${data.assigned} students sorted across ${houses.length} houses`)
+  function applyDivide() {
+    if (swScope === 'all' && !confirm('Every student will be moved to a new house, and their present house is lost. Go on?')) return
+    void sortIntoHouses(swMethod, swScope)
   }
 
   async function saveGroup(data:{name:string;type:string;emoji:string;description:string;capacity:number}) {
@@ -768,12 +764,22 @@ export default function StudentGroupPage() {
 
   async function deleteGroup(id: number) {
     if (!confirm('Delete this group? All student assignments will be removed.')) return
-    await apiFetch(`/api/student-groups/${id}`, { method:'DELETE' })
-    await Promise.all([rGroups(), rStudents()])
-    showToast('Group deleted')
+    try {
+      await apiFetch(`/api/student-groups/${id}`, { method:'DELETE' })
+      await Promise.all([rGroups(), rStudents()])
+      showToast('Group deleted')
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? e.message : 'Save failed - please try again')
+    }
   }
 
   if (loading) return <Skeleton />
+  if (loadError) return (
+    <div role="alert" style={{ padding: 40, textAlign: 'center' }}>
+      <p>{loadError}</p>
+      <button className="btn-new" onClick={() => { setLoading(true); setStudentsLoading(true); start() }}>Try again</button>
+    </div>
+  )
 
   return (
     <>
@@ -831,8 +837,8 @@ export default function StudentGroupPage() {
       <div className="stats">
         {[
           { tone:'students', eyebrow:'Students', val:stats?.totalStudents, lbl:'Total Students' },
-          { tone:'assigned', eyebrow:'Assigned', val:stats?.assigned, lbl:'Assigned Students' },
-          { tone:'waiting', eyebrow:'Waiting', val:stats?.unassigned, lbl:'Unassigned Students' },
+          { tone:'assigned', eyebrow:'In a house', val:stats?.assigned, lbl:'Students with a House' },
+          { tone:'waiting', eyebrow:'Waiting', val:stats?.unassigned, lbl:'Students without a House' },
           { tone:'houses', eyebrow:'House', val:stats?.houseCount, lbl:'School Houses' },
           { tone:'clubs', eyebrow:'Club', val:stats?.clubCount, lbl:'School Clubs' },
         ].map((s,i) => (
@@ -944,7 +950,7 @@ export default function StudentGroupPage() {
                 <div className="sg-filter-label">Status</div>
                 <div className="sg-pill-row">
                   <button className={`sg-pill${!pendingSF.status?' active':''}`} onClick={(e)=>{e.preventDefault();setPendingSF(p=>({...p,status:''}))}}>All</button>
-                  {['Assigned','Unassigned'].map(status=>(
+                  {['In a house','No house'].map(status=>(
                     <button key={status} className={`sg-pill${pendingSF.status===status?' active':''}`} onClick={(e)=>{e.preventDefault();togglePendingF('status',status)}}>{status}</button>
                   ))}
                 </div>
@@ -1020,8 +1026,8 @@ export default function StudentGroupPage() {
                       {studentClubs.map(c=>(
                         <div key={c.id} className="sg-result-tag" style={{background:c.bgColor,color:c.color}}>{c.emoji} {c.name}</div>
                       ))}
-                      {!grp&&studentClubs.length===0&&(
-                        <div className="sg-result-tag unassigned">Unassigned</div>
+                      {!grp&&(
+                        <div className="sg-result-tag unassigned">No house</div>
                       )}
                     </div>
                   </div>
@@ -1058,9 +1064,9 @@ export default function StudentGroupPage() {
             onAssignOne={(sid,gid)=>{ void assignOne(sid,gid) }}
             bulkSaving={bulkSaving===h.id}
             savingSid={savingSid}
-            allGroups={groups}
+            allGroups={groups} classes={availableClasses}
             showAI={hi===0&&!aiDismissed&&(stats?.unassigned??0)>0}
-            onAIApply={()=>{ void applyAI() }}
+            onAIApply={()=>{ void sortIntoHouses('classwise', 'unassigned') }}
             onAIDismiss={()=>setAIDismissed(true)}
             onOpenClubModal={setClubModal}/>
         ))}
@@ -1087,7 +1093,7 @@ export default function StudentGroupPage() {
             onAssignOne={(sid,gid)=>{ void assignOne(sid,gid) }}
             bulkSaving={bulkSaving===c.id}
             savingSid={savingSid}
-            allGroups={groups}
+            allGroups={groups} classes={availableClasses}
             showAI={false} onAIApply={()=>{}} onAIDismiss={()=>{}}
             onOpenClubModal={setClubModal}/>
         ))}
@@ -1104,7 +1110,7 @@ export default function StudentGroupPage() {
       )}
 
       {swOpen&&<SWModal method={swMethod} setMethod={setSWMethod} scope={swScope} setScope={setSWScope}
-        preview={swPreview} loading={swLoading} onApply={()=>{ void applyDivide() }} onClose={()=>setSWOpen(false)}/>}
+        preview={swPreview} loading={swLoading} onApply={applyDivide} onClose={()=>setSWOpen(false)}/>}
 
       {agOpen&&<AGModal editTarget={editTgt} onSave={(data)=>{ void saveGroup(data) }} onClose={()=>{setAGOpen(false);setEditTgt(null)}}/>}
 
@@ -1187,7 +1193,7 @@ interface AccProps {
   onBulkAssign(targetGroupId:number):void
   onAssignOne(sid:number,gid:number|null):void
   bulkSaving:boolean; savingSid:number|null
-  allGroups:Group[]
+  allGroups:Group[]; classes:string[]
   showAI:boolean; onAIApply():void; onAIDismiss():void
   onOpenClubModal(g:Group):void
 }
@@ -1208,13 +1214,14 @@ function Accordion(p:AccProps) {
   const cs = p.allGroups.filter(x=>x.type==='CLUB')
 
   const memberCount = memberIds.size
+  const houseClasses = isClub ? [] : classesOf(houseMembers)
 
   return (
     <div className="acc">
       {p.showAI&&(
         <div className="ai-bar">
           <span style={{fontSize:14,color:'var(--purple)'}}>AI</span>
-          <div className="ai-txt"><strong>AI suggestion -</strong> Unassigned students detected. Click Apply to auto-balance across all houses.</div>
+          <div className="ai-txt"><strong>AI suggestion -</strong> Some students have no house. Click Apply to auto-balance across all houses.</div>
           <button className="ai-ap" onClick={p.onAIApply}><Ico.Check/> Apply</button>
           <button className="ai-x" onClick={p.onAIDismiss}><Ico.X/></button>
         </div>
@@ -1263,8 +1270,8 @@ function Accordion(p:AccProps) {
             </div>
           ) : (
             <div className="acc-chips">
-              {['Nursery','Grade 5','Grade 10'].map(c=><span key={c} className="acc-chip">{c}</span>)}
-              <span className="acc-chip">+10</span>
+              {houseClasses.slice(0,3).map(c=><span key={c} className="acc-chip">{c}</span>)}
+              {houseClasses.length>3&&<span className="acc-chip">+{houseClasses.length-3}</span>}
             </div>
           )}
           <div className={`acc-chevron${p.isOpen?' open':''}`}><Ico.ChevD/></div>
@@ -1296,7 +1303,7 @@ function Accordion(p:AccProps) {
               </button>
             </div>
           )}
-          {CLASSES.map((cls,ci)=>{
+          {p.classes.map((cls,ci)=>{
             const ss    = displayStudents.filter(s=>s.class===cls)
             const crKey = `${g.id}-${cls}`
             const crOpen= p.openCRs.has(crKey)
@@ -1356,7 +1363,7 @@ function Accordion(p:AccProps) {
                               checked={ss.every(s=>p.selected.has(s.id))}
                               onChange={e=>p.onToggleCls(cls,e.target.checked)}/>
                           </th>
-                          <th>Student</th><th>Adm No.</th><th>Sec</th><th>Assign Group</th><th>AI Hint</th>
+                          <th>Student</th><th>Adm No.</th><th>Sec</th><th>Assign Group</th>
                         </tr></thead>
                         <tbody>
                           {ss.map(s=>(
@@ -1383,10 +1390,6 @@ function Accordion(p:AccProps) {
                                   </select>
                                   {p.savingSid===s.id&&<Ico.Spin/>}
                                 </div>
-                              </td>
-                              <td>{s.aiHint
-                                ?<span className="ai-hint"><span className="ai-p"/>{s.aiHint}</span>
-                                :<span style={{fontSize:10,color:'var(--hint)'}}>-</span>}
                               </td>
                             </tr>
                           ))}
@@ -1548,10 +1551,6 @@ function ClubMembersModal({club,allStudents,onAssignOne,onBulkAdd,savingSid,onCl
                   </div>
                   {(s.clubIds||[]).length>0&&(
                     <div style={{display:'flex',gap:3,flexWrap:'wrap',justifyContent:'flex-end',maxWidth:120}}>
-                      {(s.clubIds||[]).slice(0,2).map(cid=>{
-                        const oc=allStudents.find(x=>x.id===s.id) // dummy; ideally we'd pass groups
-                        void oc; return null
-                      })}
                       <span style={{fontSize:10,padding:'1px 6px',borderRadius:8,background:'#eee',color:'var(--mid)'}}>+{(s.clubIds||[]).length} club{(s.clubIds||[]).length!==1?'s':''}</span>
                     </div>
                   )}

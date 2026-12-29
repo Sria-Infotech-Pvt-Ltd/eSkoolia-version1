@@ -17,6 +17,7 @@ from apps.access_control.models import Role, UserRole
 from apps.core.models import Class, Section
 from apps.students.models import Student
 from apps.tenancy.models import School
+from apps.users.models import User
 from config.pagination import ApiPageNumberPagination
 
 from .models import (
@@ -84,7 +85,7 @@ class AdminSetupPagination(ApiPageNumberPagination):
         return max(5, min(50, requested))
 
 
-from apps.access_control.permission_classes import CodeByMethod  # noqa: E402
+from apps.access_control.permission_classes import CodeByMethod, user_may  # noqa: E402
 
 
 class AdminSectionRBACMixin:
@@ -111,8 +112,7 @@ class AdminSectionRBACMixin:
         if user.is_superuser:
             return
 
-        has_perm = hasattr(user, "has_permission_code") and user.has_permission_code(code)
-        if not has_perm:
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
 
@@ -501,6 +501,8 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         from apps.admissions.providers import get_sms_adapter
         inquiry = self._get_school_inquiry(pk)
         adapter = get_sms_adapter()
+        if adapter.is_stub:
+            return Response({"success": False, "message": "Calling from the ERP is not set up. Please dial the number yourself."}, status=status.HTTP_400_BAD_REQUEST)
         result = adapter.initiate_call(to=inquiry.phone)
         self._log_contact(inquiry, "call", body="Click-to-call initiated")
         return Response(
@@ -515,6 +517,8 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         text = request.data.get("text", "")
         template_id = request.data.get("template_id")
         adapter = get_sms_adapter()
+        if adapter.is_stub:
+            return Response({"success": False, "message": "WhatsApp is not set up for this school, so nothing was sent."}, status=status.HTTP_400_BAD_REQUEST)
         result = adapter.send_whatsapp(to=inquiry.phone, body=text, template_id=template_id)
         self._log_contact(inquiry, "whatsapp", body=text, provider_id=result.get("message_id", ""))
         return Response(
@@ -524,28 +528,26 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
 
     @action(detail=True, methods=["post"], url_path="actions/sms")
     def action_sms(self, request, pk=None):
-        from apps.admissions.providers import get_sms_adapter
+        from apps.communication.sms import send_sms
         inquiry = self._get_school_inquiry(pk)
         text = request.data.get("text", "")
-        adapter = get_sms_adapter()
-        result = adapter.send_sms(to=inquiry.phone, body=text)
-        self._log_contact(inquiry, "sms", body=text, provider_id=result.get("message_id", ""))
-        return Response(
-            {"success": True, "message": "SMS sent.", "provider_message_id": result.get("message_id")},
-            status=status.HTTP_200_OK,
-        )
+        result, _, error = send_sms(inquiry.phone, text, school=inquiry.school)
+        if result != "sent":
+            return Response({"success": False, "message": f"SMS not sent. {error}"}, status=status.HTTP_400_BAD_REQUEST)
+        self._log_contact(inquiry, "sms", body=text)
+        return Response({"success": True, "message": "SMS sent."}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], url_path="actions/email")
     def action_email(self, request, pk=None):
-        from django.core.mail import send_mail
+        from apps.communication.school_mail import mail_address
         inquiry = self._get_school_inquiry(pk)
         subject = request.data.get("subject", "")
         body = request.data.get("body", "")
         if not inquiry.email:
             return Response({"success": False, "message": "This enquiry has no email address."}, status=status.HTTP_400_BAD_REQUEST)
-        send_mail(subject=subject, message=body, from_email=None, recipient_list=[inquiry.email])
+        mail_address(inquiry.school, inquiry.email, subject or "Message from the school", body, event="admission_enquiry", created_by=request.user)
         self._log_contact(inquiry, "email", body=body, subject=subject)
-        return Response({"success": True, "message": "Email sent."}, status=status.HTTP_200_OK)
+        return Response({"success": True, "message": "Email is on its way."}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], url_path="merge")
     def merge(self, request, pk=None):
@@ -850,7 +852,9 @@ class ComplaintTypeListView(APIView):
         serializer = ComplaintTypeSerializer(paginated_qs, many=True)
         return paginator.get_paginated_response(serializer.data)
 
-    def post(self, request):
+    def post(self, request, pk=None):
+        if pk is not None:
+            return self.http_method_not_allowed(request)
         user = request.user
         if not user.school_id:
             return Response({"detail": "School context is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -897,7 +901,9 @@ class ComplaintSourceListView(APIView):
         serializer = ComplaintSourceSerializer(paginated_qs, many=True)
         return paginator.get_paginated_response(serializer.data)
 
-    def post(self, request):
+    def post(self, request, pk=None):
+        if pk is not None:
+            return self.http_method_not_allowed(request)
         user = request.user
         if not user.school_id:
             return Response({"detail": "School context is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -953,6 +959,7 @@ class ComplaintEntryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, view
     update_success_message = "Record updated successfully"
     permission_codes = {
         "list": "admin_section.complaint.view",
+        "assignees": "admin_section.complaint.view",
         "retrieve": "admin_section.complaint.view",
         "create": "admin_section.complaint.add",
         "update": "admin_section.complaint.edit",
@@ -998,6 +1005,14 @@ class ComplaintEntryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, view
         
         return base_qs
 
+    @action(detail=False, methods=["get"], url_path="assignees")
+    def assignees(self, request):
+        """Names of the school's working staff, for the "Assigned To" list. Reception has no access to the staff records."""
+        staff = User.objects.filter(
+            school_id=request.user.school_id, school__isnull=False, is_active=True, staff_profile__isnull=False
+        ).order_by("first_name", "last_name", "username")
+        return Response([{"id": person.id, "name": person.get_full_name() or person.username} for person in staff])
+
     def perform_create(self, serializer):
         user = self.request.user
         school = user.school if hasattr(user, 'school') else None
@@ -1036,11 +1051,16 @@ class ComplaintEntryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, view
         if not serializer.is_valid():
             field_errors = self._normalize_field_errors(serializer.errors)
             return self._validation_response(field_errors, self._first_error_message(field_errors))
+        answer = instance.action_taken
         try:
             self.perform_update(serializer)
         except IntegrityError as exc:
             return self._integrity_response(exc)
-        output = self.get_serializer(serializer.instance)
+        entry = serializer.instance
+        if entry.student_id and entry.action_taken and entry.action_taken != answer:
+            from apps.communication import events
+            events.grievance_answered(entry)
+        output = self.get_serializer(entry)
         return self._success_response(self.update_success_message, output.data)
 
     def partial_update(self, request, *args, **kwargs):
@@ -1698,7 +1718,8 @@ class BulkJobViewSet(viewsets.GenericViewSet,
             object_type="BulkJob",
             object_id=str(job.pk),
         )
-        process_bulk_job.delay(job.pk)
+        from apps.communication.school_mail import run_in_background
+        transaction.on_commit(lambda: run_in_background(process_bulk_job, job.pk))
         return Response(
             {"success": True, "job_id": job.pk, "status": job.status},
             status=status.HTTP_201_CREATED,

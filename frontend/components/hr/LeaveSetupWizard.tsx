@@ -18,6 +18,7 @@ import {
   useAcademicYears, useRoles, useEntitlementMatrix, useDesignations, useAllDepartments,
   setEntitlementCell, addEntitlementRole, removeEntitlementRole, resetEntitlementDefaults,
 } from "@/hooks/useHrApi";
+import { drawPdfHeader, loadPrintBranding } from "@/lib/document-branding";
 import type { LeaveType, ApprovalChainPolicy, RoleOption } from "@/types/hr";
 import { leaveTypeAbbrev, leaveTypeColor, leaveMetaLine } from "@/lib/hr/leaveTypeFormat";
 
@@ -326,14 +327,12 @@ function GovtReferenceModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
       const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
       const PW = doc.internal.pageSize.getWidth();
       const M = 16;
-      let y = M;
+      let y = (await drawPdfHeader(doc, await loadPrintBranding(), { x: M, y: 10, width: PW - 2 * M, maxHeight: 46 })) + 8;
 
-      doc.setFillColor(109, 74, 255);
-      doc.rect(0, 0, PW, 18, "F");
-      doc.setTextColor(255, 255, 255);
+      doc.setTextColor(24, 27, 42);
       doc.setFontSize(13); doc.setFont("helvetica", "bold");
-      doc.text("Government Leave & Benefit Reference", M, 12);
-      y = 26;
+      doc.text("Government Leave & Benefit Reference", M, y);
+      y += 7;
 
       doc.setTextColor(90, 90, 100); doc.setFontSize(9); doc.setFont("helvetica", "normal");
       const introLines = doc.splitTextToSize(
@@ -979,7 +978,7 @@ function ApprovalChainRuleRow({
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const dirty = !draftsEqual(draft, draftFromPolicy(policy));
-  const deletable = policy.designation !== null || policy.department !== null;
+  const deletable = policy.designation !== null || policy.department !== null || policy.for_teachers;
 
   const save = async () => {
     setSaving(true);
@@ -1113,8 +1112,8 @@ function ApprovalChainStep({ onBack }: { onBack: () => void }) {
   const policies = policyData?.results ?? [];
   const sortedPolicies = useMemo(() => {
     return [...policies].sort((a, b) => {
-      if (a.designation === null && a.department === null) return -1;
-      if (b.designation === null && b.department === null) return 1;
+      const rank = (p: ApprovalChainPolicy) => (p.for_teachers ? 1 : p.designation === null && p.department === null ? 0 : 2);
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
       return a.designation_name.localeCompare(b.designation_name) || a.department_name.localeCompare(b.department_name);
     });
   }, [policies]);
@@ -1141,9 +1140,10 @@ function ApprovalChainStep({ onBack }: { onBack: () => void }) {
       <h2 className="m-0 text-[20px] font-[800]" style={{ fontFamily: "var(--serif)" }}>Approval Chain of Command</h2>
       <p className="mt-1 mb-4 text-[13px] text-[var(--muted)]">
         Add a rule per designation (optionally scoped to a department) for who approves at L1/L2 — the most specific
-        matching rule wins, falling back to "All Designations / All Departments". If a staff member has a{" "}
+        matching rule wins, falling back to &quot;All Designations / All Departments&quot;. If a staff member has a{" "}
         <strong>Reporting Manager</strong> set on their profile, that person is used as L1 (and their own manager as
         L2) instead of guessing by role — the rule below only applies when no Reporting Manager is set.
+        The <strong>All Teachers</strong> rule (Settings → Leave Policy) works the other way round: the roles picked there come first.
       </p>
       {rolesError && (
         <div className="mb-3 text-[12px] text-[var(--red)]">

@@ -7,6 +7,7 @@
  * duration reaches that policy's l2_trigger_days. Configure Policy itself
  * lives at /hr/leave/setup (its own page, not a modal) — see LeaveSetupWizard.
  */
+import { toLocalISODate } from "@/lib/local-date";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Check, X, Eye, ChevronLeft, ChevronRight, ShieldAlert, SkipForward, CalendarPlus } from "lucide-react";
@@ -19,23 +20,15 @@ import {
   useLeaveTypes,
   useLeaveApplications, updateLeaveStatus, adminApproveLeave, applyOnBehalf, applyLeave,
   useLeaveStats, useLeaveCoverageMonth, useLeaveCoverageDay,
-  useLeaveRequestDetail, setSubstituteName,
+  useLeaveRequestDetail, setSubstitute, substituteNote, useSubstitutes,
   useStaffList, useMyLeaveApplications, useMyLeaveBalance,
 } from "@/hooks/useHrApi";
 import { usePermissions } from "@/hooks/usePermissions";
-import type { LeaveApplication, LeaveType } from "@/types/hr";
+import { ExportButton } from "@/components/common/ExportButton";
+import { fetchAllRows } from "@/lib/csv";
+import type { LeaveApplication } from "@/types/hr";
+import { LeaveCheckBox, leaveTypeAllowsGender, useLeaveCheck } from "@/components/hr/leaveCheck";
 import { leaveTypeAbbrev } from "@/lib/hr/leaveTypeFormat";
-
-// A leave type restricted to one gender (LeaveType.applicable_gender, e.g.
-// Maternity Leave = female-only, Paternity Leave = male-only) shouldn't be
-// offered to staff it can never apply to — the backend already rejects it
-// at submit time (LeaveRequestSerializer.validate()), this just keeps it out
-// of the dropdown in the first place. An unknown gender is never hidden —
-// the backend stays the actual gate either way.
-function leaveTypeAllowsGender(lt: LeaveType, gender?: string | null): boolean {
-  if (lt.applicable_gender === "all" || !gender) return true;
-  return lt.applicable_gender === gender.toLowerCase();
-}
 
 // ─── Apply on Behalf ───────────────────────────────────────────────────────────
 function ApplyOnBehalfModal({
@@ -76,6 +69,10 @@ function ApplyOnBehalfModal({
     half_day_type: "", absence_type: "", role: "", bypass_chain: false, bypass_reason: "",
   });
 
+  const sameDay = !!form.from_date && form.from_date === form.to_date;
+  const halfDayType = sameDay ? form.half_day_type : "";
+  const check = useLeaveCheck(form, halfDayType, isOpen);
+
   const handleSave = async () => {
     if (!form.staff || !form.leave_type || !form.from_date || !form.to_date) {
       toast("Staff, leave type, and dates are required", "error");
@@ -94,7 +91,7 @@ function ApplyOnBehalfModal({
         from_date: form.from_date,
         to_date: form.to_date,
         reason: form.reason,
-        half_day_type: form.half_day_type,
+        half_day_type: halfDayType,
         absence_type: form.absence_type,
         bypass_chain: bypassChain,
         approval_note: bypassChain ? form.bypass_reason.trim() : undefined,
@@ -160,7 +157,7 @@ function ApplyOnBehalfModal({
               <option value="">—</option>
               <option value="emergency">Emergency</option>
               <option value="unplanned">Unplanned</option>
-              <option value="retroactive">Retroactive</option>
+              <option value="retroactive">Already taken (past dates)</option>
             </HrSelect>
           </HrField>
           <HrField label="Role">
@@ -178,16 +175,17 @@ function ApplyOnBehalfModal({
             <HrInput type="date" value={form.to_date} onChange={(e) => set("to_date", e.target.value)} />
           </HrField>
           <HrField label="Duration">
-            <HrSelect value={form.half_day_type} onChange={(e) => set("half_day_type", e.target.value as typeof form.half_day_type)}>
+            <HrSelect value={halfDayType} disabled={!sameDay} onChange={(e) => set("half_day_type", e.target.value as typeof form.half_day_type)}>
               <option value="">Full day(s)</option>
-              <option value="AM">Morning (AM)</option>
-              <option value="PM">Afternoon (PM)</option>
+              <option value="AM">Half day, morning</option>
+              <option value="PM">Half day, afternoon</option>
             </HrSelect>
           </HrField>
         </div>
         <HrField label="Reason" required>
           <HrTextarea value={form.reason} onChange={(e) => set("reason", e.target.value)} placeholder="Reason for leave…" />
         </HrField>
+        <LeaveCheckBox result={check} />
         {isSchoolAdmin && (
           <div className="grid gap-3 bg-[#fafafa] border border-[var(--line)] rounded-[10px] p-3">
             <label className="flex items-start gap-2 cursor-pointer">
@@ -216,7 +214,7 @@ function ApplyOnBehalfModal({
           <HrButton variant="ghost" onClick={onClose}>Cancel</HrButton>
           <HrButton
             variant="primary" onClick={() => void handleSave()} loading={saving}
-            disabled={isSchoolAdmin && form.bypass_chain && !form.bypass_reason.trim()}
+            disabled={!!check?.problem || (isSchoolAdmin && form.bypass_chain && !form.bypass_reason.trim())}
           >
             Submit Leave
           </HrButton>
@@ -260,28 +258,11 @@ function ApplyLeaveModal({
   const sameDay = !!form.from_date && form.from_date === form.to_date;
   const canHalfDay = !!selectedType?.allow_half_day && sameDay;
 
-  const duration = useMemo(() => {
-    if (!form.from_date || !form.to_date || form.to_date < form.from_date) return 0;
-    if (canHalfDay && form.half_day) return 0.5;
-    const from = new Date(`${form.from_date}T00:00:00`);
-    const to = new Date(`${form.to_date}T00:00:00`);
-    return Math.round((to.getTime() - from.getTime()) / 86400000) + 1;
-  }, [form.from_date, form.to_date, form.half_day, canHalfDay]);
-
-  const noticeWarning = useMemo(() => {
-    if (!selectedType?.minimum_notice_period || !form.from_date) return "";
-    const noticeDays = Math.round(
-      (new Date(`${form.from_date}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000,
-    );
-    if (noticeDays < selectedType.minimum_notice_period) {
-      return `${selectedType.name} usually needs ${selectedType.minimum_notice_period} day(s) notice — this request has less notice and may be flagged for your approver.`;
-    }
-    return "";
-  }, [selectedType, form.from_date]);
+  const check = useLeaveCheck(form, canHalfDay && form.half_day ? form.half_day_type : "", isOpen);
 
   const proofNeeded = !!selectedType && (
     selectedType.attachment_required ||
-    (selectedType.medical_certificate_required && (!selectedType.medical_certificate_after_days || duration >= selectedType.medical_certificate_after_days))
+    (selectedType.medical_certificate_required && (!selectedType.medical_certificate_after_days || (check?.days ?? 0) > selectedType.medical_certificate_after_days))
   );
 
   const handleSave = async () => {
@@ -363,30 +344,25 @@ function ApplyLeaveModal({
           </div>
         )}
 
-        {noticeWarning && (
-          <div className="flex items-start gap-2 text-[12.5px] leading-relaxed rounded-[10px] border border-[#fde68a] bg-[#fffbeb] text-[#92400e] px-3 py-2.5">
-            <span>⚠</span> <span>{noticeWarning}</span>
-          </div>
-        )}
+        <LeaveCheckBox result={check} />
 
         <HrField label="Reason" required>
           <HrTextarea value={form.reason} onChange={(e) => set("reason", e.target.value)} placeholder="Briefly describe the reason for leave…" />
         </HrField>
 
+        {selectedType?.policy_note && (
+          <div className="text-[12.5px] leading-relaxed text-[var(--muted)]">{selectedType.policy_note}</div>
+        )}
+
         {proofNeeded && (
           <div className="text-[12.5px] leading-relaxed rounded-[10px] border border-[#bfdbfe] bg-[#eff6ff] text-[#1e40af] px-3 py-2.5">
-            {selectedType?.name} usually requires a supporting document (e.g. medical certificate) — please share it with HR after submitting.
+            {selectedType?.name} needs a {selectedType?.medical_certificate_required ? "medical certificate" : "supporting document"}. Please hand it to HR after you submit.
           </div>
         )}
 
-        <div className="flex items-center justify-between rounded-[10px] bg-[#fafafa] border border-[var(--line)] px-3 py-2.5">
-          <span className="text-[12.5px] text-[var(--muted)]">Days requested</span>
-          <span className="text-[15px] font-[850]">{duration || 0}</span>
-        </div>
-
         <div className="flex justify-end gap-2 pt-2 border-t border-[#f1f5f9]">
           <HrButton variant="ghost" onClick={onClose}>Cancel</HrButton>
-          <HrButton variant="primary" onClick={() => void handleSave()} loading={saving}>
+          <HrButton variant="primary" onClick={() => void handleSave()} loading={saving} disabled={!!check?.problem}>
             Submit Leave
           </HrButton>
         </div>
@@ -604,8 +580,9 @@ function LeaveDetailDrawer({
   const { me } = usePermissions();
   const isSchoolAdmin = !!me && (me.is_superuser || !!me.is_school_admin);
   const { data: detail, loading: detailLoading, refetch: refetchDetail } = useLeaveRequestDetail(app?.id ?? null);
-  const [substitute, setSubstitute] = useState("");
+  const [substitute, setSubstituteText] = useState("");
   const [savingSubstitute, setSavingSubstitute] = useState(false);
+  const { data: colleagues } = useSubstitutes(app ? { request: app.id } : null);
   const [acting, setActing] = useState<"approve" | "reject" | null>(null);
   const [actLoading, setActLoading] = useState(false);
   const [adminApproveOpen, setAdminApproveOpen] = useState(false);
@@ -613,14 +590,16 @@ function LeaveDetailDrawer({
   const [adminApproveLoading, setAdminApproveLoading] = useState(false);
 
   useEffect(() => {
-    setSubstitute(detail?.substitute_staff_name ?? "");
+    setSubstituteText(detail?.substitute_staff_name ?? "");
   }, [detail]);
 
   const handleSaveSubstitute = async () => {
     if (!app) return;
     setSavingSubstitute(true);
     try {
-      await setSubstituteName(app.id, substitute.trim());
+      const name = substitute.trim();
+      const person = colleagues?.results.find((c) => c.name.toLowerCase() === name.toLowerCase());
+      await setSubstitute(app.id, person ? { substitute_staff: person.staff_id } : { substitute_staff_name: name });
       toast("Substitute saved");
       void refetchDetail();
     } catch (e) {
@@ -748,11 +727,17 @@ function LeaveDetailDrawer({
               <SectionHeading>Substitute / Cover</SectionHeading>
               <HrInput
                 value={substitute}
-                onChange={(e) => setSubstitute(e.target.value)}
+                onChange={(e) => setSubstituteText(e.target.value)}
                 onBlur={() => detail && substitute.trim() !== detail.substitute_staff_name && void handleSaveSubstitute()}
-                placeholder="Enter substitute teacher name…"
+                placeholder="Pick a colleague or type a name…"
+                list="leave-substitutes"
                 disabled={savingSubstitute}
               />
+              <datalist id="leave-substitutes">
+                {(colleagues?.results ?? []).filter((c) => !c.on_leave).map((c) => (
+                  <option key={c.staff_id} value={c.name}>{substituteNote(c)}</option>
+                ))}
+              </datalist>
             </section>
 
             {app.status === "pending" ? (
@@ -804,7 +789,7 @@ function LeaveDetailDrawer({
       >
         <div className="p-[20px] grid gap-3">
           <p className="text-[13px] text-[var(--muted)] m-0">
-            This immediately approves the leave and marks every L1/L2 step "Bypassed by Admin" — no further approval
+            This immediately approves the leave and marks every L1/L2 step &quot;Bypassed by Admin&quot; — no further approval
             is needed. The originally assigned approver stays on record; only who actually performed this bypass is
             recorded separately.
           </p>
@@ -836,22 +821,49 @@ function LeaveDetailDrawer({
 }
 
 // ─── Applications tab ─────────────────────────────────────────────────────────
+const LEAVE_PAGE_SIZE = 50; // as asked for in useLeaveApplications
+
 function ApplicationsTab() {
   const [statusFilter, setStatusFilter] = useState("");
-  const { data, loading, refetch } = useLeaveApplications({ status: statusFilter });
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const { data: types } = useLeaveTypes();
+  const { data, loading, refetch } = useLeaveApplications({ status: statusFilter, search, leaveType: typeFilter ? Number(typeFilter) : undefined, page });
+  const total = data?.count ?? 0;
+  useEffect(() => {
+    const wait = setTimeout(() => { setSearch(searchText.trim()); setPage(1); }, 300);
+    return () => clearTimeout(wait);
+  }, [searchText]);
   const [viewing, setViewing] = useState<LeaveApplication | null>(null);
 
   const applications = data?.results ?? [];
 
   return (
     <div>
-      <div className="flex gap-3 mb-4">
-        <HrSelect value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-[180px]">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <HrInput value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search staff or reason" aria-label="Search leave applications" className="w-[220px]" />
+        <HrSelect value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} aria-label="Leave type" className="w-[180px]">
+          <option value="">All leave types</option>
+          {(types?.results ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </HrSelect>
+        <HrSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} aria-label="Status" className="w-[180px]">
           <option value="">All status</option>
           <option value="pending">Pending</option>
           <option value="approved">Approved</option>
           <option value="rejected">Rejected</option>
         </HrSelect>
+        <ExportButton
+          name="leave-applications"
+          load={() => fetchAllRows<LeaveApplication>(`/api/v1/hr/leave-requests/?${new URLSearchParams(Object.entries({ status: statusFilter, search, leave_type: typeFilter }).filter(([, v]) => v))}`)}
+          columns={[
+            { header: "Staff", value: (a) => a.staff_name }, { header: "Role", value: (a) => a.staff_role }, { header: "Leave type", value: (a) => a.leave_type_name },
+            { header: "From", value: (a) => a.from_date }, { header: "To", value: (a) => a.to_date }, { header: "Days", value: (a) => a.duration },
+            { header: "Reason", value: (a) => a.reason }, { header: "Substitute", value: (a) => a.substitute_staff_name }, { header: "Status", value: (a) => a.status },
+            { header: "Decided by", value: (a) => a.approved_by_name }, { header: "Note", value: (a) => a.approval_note },
+          ]}
+        />
       </div>
 
       {loading ? <HrSkeleton rows={5} /> : applications.length === 0 ? (
@@ -913,6 +925,14 @@ function ApplicationsTab() {
         </div>
       )}
 
+      {total > LEAVE_PAGE_SIZE && (
+        <div className="flex items-center gap-3 mt-3 text-[13px] text-[var(--muted)]">
+          <HrButton variant="ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>Previous</HrButton>
+          <span>Page {page} of {Math.ceil(total / LEAVE_PAGE_SIZE)} · {total} applications</span>
+          <HrButton variant="ghost" disabled={page * LEAVE_PAGE_SIZE >= total || loading} onClick={() => setPage(page + 1)}>Next</HrButton>
+        </div>
+      )}
+
       <LeaveDetailDrawer app={viewing} onClose={() => setViewing(null)} onActed={() => void refetch()} />
     </div>
   );
@@ -939,7 +959,7 @@ function CoverageTab() {
   const firstOfMonth = new Date(cursor.year, cursor.month - 1, 1);
   const daysInMonth = new Date(cursor.year, cursor.month, 0).getDate();
   const leadingBlanks = firstOfMonth.getDay();
-  const todayStr = today.toISOString().slice(0, 10);
+  const todayStr = toLocalISODate(today);
 
   const changeMonth = (delta: number) => {
     setSelectedDate(null);

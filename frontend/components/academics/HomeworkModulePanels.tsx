@@ -1,5 +1,7 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
+import { openUploadedFile } from "@/lib/open-uploaded-file";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -223,8 +225,8 @@ export function HomeworkAddPagePanel() {
   const [classId, setClassId] = useState("");
   const [sectionId, setSectionId] = useState("");
   const [subjectId, setSubjectId] = useState("");
-  const [homeworkDate, setHomeworkDate] = useState(new Date().toISOString().slice(0, 10));
-  const [submissionDate, setSubmissionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [homeworkDate, setHomeworkDate] = useState(toLocalISODate());
+  const [submissionDate, setSubmissionDate] = useState(toLocalISODate());
   const [marks, setMarks] = useState("100");
   const [file, setFile] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -431,7 +433,7 @@ export function HomeworkListPagePanel() {
 
   const [selectedHomework, setSelectedHomework] = useState<Homework | null>(null);
   const [viewingHomework, setViewingHomework] = useState<Homework | null>(null);
-  const [evaluationDate, setEvaluationDate] = useState(new Date().toISOString().slice(0, 10));
+  const [evaluationDate, setEvaluationDate] = useState(toLocalISODate());
   const [drafts, setDrafts] = useState<Record<number, EvalDraft>>({});
   const [savingEval, setSavingEval] = useState(false);
 
@@ -499,7 +501,7 @@ export function HomeworkListPagePanel() {
     try {
       setError("");
       setSelectedHomework(homework);
-      setEvaluationDate(homework.evaluation_date || new Date().toISOString().slice(0, 10));
+      setEvaluationDate(homework.evaluation_date || toLocalISODate());
       const data = await apiGet<ApiList<HomeworkSubmission>>(`/api/v1/academics/homework-submissions/?homework_id=${homework.id}`);
       const existing = listData(data);
       const map: Record<number, EvalDraft> = {};
@@ -743,6 +745,7 @@ export function HomeworkListPagePanel() {
                       href={constructFileUrl(viewingHomework.file)}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => { e.preventDefault(); void openUploadedFile(e.currentTarget.href); }}
                       style={{ color: "var(--primary)", textDecoration: "underline", fontSize: 13 }}
                     >
                       📎 {viewingHomework.file}

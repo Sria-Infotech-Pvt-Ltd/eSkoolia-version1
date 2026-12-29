@@ -13,6 +13,7 @@ import {
   ArrowLeft, ClipboardList, Users, FileText, Check, AlertTriangle, Award,
 } from "lucide-react";
 import { jsPDF } from "jspdf";
+import { drawPdfHeader, loadPrintBranding } from "@/lib/document-branding";
 import { examTheme as T } from "@/lib/examTheme";
 import { Accordion, Badge, StepPills, type Tone } from "@/components/exams/ExamUi";
 import { useExamFocus } from "@/contexts/ExamFocusContext";
@@ -168,28 +169,33 @@ export default function ResultsAndReportsPage() {
   // Report card PDF — same client-side approach as the admit card download in
   // Schedule & Logistics, so the traditional "print it" path exists here too,
   // not just the on-screen preview.
-  const downloadReportCardPdf = (data: StudentReportResponse) => {
+  const downloadReportCardPdf = async (data: StudentReportResponse) => {
+    const branding = await loadPrintBranding();
     const doc = new jsPDF({ format: "a4", orientation: "portrait" });
     const cx = doc.internal.pageSize.width / 2;
     const templateLabel: Record<string, string> = {
       cbse: "CBSE Style", icse: "ICSE Style", cambridge: "Cambridge Style", ib: "IB Style", ssc: "SSC", other: "Other Style",
     };
 
-    doc.setFontSize(18);
+    let y = (await drawPdfHeader(doc, branding, { x: 20, y: 12, width: 170, maxHeight: 46 })) + 8;
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(14);
     doc.setFont("helvetica", "bold");
-    doc.text("Eskoolia Academy", cx, 20, { align: "center" });
-    doc.setFontSize(13);
-    doc.text("Report Card", cx, 29, { align: "center" });
-    if (setting?.template) {
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "normal");
-      doc.text(templateLabel[setting.template] ?? setting.template, cx, 35, { align: "center" });
-    }
+    doc.text("Report Card", cx, y, { align: "center" });
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "normal");
+    const subtitle = [
+      branding.academicYear && `Academic Year ${branding.academicYear}`,
+      setting?.template && (templateLabel[setting.template] ?? setting.template),
+    ].filter(Boolean).join("  |  ");
+    if (subtitle) doc.text(subtitle, cx, (y += 6), { align: "center" });
+    y += 5;
     doc.setLineWidth(0.5);
-    doc.line(20, 40, 190, 40);
+    doc.line(20, y, 190, y);
 
+    const photoTop = y + 5;
     doc.setFontSize(11);
-    let y = 50;
+    y += 10;
     const field = (label: string, value: string) => {
       doc.setFont("helvetica", "bold");
       doc.text(label, 20, y);
@@ -205,9 +211,9 @@ export default function ResultsAndReportsPage() {
       ? `${data.search_info.class_name}-${data.search_info.section_name}` : `${className}-${sectionName}`);
 
     if (setting?.include_photo) {
-      doc.rect(155, 45, 30, 35);
+      doc.rect(155, photoTop, 30, 35);
       doc.setFontSize(8);
-      doc.text("Photo", 170, 62, { align: "center" });
+      doc.text("Photo", 170, photoTop + 17, { align: "center" });
     }
 
     y += 4;
@@ -222,13 +228,16 @@ export default function ResultsAndReportsPage() {
     doc.setFont("helvetica", "normal");
     let rowY = tableTop + 9;
     data.subjects.forEach((s) => {
-      doc.text(s.subject_name, cols[0], rowY);
+      const name = doc.splitTextToSize(s.subject_name, 66) as string[];
+      if (rowY + name.length * 5 > 270) { doc.addPage(); rowY = 20; }
+      doc.text(name, cols[0], rowY);
       doc.text(s.is_absent ? "-" : s.total_marks, cols[1], rowY);
       doc.text(s.grade || "-", cols[2], rowY);
       doc.text(s.gpa, cols[3], rowY);
       doc.text(s.is_absent ? "Absent" : "Present", cols[4], rowY);
-      rowY += 8;
+      rowY += 8 + (name.length - 1) * 5;
     });
+    if (rowY > 245) { doc.addPage(); rowY = 20; }
     doc.line(20, rowY, 190, rowY);
     rowY += 8;
 
@@ -679,7 +688,7 @@ export default function ResultsAndReportsPage() {
                             <Badge tone={studentReportData.result_published ? "ok" : "warn"}>{studentReportData.result_published ? "Published" : "Not published yet"}</Badge>
                             {studentReportData.subjects.length > 0 && (
                               <button
-                                type="button" onClick={() => downloadReportCardPdf(studentReportData)}
+                                type="button" onClick={() => void downloadReportCardPdf(studentReportData)}
                                 style={{ height: 28, padding: "0 10px", borderRadius: 7, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}
                               >
                                 Download PDF

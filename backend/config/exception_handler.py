@@ -69,6 +69,16 @@ def custom_exception_handler(exc, context):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
+    # Text where a number is expected, e.g. ?class=abc
+    if isinstance(exc, ValueError) and "expected a number but got" in str(exc):
+        return Response(
+            {
+                "success": False,
+                "error": {"code": "invalid_value", "message": "One of the selected values is not valid."},
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     # Handle database schema errors (e.g. unapplied migrations)
     if isinstance(exc, DjangoProgrammingError):
         logger.error(

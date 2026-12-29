@@ -1,7 +1,8 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useRef, useState } from "react";
-import { feesApi, listData, type AcademicYear, type FeeTypeListParams, type FeesGroup, type FeesType, type SchoolClass, type TermSettings, type FeeSchedule, type SearchParams, type ConcessionRule, type LateFeeRule } from "@/lib/fees-api";
+import { feesApi, listData, scheduleTotal, type AcademicYear, type FeeTypeListParams, type FeesGroup, type FeesType, type SchoolClass, type TermSettings, type FeeSchedule, type SearchParams, type ConcessionRule, type LateFeeRule } from "@/lib/fees-api";
 import { sortAcademicsClasses } from "@/lib/classOrdering";
 import { splitIntoTerms } from "@/lib/fees/default-terms";
 
@@ -204,6 +205,10 @@ const FEE_STRUCTURE_OPTIONS: Array<string> = [
   "Custom / One-time",
 ];
 const FEE_STATUS_OPTIONS: Array<"Active" | "Inactive"> = ["Active", "Inactive"];
+/** Structures collected in parts, each with its own amount and due date. */
+const IN_PARTS = ["Term-wise", "Quarterly", "Half-Yearly", "Custom", "Monthly"];
+const rupees = (amount: number) =>
+  amount.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 });
 const GL_CODE_REGEX = /^[0-9]{4}-[A-Z0-9]+$/;
 const GL_CODE_SUGGESTIONS: Array<{ label: string; code: string }> = [
   { label: "Tuition Fee", code: "4001-TUITION" },
@@ -518,7 +523,7 @@ export default function FeeConfigurationPanel() {
     let count = 1;
     while (current <= endLimit && count <= 12) {
       const monthLabel = current.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
-      const dueDate = new Date(current.getFullYear(), current.getMonth(), 10).toISOString().split('T')[0];
+      const dueDate = toLocalISODate(new Date(current.getFullYear(), current.getMonth(), 10));
       
       slots.push({
         term_number: count,
@@ -1118,8 +1123,11 @@ export default function FeeConfigurationPanel() {
     if (!editingSchedule) return;
     const nextErrors: Record<string, string> = {};
     if (!editScheduleFeeType) nextErrors.fee_type = "Fee Type is required.";
-    
-    if (editScheduleFrequency === "Term-wise") {
+
+    // Monthly, quarterly and half-yearly fees are paid in parts too, not only term-wise ones.
+    const inParts = editScheduleFrequency === "Term-wise"
+      || (IN_PARTS.includes(editScheduleFrequency) && editScheduleTermBreakdown.some((slot) => Number(slot.amount) > 0));
+    if (inParts) {
       if (!editScheduleTermBreakdown || editScheduleTermBreakdown.length === 0) {
         showToast("No terms configured for this academic year.");
         return;
@@ -1142,9 +1150,9 @@ export default function FeeConfigurationPanel() {
 
     let finalAmount = editScheduleAmount;
     let finalDueDate = editScheduleDueDate;
-    if (editScheduleFrequency === "Term-wise") {
+    if (inParts) {
       const sum = editScheduleTermBreakdown.reduce((acc, current) => acc + (Number(current.amount) || 0), 0);
-      finalAmount = sum.toString();
+      finalAmount = sum.toFixed(2);
       if (editScheduleTermBreakdown.length > 0) {
         finalDueDate = editScheduleTermBreakdown[0].due_date;
       }
@@ -1162,7 +1170,7 @@ export default function FeeConfigurationPanel() {
         late_fee_applicable: editScheduleLateFee,
         grace_period: Number(editScheduleGracePeriod) || 0,
         late_fee_rule: editScheduleLateFeeRule,
-        term_breakdown: editScheduleFrequency === "Term-wise" ? editScheduleTermBreakdown : [],
+        term_breakdown: inParts ? editScheduleTermBreakdown : [],
         status: editScheduleStatus as "active" | "inactive",
       });
       showToast("Fee schedule updated successfully.");
@@ -1846,6 +1854,7 @@ export default function FeeConfigurationPanel() {
         status: typeStatusFilter || undefined,
         sort_by: typeSortBy,
         sort_dir: typeSortDir,
+        academic_year: academicYearId ?? undefined,
       });
 
       if (Array.isArray(payload)) {
@@ -1874,7 +1883,7 @@ export default function FeeConfigurationPanel() {
   useEffect(() => {
     if (activeTab !== "fee-types") return;
     fetchFeeTypes();
-  }, [activeTab, typePage, typeSortBy, typeSortDir, typeStatusFilter]);
+  }, [activeTab, typePage, typeSortBy, typeSortDir, typeStatusFilter, academicYearId]);
 
   useEffect(() => {
     if (activeTab !== "fee-schedules") return;
@@ -1887,6 +1896,7 @@ export default function FeeConfigurationPanel() {
           page_size: 500,
           sort_by: "name",
           sort_dir: "asc",
+          academic_year: academicYearId ?? undefined,
         });
 
         if (!active) return;
@@ -2946,9 +2956,9 @@ export default function FeeConfigurationPanel() {
 
                 const summary = rows
                   .map((s: any) => {
-                    const amount = Number(s.amount || 0).toLocaleString("en-IN");
+                    const amount = rupees(scheduleTotal(s));
                     if (s.collection_frequency === "Custom") return `₹${amount} custom`;
-                    if (s.collection_frequency === "Monthly") return `₹${amount} / mo`;
+                    if (s.collection_frequency === "Monthly") return `₹${s.term_breakdown?.length ? rupees(Number(s.term_breakdown[0].amount)) : amount} / mo`;
                     if (s.collection_frequency === "Yearly") return `₹${amount} / yr`;
                     return `₹${amount} / yr`;
                   })

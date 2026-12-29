@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   GraduationCap, Crown, BookOpen, Users, Truck, ShieldCheck,
 } from 'lucide-react';
-import { loginPermissionApi } from '@/lib/login-permission/api';
+import { loginPermissionApi, type LoginSlip } from '@/lib/login-permission/api';
 import type {
   Role,
   RoleOption,
@@ -26,7 +26,9 @@ import { UsersTable }      from '@/components/login-permission/UsersTable';
 import { Pagination }      from '@/components/login-permission/Pagination';
 import { BulkActionBar }   from '@/components/login-permission/BulkActionBar';
 import { CredentialDrawer }from '@/components/login-permission/CredentialDrawer';
+import { saveCsv }         from '@/lib/csv';
 import { ConfirmModal }    from '@/components/login-permission/ConfirmModal';
+import { LoginSlips }      from '@/components/login-permission/LoginSlips';
 import { Toast }           from '@/components/login-permission/Toast';
 
 // ── Portal tab definitions ──────────────────────────────────────────────────
@@ -355,6 +357,8 @@ export default function LoginPermissionPage() {
     setConfirm({ action, target: buildBulkTarget() });
   }
 
+  const [slips, setSlips] = useState<LoginSlip[] | null>(null);
+
   async function handleConfirmBulk() {
     if (!confirm || !role) return;
     setConfirmLoading(true);
@@ -366,11 +370,17 @@ export default function LoginPermissionPage() {
         ids:         target.allMatching ? undefined : target.ids,
         search:      target.search || undefined,
         status:      target.status === 'all' ? undefined : target.status,
+        class_id:    classFilter || undefined,
+        section_id:  sectionFilter || undefined,
       };
 
       if (action === 'reset') {
         const res = await loginPermissionApi.bulkReset(payload);
-        addToast('success', `Password reset for ${res.affected.toLocaleString()} users`);
+        setSlips(res.passwords);
+      } else if (action === 'share') {
+        const { sent, leftOut } = await loginPermissionApi.bulkShare(payload);
+        addToast(leftOut.length ? 'error' : 'success', `Sign-in details are on their way to ${sent.toLocaleString()} parents.${leftOut.length ? ` ${leftOut.length} were left out; the list was downloaded.` : ''}`);
+        if (leftOut.length) saveCsv('parents-not-emailed.csv', [['Parent', 'Why'], ...leftOut.map((p) => [p.name, p.problem])]);
       } else {
         const res = await loginPermissionApi.bulkAccess({
           ...payload,
@@ -380,8 +390,8 @@ export default function LoginPermissionPage() {
       }
       handleClearSelection();
       await fetchUsers();
-    } catch {
-      addToast('error', 'Bulk action failed. Please try again.');
+    } catch (e) {
+      addToast('error', e instanceof Error ? e.message : 'Bulk action failed. Please try again.');
     } finally {
       setConfirmLoading(false);
       setConfirm(null);
@@ -529,6 +539,7 @@ export default function LoginPermissionPage() {
         onEnable={() => openConfirm('enable')}
         onDisable={() => openConfirm('disable')}
         onReset={() => openConfirm('reset')}
+        onShare={activeTab === 'parent' ? () => openConfirm('share') : undefined}
         onClear={handleClearSelection}
       />
 
@@ -536,11 +547,14 @@ export default function LoginPermissionPage() {
       {drawerUser && (
         <CredentialDrawer
           user={drawerUser}
+          isParent={activeTab === 'parent'}
           onClose={() => setDrawerUser(null)}
-          onSuccess={(msg) => { addToast('success', msg); setDrawerUser(null); fetchUsers(); }}
+          onSuccess={(msg) => { addToast('success', msg); fetchUsers(); }}
           onError={(msg) => addToast('error', msg)}
         />
       )}
+
+      {slips && <LoginSlips slips={slips} onClose={() => setSlips(null)} />}
 
       {/* Confirm modal */}
       {confirm && (

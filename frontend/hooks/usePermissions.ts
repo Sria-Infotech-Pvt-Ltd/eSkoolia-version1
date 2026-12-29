@@ -121,20 +121,22 @@ export function usePermissions() {
     };
   }, []);
 
-  function can(code: string): boolean {
+  function can(code: string | string[]): boolean {
+    if (Array.isArray(code)) return code.some((one) => can(one));
     if (!me) return false; // deny while loading — show loading state, not content
     if (me.is_superuser) return true;
     if (me.is_school_admin) return true; // school admins have access to all modules
-    const codes = me.permission_codes;
+    const codes = me.permission_codes ?? [];
     return codes.some((c) => c === '*' || c === code || c.startsWith(`${code}.`));
   }
 
-  function canAnyPrefix(prefix: string): boolean {
+  function canAnyPrefix(prefix: string | string[]): boolean {
+    if (Array.isArray(prefix)) return prefix.some((one) => canAnyPrefix(one));
     if (!me) return false;
     if (me.is_superuser) return true;
     if (me.is_school_admin) return true; // school admins have access to all modules
-    const codes = me.permission_codes;
-    return codes.some((c) => c === '*' || c.startsWith(`${prefix}.`));
+    const codes = me.permission_codes ?? [];
+    return codes.some((c) => c === '*' || c === prefix || c.startsWith(`${prefix}.`));
   }
 
   /** ABAC check — is this tenant-plan feature enabled? Deny while loading

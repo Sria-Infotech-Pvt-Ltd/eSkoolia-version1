@@ -1,5 +1,6 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 
@@ -54,7 +55,7 @@ export default function ExamAttendanceCreatePanel() {
   const [classId, setClassId] = useState("");
   const [sectionId, setSectionId] = useState("");
   const [subjectId, setSubjectId] = useState("");
-  const [examDate, setExamDate] = useState(new Date().toISOString().slice(0, 10));
+  const [examDate, setExamDate] = useState(toLocalISODate());
 
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [attendance, setAttendance] = useState<Record<number, string>>({});

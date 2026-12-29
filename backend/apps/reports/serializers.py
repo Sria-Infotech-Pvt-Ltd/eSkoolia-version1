@@ -12,6 +12,12 @@ class BaseReportFilterSerializer(serializers.Serializer):
     section_id = serializers.IntegerField(required=False, min_value=1)
     student_id = serializers.IntegerField(required=False, min_value=1)
 
+    def validate(self, attrs):
+        start, end = attrs.get("start_date"), attrs.get("end_date")
+        if start and end and start > end:
+            raise serializers.ValidationError({"end_date": "The end date is before the start date."})
+        return attrs
+
 
 class AccountsFeeCollectionFilterSerializer(BaseReportFilterSerializer):
     method = serializers.CharField(required=False, allow_blank=True)
@@ -24,7 +30,7 @@ class AccountsExpenseFilterSerializer(BaseReportFilterSerializer):
 
 class StudentListFilterSerializer(BaseReportFilterSerializer):
     gender = serializers.CharField(required=False, allow_blank=True)
-    is_disabled = serializers.BooleanField(required=False)
+    status = serializers.ChoiceField(required=False, choices=["active", "left", "inactive", "all"], default="active")
 
 
 class StudentAttendanceFilterSerializer(BaseReportFilterSerializer):
@@ -83,7 +89,7 @@ class AccountsFeeCollectionRowSerializer(serializers.Serializer):
     fees_type = serializers.CharField(allow_blank=True)
     amount_paid = serializers.DecimalField(max_digits=14, decimal_places=2)
     method = serializers.CharField(allow_blank=True)
-    assignment_status = serializers.CharField(allow_blank=True)
+    payment_status = serializers.CharField(allow_blank=True)
     transaction_reference = serializers.CharField(allow_blank=True)
 
 
@@ -108,7 +114,7 @@ class StudentListRowSerializer(serializers.Serializer):
     guardian_name = serializers.CharField(allow_blank=True)
     phone = serializers.CharField(allow_blank=True)
     gender = serializers.CharField(allow_blank=True)
-    is_disabled = serializers.BooleanField()
+    status = serializers.CharField()
 
 
 class StudentAttendanceRowSerializer(serializers.Serializer):

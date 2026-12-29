@@ -1,4 +1,6 @@
 from django.conf import settings
+from datetime import timedelta
+
 from django.db import models
 
 
@@ -106,6 +108,11 @@ class BotQueryLog(models.Model):
 
     def __str__(self):
         return f'[{self.resolver_type}] {self.query[:40]}'
+
+
+def planner_week(day):
+    """Monday of the planner week. Browsers in India used to name a week by the Sunday before it."""
+    return day + timedelta(days=1) if day.weekday() == 6 else day - timedelta(days=day.weekday())
 
 
 class PersonalCalendarEvent(models.Model):

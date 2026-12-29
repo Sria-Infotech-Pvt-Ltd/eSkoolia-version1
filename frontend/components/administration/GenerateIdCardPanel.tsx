@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
 
 type RoleOption = { id: number; name: string };
 type IdCardTemplate = {
@@ -265,7 +266,7 @@ export function GenerateIdCardPanel() {
     setSelectedIds((prev) => prev.filter((item) => item !== id));
   };
 
-  const printCards = () => {
+  const printCards = async () => {
     if (!selectedTemplate) {
       setError("Please select an ID card template.");
       return;
@@ -275,6 +276,15 @@ export function GenerateIdCardPanel() {
       setError("Please select at least one recipient.");
       return;
     }
+
+    const popup = window.open("", "_blank", "width=1200,height=800");
+    if (!popup) {
+      setError("Popup blocked. Allow popups to print ID cards.");
+      return;
+    }
+    // The full letterhead is unreadable at card size, so a card carries the
+    // school's name and address as text.
+    const { school } = await loadPrintBranding();
 
     const widthMm = mm(selectedTemplate.pl_width, selectedTemplate.page_layout_style === "horizontal" ? 85 : 55);
     const heightMm = mm(selectedTemplate.pl_height, selectedTemplate.page_layout_style === "horizontal" ? 54 : 85);
@@ -297,6 +307,7 @@ export function GenerateIdCardPanel() {
         return `
           <div class="id-card" style="background-image:url('${escapeHtml(selectedTemplate.background_url || "")}')">
             ${selectedTemplate.logo_url ? `<img class="logo" src="${escapeHtml(selectedTemplate.logo_url)}" alt="logo" />` : ""}
+            <div class="school">${escapeHtml(school.name)}<small>${escapeHtml(school.address)}</small></div>
             <div class="photo">${escapeHtml(initials)}</div>
             <h4>${escapeHtml(displayName)}</h4>
             ${isStudentRoleResponse ? `<p><strong>Admission:</strong> ${escapeHtml(toText(student.admission_no || "-"))}</p>` : ""}
@@ -332,6 +343,8 @@ export function GenerateIdCardPanel() {
             overflow: hidden;
           }
           .logo { max-width: 22mm; max-height: 10mm; object-fit: contain; }
+          .school { font-size: 11px; font-weight: 700; line-height: 1.2; }
+          .school small { display: block; font-size: 7px; font-weight: 400; }
           .photo {
             width: 18mm;
             height: 18mm;
@@ -355,26 +368,11 @@ export function GenerateIdCardPanel() {
       </head>
       <body>
         <div class="grid">${cardsHtml}</div>
-        <script>
-          window.onload = function() {
-            setTimeout(function() {
-              window.print();
-            }, 500);
-          };
-        </script>
       </body>
       </html>
     `;
 
-    const popup = window.open("", "_blank", "width=1200,height=800");
-    if (!popup) {
-      setError("Popup blocked. Allow popups to print ID cards.");
-      return;
-    }
-
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
+    openPrintWindow(html, popup);
     
     setError("");
     setSuccess("Print view opened for selected ID cards.");

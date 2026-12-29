@@ -257,11 +257,13 @@ def seed_tenant_defaults(schema_name, school):
             # Seed default RBAC roles (Role is a shared-app model, scoped by `school` FK)
             try:
                 from apps.access_control.models import Role
-                default_roles = ["Administrator", "Teacher", "Student", "Parent"]
-                for role_name in default_roles:
+                # The portal decides which screens a person gets after signing in.
+                default_roles = {"Administrator": "admin", "Teacher": "teacher", "Student": "student", "Parent": "parent"}
+                for role_name, portal in default_roles.items():
                     Role.objects.get_or_create(
                         school=school,
                         name=role_name,
+                        defaults={"portal_type": portal},
                     )
                 logger.info(f"Seeded default roles in {schema_name}")
             except Exception as exc:

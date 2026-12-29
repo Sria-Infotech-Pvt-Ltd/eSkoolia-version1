@@ -14,11 +14,10 @@ import { ArrowLeft, Star, TrendingUp, Trash2, Plus } from "lucide-react";
 import { examTheme as T } from "@/lib/examTheme";
 import {
   createExamType,
-  createGradeScaleBand,
   createGradeScaleGroup,
   deleteExamType,
-  deleteGradeScaleBand,
   ExamsApiError,
+  saveGradeBands,
   updateExamType,
   updateGradeScaleGroup,
   useExamGradeScaleBands,
@@ -210,7 +209,15 @@ export default function ExamConfigurationPage() {
   const addType = () =>
     setExamTypes((rows) => [...rows, { id: `new-${Date.now()}`, serverId: null, name: "", countsToAvg: false, weight: "0" }]);
 
+  const counted = examTypes.filter((r) => r.countsToAvg && r.name.trim());
+  const weightSum = Math.round(counted.reduce((sum, r) => sum + (Number(r.weight) || 0), 0) * 100) / 100;
+
   const handleSave = async () => {
+    if (counted.length && weightSum !== 100) {
+      setSaveSuccess(false);
+      setSaveError(`The weights of the exams that count to the report card add up to ${weightSum}%. Change them so they add up to 100%.`);
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     setSaveSuccess(false);
@@ -238,28 +245,9 @@ export default function ExamConfigurationPage() {
             throw new Error(`"${overlap[0].label.trim()}" and "${overlap[1].label.trim()}" have overlapping percentage ranges — adjust their Min %/Max % before saving.`);
           }
 
-          // Delete all existing bands and recreate from scratch rather than updating
-          // in place: the backend rejects a band whose new range overlaps any sibling's
-          // *current* range, so updating boundary-adjacent bands one at a time (e.g.
-          // narrowing band A while widening band B into the gap) spuriously fails
-          // against the other band's still-old, not-yet-saved range. Bands aren't
-          // referenced by id elsewhere (looked up by percentage at read time), so
-          // recreating them is safe.
-          for (const band of bandsData?.results ?? []) {
-            await deleteGradeScaleBand(band.id);
-          }
-          for (const row of gradeRows) {
-            if (!row.label.trim()) continue;
-            const patch = {
-              group: activeGroup.id,
-              name: row.label.trim(),
-              min_percent: row.min || "0",
-              max_percent: row.max || "0",
-              gpa: row.points || "0",
-              is_fail: row.fail,
-            };
-            await createGradeScaleBand(patch);
-          }
+          await saveGradeBands(activeGroup.id, gradeRows.filter((row) => row.label.trim()).map((row) => ({
+            name: row.label.trim(), min_percent: row.min || "0", max_percent: row.max || "0", gpa: row.points || "0", is_fail: row.fail,
+          })));
         }
       }
 
@@ -267,6 +255,7 @@ export default function ExamConfigurationPage() {
       setSaveSuccess(true);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Failed to save configuration.");
+      void refetchExamTypes();  // an exam type that could not be removed comes back into the list
     } finally {
       setSaving(false);
     }
@@ -349,6 +338,11 @@ export default function ExamConfigurationPage() {
             >
               <Plus size={13} /> Add exam type
             </button>
+            {counted.length > 0 && (
+              <div style={{ fontSize: 12, fontWeight: 600, textAlign: "right", color: weightSum === 100 ? T.ok : T.danger }}>
+                Weights that count add up to {weightSum}%{weightSum === 100 ? "" : " (should be 100%)"}
+              </div>
+            )}
           </SectionCard>
 
           {/* Grading scale */}

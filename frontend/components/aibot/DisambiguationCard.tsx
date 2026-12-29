@@ -14,8 +14,7 @@ export function DisambiguationCard({ result, onResolved }: Props) {
 
   const pick = async (index: number) => {
     setPickedIndex(index);
-    const intent = await result.options[index].resolve();
-    onResolved(intent);
+    onResolved(await result.options[index].resolve().catch(() => null));
   };
 
   return (

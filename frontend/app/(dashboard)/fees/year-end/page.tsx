@@ -1,30 +1,20 @@
 'use client';
+import { toLocalISODate } from "@/lib/local-date";
 import { useState, useEffect, useCallback, useMemo, type CSSProperties } from 'react';
 import { feesApi, listData, DueStudent, DuesClassGroup, FeesSummary, FeesGroup, YearEndFeeAmountRow, AcademicYear } from '@/lib/fees-api';
-import { fetchDocumentHeaderImageDataUrl, getImageNaturalSize } from '@/lib/document-branding';
+import { ConfirmationModal } from '@/components/common/ConfirmationModal';
+import { drawPdfHeader, loadPrintBranding } from '@/lib/document-branding';
 
 type EditModalState = { groupId: number; groupName: string } | null;
 
-type Resolution = 'carry' | 'writeoff' | 'scholarship' | 'legal' | 'archive' | 'offboard';
+type Resolution = 'carry' | 'writeoff' | 'scholarship' | 'legal';
 type WizardStep = 1 | 2 | 3 | 4;
 
-const RESOLUTION_GROUPS = [
-  {
-    group: 'Continue enrollment',
-    options: [
-      { value: 'carry',       label: 'Carry dues to next year' },
-      { value: 'writeoff',    label: 'Write off balance' },
-      { value: 'scholarship', label: 'Mark as scholarship / waiver' },
-      { value: 'legal',       label: 'Legal follow-up' },
-    ],
-  },
-  {
-    group: 'Discontinue student',
-    options: [
-      { value: 'archive',  label: 'Discontinue — Archive student' },
-      { value: 'offboard', label: 'Discontinue — Offboard & generate TC' },
-    ],
-  },
+const RESOLUTIONS: { value: Resolution; label: string }[] = [
+  { value: 'carry',       label: 'Carry dues to next year' },
+  { value: 'writeoff',    label: 'Write off balance' },
+  { value: 'scholarship', label: 'Mark as scholarship / waiver' },
+  { value: 'legal',       label: 'Legal follow-up' },
 ];
 
 const REPORTS = [
@@ -71,7 +61,7 @@ export default function YearEndPage() {
   const [modalRows,   setModalRows]   = useState<YearEndFeeAmountRow[]>([]);
   const [modalLoading,setModalLoading]= useState(false);
   const [hikePercent, setHikePercent] = useState('');
-  const [savingModal, setSavingModal] = useState(false);
+  const [newAmounts, setNewAmounts] = useState<Record<number, string>>({});
 
   const [currentYear, setCurrentYear] = useState<AcademicYear | null>(null);
   const [nextYearName, setNextYearName] = useState('');
@@ -79,7 +69,6 @@ export default function YearEndPage() {
   const [selectedGroupIds, setSelectedGroupIds] = useState<Set<number>>(new Set());
   const [rollingOver, setRollingOver] = useState(false);
   const [schoolName, setSchoolName] = useState('School');
-  const [headerImageDataUrl, setHeaderImageDataUrl] = useState<string | null>(null);
 
   const currentYearLabel = currentYear?.name || '—';
 
@@ -101,7 +90,7 @@ export default function YearEndPage() {
           if (current.end_date) {
             const end = new Date(current.end_date);
             end.setDate(end.getDate() + 1);
-            setRolloverDate(end.toISOString().slice(0, 10));
+            setRolloverDate(toLocalISODate(end));
           }
         }
       })
@@ -115,7 +104,6 @@ export default function YearEndPage() {
       .catch(() => {});
     // Header image for generated PDFs — Settings > Document Branding, the
     // one central source every print/PDF feature in the app uses.
-    fetchDocumentHeaderImageDataUrl().then(setHeaderImageDataUrl);
   }, []);
 
   const toggleGroupSelected = (id: number) =>
@@ -136,10 +124,12 @@ export default function YearEndPage() {
         next_year_name: nextYearName.trim(),
         rollover_date: rolloverDate,
         group_ids: Array.from(selectedGroupIds),
+        amounts: newAmounts,
       });
       toast_(res.message);
       setWizardStep(1);
       setFeeGroups([]);
+      setNewAmounts({});
       setSelectedGroupIds(new Set());
     } catch (err) {
       toast_(err instanceof Error ? err.message : 'Rollover failed.');
@@ -215,7 +205,7 @@ export default function YearEndPage() {
     setHikePercent('');
     try {
       const data = await feesApi.yearEndGroupAmounts(groupId);
-      setModalRows(data.fee_types ?? []);
+      setModalRows((data.fee_types ?? []).map(r => ({ ...r, new_amount: newAmounts[r.id] ?? r.new_amount })));
     } catch {
       toast_('Failed to load fee types.');
       setEditModal(null);
@@ -238,18 +228,13 @@ export default function YearEndPage() {
     }));
   };
 
-  const saveModalAmounts = async () => {
+  // Kept here until "Execute Rollover" sends them with the copied fees.
+  const saveModalAmounts = () => {
     if (!editModal) return;
-    setSavingModal(true);
-    try {
-      await feesApi.yearEndSaveGroupAmounts(
-        editModal.groupId,
-        modalRows.map(r => ({ fee_type_id: r.id, new_amount: r.new_amount }))
-      );
-      toast_(`New amounts staged for ${editModal.groupName}.`);
-      closeModal();
-    } catch { toast_('Failed to save amounts.'); }
-    finally { setSavingModal(false); }
+    if (modalRows.some(r => !(parseFloat(r.new_amount) > 0))) { toast_('Every new amount must be greater than 0.'); return; }
+    setNewAmounts(prev => ({ ...prev, ...Object.fromEntries(modalRows.map(r => [r.id, r.new_amount])) }));
+    toast_(`New amounts for ${editModal.groupName} will be used when you execute the rollover.`);
+    closeModal();
   };
 
   const allStudents   = useMemo(() => groups.flatMap(g => g.students), [groups]);
@@ -260,21 +245,24 @@ export default function YearEndPage() {
   const outstanding = summary ? parseFloat(summary.total_due)      : 0;
   const concessions = summary ? parseFloat(summary.total_concession) : 0;
 
-  const applyOne = (st: DueStudent) => {
-    const res = resolutions[st.id] ?? 'carry';
-    const allOpts = RESOLUTION_GROUPS.flatMap(g => g.options);
-    const label = allOpts.find(o => o.value === res)?.label ?? '';
-    setApplied(p => new Set([...p, st.id]));
-    toast_(`${label} — applied for ${st.name}.`);
-  };
+  // Changes money, so it is asked for once more before saving.
+  const [settle, setSettle] = useState<{ students: DueStudent[]; resolution: Resolution } | null>(null);
 
-  const carryAllForward = () => {
+  const confirmSettle = async () => {
+    if (!settle || saving) return;
     setSaving(true);
-    const next = new Set(applied);
-    allStudents.forEach(s => next.add(s.id));
-    setApplied(next);
-    toast_(`Carried forward dues for all ${allStudents.length} students.`);
-    setSaving(false);
+    try {
+      const res = await feesApi.yearEndResolve(settle.students.map(s => Number(s.id)), settle.resolution);
+      setApplied(p => new Set([...p, ...settle.students.map(s => s.id)]));
+      toast_(res.message);
+      setSettle(null);
+      feesApi.assignmentsSummary().then(setSummary).catch(() => {});
+    } catch (err) {
+      setSettle(null);
+      toast_(err instanceof Error && err.message ? err.message : 'Could not save. Nothing was changed.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const exportCSV = async (reportType: string, reportName: string) => {
@@ -319,23 +307,12 @@ export default function YearEndPage() {
       let y = 60;
 
       // ── School header (Settings > Document Branding) ─────────
-      if (headerImageDataUrl) {
-        try {
-          const { width: natW, height: natH } = await getImageNaturalSize(headerImageDataUrl);
-          const headerH = Math.min(26, (W - 56) * (natH / natW));
-          doc.addImage(headerImageDataUrl, 'PNG', 28, y, W - 56, headerH);
-          y += headerH + 10;
-        } catch {
-          y += 16;
-        }
-      } else {
-        y += 16;
-      }
+      y = (await drawPdfHeader(doc, await loadPrintBranding(), { x: 28, y, width: W - 56, maxHeight: 84 })) + 16;
 
       if (reportType === 'outstanding_dues' && allStudents.length > 0) {
         // Summary row
         doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(24, 27, 42);
-        doc.text(`Total outstanding students: ${allStudents.length}  |  Total amount: ₹${allStudents.reduce((s, st) => s + Number(st.amount_due), 0).toLocaleString('en-IN')}`, 28, y);
+        doc.text(`Total outstanding students: ${allStudents.length}  |  Total amount: Rs.${allStudents.reduce((s, st) => s + Number(st.amount_due), 0).toLocaleString('en-IN')}`, 28, y);
         y += 18;
 
         // Table header
@@ -437,10 +414,6 @@ export default function YearEndPage() {
             <h1 style={{ margin: '0 0 6px', fontSize: 32, fontWeight: 800, color: '#181B2A', lineHeight: 1.1 }}>Year-End</h1>
             <p style={{ margin: 0, fontSize: 14, color: '#A0A3B8' }}>Resolve carry-forward dues, generate reports, and roll fee structures into the next academic year.</p>
           </div>
-          <button
-            onClick={() => toast_('Year-end review saved.')}
-            style={{ height: 40, padding: '0 20px', background: '#6D4AFF', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 10px rgba(109,74,255,0.25)', whiteSpace: 'nowrap' as const, marginTop: 6 }}
-          >Save Year-End Review</button>
         </div>
 
         {/* ── Carry Forward ────────────────────────────── */}
@@ -458,7 +431,7 @@ export default function YearEndPage() {
               </div>
             </div>
             <button
-              onClick={carryAllForward} disabled={saving || pendingCount === 0}
+              onClick={() => setSettle({ students: allStudents.filter(s => !applied.has(s.id)), resolution: 'carry' })} disabled={saving || pendingCount === 0}
               style={{ height: 34, padding: '0 16px', background: '#fff', color: '#6D4AFF', border: '1px solid #c4b5fd', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: pendingCount === 0 ? 'not-allowed' : 'pointer', opacity: pendingCount === 0 ? 0.5 : 1 }}
             >Carry all forward →</button>
           </div>
@@ -471,7 +444,7 @@ export default function YearEndPage() {
               <span style={{ color: '#16a34a', fontWeight: 600 }}>{resolvedCount} resolved</span>
             </div>
             <button
-              onClick={carryAllForward} disabled={saving || pendingCount === 0}
+              onClick={() => setSettle({ students: allStudents.filter(s => !applied.has(s.id)), resolution: 'carry' })} disabled={saving || pendingCount === 0}
               style={{ height: 26, padding: '0 12px', background: '#fff', color: '#6D4AFF', border: '1px solid #c4b5fd', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: pendingCount === 0 ? 'not-allowed' : 'pointer', opacity: pendingCount === 0 ? 0.5 : 1 }}
             >Carry all forward →</button>
           </div>
@@ -492,7 +465,7 @@ export default function YearEndPage() {
               </colgroup>
               <thead>
                 <tr>
-                  <th style={{ ...TH, width: 40 }}><input type="checkbox"/></th>
+                  <th style={{ ...TH, width: 40 }}/>
                   <th style={TH}>STUDENT</th>
                   <th style={TH}>OUTSTANDING</th>
                   <th style={TH}>STATUS</th>
@@ -505,7 +478,7 @@ export default function YearEndPage() {
                   const isApplied = applied.has(st.id);
                   return (
                     <tr key={st.id} style={{ borderBottom: i < allStudents.length - 1 ? '1px solid #E8E8EE' : 'none', background: isApplied ? '#F0FDF4' : '#fff' }}>
-                      <td style={{ padding: '12px 20px' }}><input type="checkbox" disabled={isApplied}/></td>
+                      <td/>
                       <td style={{ padding: '12px 20px', overflow: 'hidden' }}>
                         <div style={{ fontSize: 13.5, fontWeight: 600, color: '#181B2A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{st.name}</div>
                         <div style={{ fontSize: 12, color: '#A0A3B8', marginTop: 2 }}>Class {st.cls}</div>
@@ -527,20 +500,14 @@ export default function YearEndPage() {
                             disabled={isApplied}
                             style={{ height: 32, width: '100%', border: '1px solid #E8E8EE', borderRadius: 8, padding: '0 28px 0 10px', fontSize: 13, background: '#fff', color: isApplied ? '#9CA3AF' : '#181B2A', cursor: isApplied ? 'default' : 'pointer', appearance: 'none' as const, boxSizing: 'border-box' as const }}
                           >
-                            {RESOLUTION_GROUPS.map(grp => (
-                              <optgroup key={grp.group} label={grp.group}>
-                                {grp.options.map(o => (
-                                  <option key={o.value} value={o.value}>{o.label}</option>
-                                ))}
-                              </optgroup>
-                            ))}
+                            {RESOLUTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                           </select>
                           <svg style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#A0A3B8" strokeWidth="2.5"><polyline points="6 9 12 15 18 9"/></svg>
                         </div>
                       </td>
                       <td style={{ padding: '12px 8px' }}>
                         <button
-                          onClick={() => applyOne(st)} disabled={isApplied}
+                          onClick={() => setSettle({ students: [st], resolution: resolutions[st.id] ?? 'carry' })} disabled={isApplied}
                           style={{ height: 30, padding: '0 10px', background: isApplied ? '#F3F4F6' : '#6D4AFF', color: isApplied ? '#9CA3AF' : '#fff', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: isApplied ? 'default' : 'pointer', whiteSpace: 'nowrap' as const }}
                         >{isApplied ? '✓ Applied' : 'Apply'}</button>
                       </td>
@@ -697,7 +664,7 @@ export default function YearEndPage() {
                         <span style={{ fontSize: 11.5, color: '#A0A3B8', flexShrink: 0 }}>Copy</span>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 12.5, fontWeight: 700, color: '#181B2A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.name}</div>
-                          <div style={{ fontSize: 10.5, color: '#A0A3B8', marginTop: 1 }}>schedules & concessions</div>
+                          <div style={{ fontSize: 10.5, color: '#A0A3B8', marginTop: 1 }}>fee types & schedules</div>
                         </div>
                         <button
                           onClick={() => openEditModal(group.id, group.name)}
@@ -740,6 +707,19 @@ export default function YearEndPage() {
         </div>
       </div>
 
+      <ConfirmationModal
+        isOpen={!!settle}
+        title={`${RESOLUTIONS.find(o => o.value === settle?.resolution)?.label ?? ''}?`}
+        message={settle ? `${settle.students.length === 1 ? settle.students[0]!.name : `${settle.students.length} students`} — ₹${settle.students.reduce((s, x) => s + Number(x.amount_due), 0).toLocaleString('en-IN')} overdue.` : ''}
+        details={settle?.resolution === 'carry' ? 'Everything unpaid from earlier years moves to the newest academic year. The old fees are closed at what was paid.'
+          : settle?.resolution === 'legal' ? 'A note is added to the dues history. The amount stays due.'
+          : 'This overdue amount is given up as a concession and recorded in the audit trail. Fees not due yet stay.'}
+        confirmLabel="Yes, save"
+        isConfirming={saving}
+        onConfirm={() => void confirmSettle()}
+        onCancel={() => setSettle(null)}
+      />
+
       {/* Toast */}
       {toast && (
         <div style={{ position: 'fixed', bottom: 24, right: 24, background: '#1e293b', color: '#fff', padding: '12px 20px', borderRadius: 10, fontSize: 13.5, fontWeight: 500, boxShadow: '0 8px 28px rgba(0,0,0,0.22)', zIndex: 9999, maxWidth: 420 }}>
@@ -759,7 +739,7 @@ export default function YearEndPage() {
             <div style={{ padding: '20px 24px 16px', borderBottom: '1px solid #E8E8EE', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexShrink: 0 }}>
               <div>
                 <div style={{ fontSize: 18, fontWeight: 700, color: '#181B2A' }}>Edit Fee Amounts — {editModal.groupName}</div>
-                <div style={{ fontSize: 13, color: '#A0A3B8', marginTop: 3 }}>New-year ({nextYearName || 'next year'}) amounts. Changes are staged and applied when rollover executes.</div>
+                <div style={{ fontSize: 13, color: '#A0A3B8', marginTop: 3 }}>New-year ({nextYearName || 'next year'}) amounts. They are used when you execute the rollover.</div>
               </div>
               <button onClick={closeModal} style={{ width: 32, height: 32, border: 'none', background: '#F3F4F6', borderRadius: 8, cursor: 'pointer', fontSize: 18, color: '#6B7280', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>×</button>
             </div>
@@ -850,9 +830,9 @@ export default function YearEndPage() {
               >Cancel</button>
               <button
                 onClick={saveModalAmounts}
-                disabled={savingModal || modalLoading}
-                style={{ height: 42, padding: '0 24px', background: '#6D4AFF', color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: savingModal ? 'not-allowed' : 'pointer', opacity: savingModal ? 0.7 : 1, boxShadow: '0 2px 10px rgba(109,74,255,0.3)' }}
-              >{savingModal ? 'Saving…' : `Save Amounts for ${editModal.groupName}`}</button>
+                disabled={modalLoading}
+                style={{ height: 42, padding: '0 24px', background: '#6D4AFF', color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: modalLoading ? 0.7 : 1, boxShadow: '0 2px 10px rgba(109,74,255,0.3)' }}
+              >{`Use these amounts for ${editModal.groupName}`}</button>
             </div>
           </div>
         </div>

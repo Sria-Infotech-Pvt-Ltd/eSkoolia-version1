@@ -6,7 +6,7 @@
  * all scoping is enforced server-side via Guardian.user.
  */
 
-import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -95,6 +95,8 @@ export interface ChildDetail extends ChildSummary, ChildOnboardingProfile {
   attendance: AttendanceSummary;
   recent_marks: ExamMarkRow[];
   behaviour_points: number;
+  /** Compulsory class subjects first, then the ones the school chose for this child. */
+  subjects: { name: string; category: string; chosen: boolean }[];
 }
 
 // ── Fetch helper ──────────────────────────────────────────────────────────────
@@ -550,4 +552,53 @@ export function fetchChildLibraryCurrent(childId: number, silent401 = false): Pr
 /** GET /api/v1/parent/library/history/?child_id=<id>&page=<n>: closed loans, newest first, 20 a page. */
 export function fetchChildLibraryHistory(childId: number, page = 1, silent401 = false): Promise<LibraryHistoryPage> {
   return parentLibraryGet<LibraryHistoryPage>(`/history/?child_id=${childId}&page=${page}`, silent401);
+}
+
+// ── Class updates ─────────────────────────────────────────────────────────────
+
+export interface ChildClassUpdate {
+  id: number;
+  kind: "update" | "announcement" | "reminder";
+  kind_label: string;
+  title: string;
+  message: string;
+  teacher: string;
+  created_at: string;
+}
+
+/** GET /api/v1/parent/updates/?child_id=<id> */
+export function fetchChildUpdates(childId: number): Promise<ChildClassUpdate[]> {
+  return parentGet<ChildClassUpdate[]>(`/updates/?child_id=${childId}`);
+}
+
+// ── Reporting an absence ──────────────────────────────────────────────────────
+
+export interface ReportedAbsence {
+  id: number;
+  from_date: string;
+  to_date: string;
+  reason: string;
+  note: string;
+  reported_at: string;
+  can_cancel: boolean;
+}
+
+/** GET /api/v1/parent/absences/?child_id=<id> */
+export function fetchReportedAbsences(childId: number): Promise<ReportedAbsence[]> {
+  return parentGet<ReportedAbsence[]>(`/absences/?child_id=${childId}`);
+}
+
+/** POST /api/v1/parent/absences/?child_id=<id> — tells the class teacher and marks the register */
+export function reportAbsence(childId: number, payload: { from_date: string; to_date: string; reason: string; note: string }): Promise<ReportedAbsence> {
+  return apiRequestWithRefresh<ReportedAbsence>(`/api/v1/parent/absences/?child_id=${childId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** DELETE /api/v1/parent/absences/<id>/ — the child will come after all */
+export async function withdrawAbsence(id: number): Promise<void> {
+  const res = await apiRequestWithRefreshResponse(`/api/v1/parent/absences/${id}/`, { method: "DELETE" });
+  if (!res.ok) throw new Error("Could not withdraw this. Please try again.");
 }

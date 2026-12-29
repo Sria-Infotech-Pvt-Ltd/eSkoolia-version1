@@ -1,4 +1,5 @@
 'use client';
+import { toLocalISODate } from '@/lib/local-date';
 import { useEffect, useState } from 'react';
 import { X, Users, Send, Clock, Mail, MessageSquare, Smartphone, AlertCircle, History, CheckCircle2, XCircle, CalendarClock } from 'lucide-react';
 import { getAccessToken } from '@/lib/auth';
@@ -26,7 +27,13 @@ const CHANNEL_OPTIONS = [
   { key: 'email', label: 'Email',                    icon: Mail, color: '#059669', bg: '#D1FAE5' },
 ];
 
+/** "{due_date}" in a message is a gap the sender fills in. */
+const blanksIn = (text: string) => [...new Set(Array.from(text.matchAll(/\{(\w+)\}/g), m => m[1]))];
+const blankLabel = (name: string) => name.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+
 interface AudienceOptions {
+  email_ready: boolean;
+  sms_ready: boolean;
   is_teacher: boolean;
   audience_types: string[];
   classes: { id: number; name: string }[];
@@ -68,7 +75,7 @@ function formatWhen(iso: string): string {
 const SEND_TIMEOUT_MS = 25000;
 
 function toDateInputValue(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return toLocalISODate(d);
 }
 
 // Schedule window: today .. exactly 1 year from today.
@@ -88,6 +95,7 @@ function authHeaders(): Record<string, string> {
 export function QuickBroadcast() {
   const [modal, setModal] = useState<typeof TEMPLATES[0] | null>(null);
   const [msg, setMsg] = useState('');
+  const [blanks, setBlanks] = useState<Record<string, string>>({});
   const [options, setOptions] = useState<AudienceOptions | null>(null);
   const [audienceType, setAudienceType] = useState('');
   const [selectedClassIds, setSelectedClassIds] = useState<number[]>([]);
@@ -132,6 +140,7 @@ export function QuickBroadcast() {
   const openTemplate = (t: typeof TEMPLATES[0]) => {
     setModal(t);
     setMsg(t.msg);
+    setBlanks({});
     setResult(null);
     setScheduleMode(false);
     setScheduleDate('');
@@ -145,8 +154,15 @@ export function QuickBroadcast() {
     setChannels(prev => prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]);
   };
 
+  const gaps = blanksIn(msg);
+  const finalMessage = msg.replace(/\{(\w+)\}/g, (whole, name: string) => blanks[name]?.trim() || whole).trim();
+  const ready = (channel: string) => channel === 'push' || !options || (channel === 'sms' ? options.sms_ready : options.email_ready);
+
   const send = async () => {
-    if (!msg.trim()) { setResult({ ok: false, message: 'Write a message first.' }); return; }
+    if (!finalMessage) { setResult({ ok: false, message: 'Write a message first.' }); return; }
+    const empty = gaps.filter(name => !blanks[name]?.trim());
+    if (empty.length) { setResult({ ok: false, message: `Fill in: ${empty.map(blankLabel).join(', ')}.` }); return; }
+    if (channels.length === 0) { setResult({ ok: false, message: 'Choose at least one way to send it.' }); return; }
     if (audienceType === 'class_parents' && selectedClassIds.length === 0) {
       setResult({ ok: false, message: 'Select at least one class.' });
       return;
@@ -183,7 +199,7 @@ export function QuickBroadcast() {
         signal: controller.signal,
         body: JSON.stringify({
           template: modal?.id,
-          message: msg,
+          message: finalMessage,
           audience_type: audienceType,
           class_ids: selectedClassIds,
           channels,
@@ -311,6 +327,21 @@ export function QuickBroadcast() {
                   style={{ width: '100%', padding: '10px 12px', border: '1px solid var(--bd)', borderRadius: 10, fontSize: 13, resize: 'vertical', outline: 'none', lineHeight: 1.5, boxSizing: 'border-box' }}
                 />
 
+                {gaps.length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
+                    {gaps.map(name => (
+                      <label key={name} style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-2)' }}>
+                        {blankLabel(name)}
+                        <input value={blanks[name] ?? ''} maxLength={120} onChange={e => setBlanks(prev => ({ ...prev, [name]: e.target.value }))}
+                          style={{ width: '100%', boxSizing: 'border-box', marginTop: 3, height: 32, padding: '0 10px', border: '1px solid var(--bd)', borderRadius: 8, fontSize: 12.5, outline: 'none' }} />
+                      </label>
+                    ))}
+                    <div style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--ink-2)', background: 'var(--bg-2)', borderRadius: 8, padding: '8px 10px', lineHeight: 1.5 }}>
+                      <strong>People will read:</strong> {finalMessage}
+                    </div>
+                  </div>
+                )}
+
                 <div style={{ marginTop: 14 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Channels</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -318,22 +349,23 @@ export function QuickBroadcast() {
                       const Icon = c.icon;
                       const active = channels.includes(c.key);
                       return (
-                        <button key={c.key} onClick={() => toggleChannel(c.key)} style={{
+                        <button key={c.key} onClick={() => toggleChannel(c.key)} disabled={!ready(c.key)} aria-pressed={active} style={{
+                          opacity: ready(c.key) ? 1 : 0.55,
                           display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 600,
-                          padding: '6px 10px', borderRadius: 9, border: '1px solid', cursor: 'pointer', textAlign: 'left',
+                          padding: '6px 10px', borderRadius: 9, border: '1px solid', cursor: ready(c.key) ? 'pointer' : 'not-allowed', textAlign: 'left',
                           background: active ? c.bg : 'var(--bg-2)',
                           color: active ? c.color : 'var(--ink-3)',
                           borderColor: active ? c.color : 'var(--bd)',
                         }}>
-                          <Icon size={13} strokeWidth={2} /> {c.label}
+                          <Icon size={13} strokeWidth={2} /> {c.label}{ready(c.key) ? '' : ' (not set up)'}
                         </button>
                       );
                     })}
                   </div>
-                  {channels.includes('sms') && (
+                  {options && !(options.sms_ready && options.email_ready) && (
                     <div style={{ display: 'flex', gap: 5, alignItems: 'flex-start', marginTop: 6, fontSize: 10.5, color: 'var(--ink-3)' }}>
                       <AlertCircle size={11} strokeWidth={2} style={{ flexShrink: 0, marginTop: 1 }} />
-                      SMS is logged for the school&apos;s records but not yet dispatched through an SMS provider — recipients will only be notified via the other selected channels.
+                      The school admin can set up email and SMS in Settings, Email &amp; SMS.
                     </div>
                   )}
                 </div>

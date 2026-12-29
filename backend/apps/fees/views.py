@@ -1,7 +1,7 @@
 import re
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.db.models import Sum, Q, F, ExpressionWrapper, DecimalField, Subquery, OuterRef, Count
+from django.db.models import ProtectedError, Sum, Q, F, ExpressionWrapper, DecimalField, Subquery, OuterRef, Count
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from rest_framework.views import APIView
@@ -9,14 +9,15 @@ from rest_framework.response import Response
 from rest_framework import status, permissions
 from decimal import Decimal
 from datetime import date, timedelta
-from zoneinfo import ZoneInfo
 import csv
 from django.utils import timezone
 
 from .models import FeesGroup, FeesType, FeeAssignment, Payment, TermSettings, FeeSchedule, ConcessionRule, LateFeeRule, PaymentReconciliation, DueInteraction, AuditEvent
 from .serializers import FeesGroupSerializer, FeesTypeSerializer, FeeAssignmentSerializer, PaymentSerializer, TermSettingsSerializer, FeeScheduleSerializer, ConcessionRuleSerializer, LateFeeRuleSerializer, PaymentReconciliationSerializer, DueInteractionSerializer
-from .services import FeeService, FeeServiceError
+from .services import FeeService, FeeServiceError, PENDING_PAYMENT_STATUSES, SCHOOL_TZ, paid_between, schedule_total, school_today, split_amount
 from config.pagination import ApiPageNumberPagination
+from apps.core.name_search import full_name_q
+from apps.students.models import Student
 from apps.core.models import AcademicYear, Class
 from apps.access_control.permission_classes import CodeByMethod
 
@@ -84,18 +85,18 @@ class FeesGroupDetailAPIView(BaseFeeAPIView):
 
     def delete(self, request, pk):
         group = self.get_object(pk, request.user)
-        from django.db import transaction
         try:
             with transaction.atomic():
                 group.schedules.all().delete()
                 group.fee_types.all().delete()
                 group.delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        except Exception as e:
+        except ProtectedError:
+            students = FeeAssignment.objects.filter(fees_type__fees_group=group).values("student").distinct().count()
             return Response(
-                {"message": f"Cannot delete: {str(e)}"},
-                status=status.HTTP_400_BAD_REQUEST
+                {"message": f"{group.name} cannot be deleted because its fees are already given to {students} student{'' if students == 1 else 's'}. The payment records must stay."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 # --- FeesType Views (similar pattern) ---
 
@@ -104,6 +105,8 @@ class FeesTypeListCreateAPIView(BaseFeeAPIView):
 
     def get(self, request):
         queryset = FeesType.objects.filter(academic_year__school=request.user.school)
+        if (request.query_params.get("academic_year") or "").isdigit():
+            queryset = queryset.filter(academic_year_id=request.query_params["academic_year"])
 
         search = (request.query_params.get("search") or "").strip()
         if search:
@@ -173,6 +176,19 @@ class FeesTypeDetailAPIView(BaseFeeAPIView):
 
 logger = __import__('logging').getLogger(__name__)
 
+def _save_assignment(assignment, request):
+    """Checks and saves a change to an assigned fee, through the ledger and the audit trail."""
+    serializer = FeeAssignmentSerializer(assignment, data=request.data, partial=True, context={'request': request})
+    serializer.is_valid(raise_exception=True)
+    try:
+        assignment = FeeService.update_assignment(
+            assignment=assignment, user=request.user, reason=request.data.get('reason') or '', **serializer.validated_data,
+        )
+    except FeeServiceError as exc:
+        return Response({'amount': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(FeeAssignmentSerializer(assignment).data)
+
+
 class FeeAssignmentListCreateAPIView(BaseFeeAPIView):
     def get(self, request):
         try:
@@ -196,6 +212,7 @@ class FeeAssignmentListCreateAPIView(BaseFeeAPIView):
             logger.exception("FeeAssignment list failed for user %s: %s", request.user, exc)
             raise
 
+    @transaction.atomic
     def post(self, request):
         # Upsert: check BEFORE full validation so edits with a null due_date
         # (e.g. Half-Yearly schedules that have no date set) still reach the
@@ -204,34 +221,34 @@ class FeeAssignmentListCreateAPIView(BaseFeeAPIView):
         st_id = request.data.get('student')
         ft_id = request.data.get('fees_type')
         if ay_id and st_id and ft_id:
-            existing = FeeAssignment.objects.filter(
+            # One save at a time per student, so two clicks cannot charge the same fee twice.
+            Student.objects.select_for_update().filter(pk=st_id, school=request.user.school).first()
+            saved = list(FeeAssignment.objects.filter(
                 academic_year_id=ay_id,
                 student_id=st_id,
                 fees_type_id=ft_id,
                 academic_year__school=request.user.school,
-            ).first()
-            if existing:
-                patch_serializer = FeeAssignmentSerializer(existing, data=request.data, partial=True, context={'request': request})
-                if patch_serializer.is_valid():
-                    patch_serializer.save()
-                    reason = request.data.get('reason', '')
-                    FeeService._create_audit_event(
-                        user=request.user,
-                        event_type="fee.updated",
-                        instance=existing,
-                        reason=reason or f"Updated {existing.fees_type.name} for {existing.student}.",
-                    )
-                    return Response(patch_serializer.data, status=status.HTTP_200_OK)
-                return Response(patch_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            )[:2])
+            if len(saved) > 1:
+                return Response(
+                    {'detail': 'This fee is already assigned to the student in instalments. Change the instalments instead.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if saved:
+                return _save_assignment(saved[0], request)
         # No existing assignment — full validation then create
         serializer = FeeAssignmentSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
-            assignment = FeeService.assign_fees(
+            # by_schedule: charge it month by month or term by term, the way the fee schedule says
+            by_schedule = request.data.get('by_schedule') is True
+            assign = FeeService.assign_in_instalments if by_schedule else FeeService.assign_fees
+            made = assign(
                 created_by=request.user,
                 reason=request.data.get('reason', ''),
                 **serializer.validated_data,
             )
-            return Response(FeeAssignmentSerializer(assignment).data, status=status.HTTP_201_CREATED)
+            first, count = (made[0], len(made)) if by_schedule else (made, 1)
+            return Response({**FeeAssignmentSerializer(first).data, 'instalments': count}, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class FeeAssignmentDetailAPIView(BaseFeeAPIView):
@@ -244,20 +261,36 @@ class FeeAssignmentDetailAPIView(BaseFeeAPIView):
         return Response(serializer.data)
 
     def patch(self, request, pk):
-        assignment = self.get_object(pk, request.user)
-        serializer = FeeAssignmentSerializer(assignment, data=request.data, partial=True, context={'request': request})
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        return _save_assignment(self.get_object(pk, request.user), request)
 
     def delete(self, request, pk):
         assignment = self.get_object(pk, request.user)
-        # Add logic to ensure you can't delete assignments with payments
-        if assignment.payments.exists():
-            return Response({"detail": "Cannot delete an assignment that has payments."}, status=status.HTTP_400_BAD_REQUEST)
-        assignment.delete()
+        try:
+            FeeService.remove_assignment(assignment=assignment, user=request.user, reason=request.data.get('reason') or '')
+        except FeeServiceError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+# --- Students for the payment desk ---
+
+class FeeStudentListAPIView(BaseFeeAPIView):
+    """Only what the fee screens show about a student, so fee staff need no Students permission."""
+
+    def get(self, request):
+        students = Student.objects.filter(school=request.user.school, is_deleted=False).order_by("first_name", "last_name", "id")
+        if request.query_params.get("academic_year"):
+            students = students.filter(academic_year_id=request.query_params["academic_year"])
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            students = students.filter(full_name_q(search) | Q(admission_no__icontains=search))
+        paginator = ApiPageNumberPagination()
+        page = paginator.paginate_queryset(
+            students.values("id", "admission_no", "first_name", "last_name", "roll_no", "current_class", "current_section", "is_active",
+                            current_class_name=F("current_class__name"), current_section_name=F("current_section__name")),
+            request, view=self,
+        )
+        return paginator.get_paginated_response(list(page))
+
 
 # --- Payment Views ---
 
@@ -265,13 +298,19 @@ class PaymentListCreateAPIView(BaseFeeAPIView):
     write_code = "fees.fees_collection.view"
 
     def get(self, request):
-        payments = Payment.objects.filter(assignment__academic_year__school=request.user.school)
+        payments = Payment.objects.filter(assignment__academic_year__school=request.user.school).select_related("student")
+        student = request.query_params.get("student") or request.query_params.get("student_id")
+        if student:
+            payments = payments.filter(student_id=student)
         return self.get_paginated_response(payments, PaymentSerializer, request)
 
     def post(self, request):
         serializer = PaymentSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
-            payment = FeeService.post_payment(collected_by=request.user, **serializer.validated_data)
+            try:
+                payment = FeeService.post_payment(collected_by=request.user, **serializer.validated_data)
+            except FeeServiceError as exc:
+                return Response({"amount_paid": [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
             from apps.communication import events
             events.fee_received(payment)
             return Response(PaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
@@ -290,8 +329,14 @@ class PaymentDetailAPIView(BaseFeeAPIView):
 
     def delete(self, request, pk):
         payment = self.get_object(pk, request.user)
-        # Add logic for reversal instead of deletion
-        FeeService.transition_payment(payment=payment, to_status='reversed', user=request.user, reason="Deletion requested by API.")
+        # A payment is never erased: it is marked reversed (or bounced, for a cheque still being cleared).
+        try:
+            FeeService.transition_payment(
+                payment=payment, user=request.user, reason=request.data.get('reason') or '',
+                to_status='bounced' if payment.status == 'pending_clearance' else 'reversed',
+            )
+        except FeeServiceError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 # --- Custom Action Views ---
@@ -335,17 +380,10 @@ class FeesHomeAPIView(BaseFeeAPIView):
         })
 
     def _build_tasks(self, school):
-        today = timezone.localdate()
         tasks = []
 
-        overdue_assignments = [
-            a for a in FeeAssignment.objects.filter(
-                academic_year__school=school, due_date__lt=today
-            ).prefetch_related("payments")
-            if a.status != "paid"
-        ]
-        if overdue_assignments:
-            count = len(overdue_assignments)
+        count = _due_assignments_qs(school).values("student_id").distinct().count()
+        if count:
             tasks.append({
                 "id": "overdue-dues",
                 "color": "red",
@@ -356,9 +394,8 @@ class FeesHomeAPIView(BaseFeeAPIView):
                 ],
             })
 
-        pending_statuses = ["pending_verification", "pending_reconciliation", "pending_clearance"]
         pending_count = Payment.objects.filter(
-            assignment__academic_year__school=school, status__in=pending_statuses
+            assignment__academic_year__school=school, status__in=PENDING_PAYMENT_STATUSES
         ).count()
         if pending_count:
             tasks.append({
@@ -394,7 +431,7 @@ class FeesHomeAPIView(BaseFeeAPIView):
                 "initials": initials.upper(),
                 "event": label,
                 "desc": desc,
-                "date": event.timestamp.strftime("%d %b %Y, %I:%M %p"),
+                "date": event.timestamp.astimezone(SCHOOL_TZ).strftime("%d %b %Y, %I:%M %p"),
                 "bg": event_colors.get(prefix, "gray"),
             })
         return trail
@@ -409,7 +446,7 @@ class PaymentReceiptAPIView(BaseFeeAPIView):
 
 class FeeAssignmentOverdueAPIView(BaseFeeAPIView):
     def get(self, request):
-        today = timezone.localdate()
+        today = school_today()
         # This is inefficient and should be optimized with annotations
         all_assignments = FeeAssignment.objects.filter(
             academic_year__school=request.user.school,
@@ -467,7 +504,7 @@ class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
 
     def get(self, request):
         school = request.user.school
-        today = timezone.localdate()
+        today = school_today()
 
         # Scope to the current academic year when one is flagged, else everything.
         current_year = (
@@ -620,7 +657,7 @@ class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
         # ── Headline stats ─────────────────────────────────────────────────────
         students_with_dues = len(students_payload)
         avg_days = int(weighted_days / total_overdue_amount) if total_overdue_amount > 0 else 0
-        percent_collected = int((total_paid_all / total_net_all) * 100) if total_net_all > 0 else 0
+        percent_collected = round(float(total_paid_all / total_net_all * 100), 1) if total_net_all > 0 else 0
 
         stats = {
             "total_overdue_amount": float(total_overdue_amount),
@@ -670,28 +707,21 @@ class FeeAssignmentCarryForwardAPIView(BaseFeeAPIView):
     write_code = "fees.fees_carry_forward.view"
 
     def post(self, request):
-        from_year_id = request.data.get("from_academic_year")
-        to_year_id = request.data.get("to_academic_year")
-        due_date_str = request.data.get("due_date")
-
-        # Basic validation
-        if not all([from_year_id, to_year_id, due_date_str]):
-            return Response({"detail": "from_academic_year, to_academic_year, and due_date are required."}, status=status.HTTP_400_BAD_REQUEST)
-
+        school = request.user.school
+        to_year = get_object_or_404(AcademicYear, pk=request.data.get("to_academic_year") or 0, school=school)
+        from_year = None
+        if request.data.get("from_academic_year"):
+            from_year = get_object_or_404(AcademicYear, pk=request.data["from_academic_year"], school=school)
+            if from_year.pk == to_year.pk:
+                return Response({"detail": "Choose two different academic years."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            from_year = get_object_or_404(AcademicYear, pk=from_year_id, school=request.user.school)
-            to_year = get_object_or_404(AcademicYear, pk=to_year_id, school=request.user.school)
-            due_date = timezone.datetime.fromisoformat(due_date_str).date()
-        except (ValueError, TypeError):
-            return Response({"detail": "Invalid date format for due_date."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        result = FeeService.carry_forward_dues(
-            from_academic_year=from_year,
-            to_academic_year=to_year,
-            due_date=due_date,
-            user=request.user
-        )
-        return Response(result)
+            due_date = date.fromisoformat(str(request.data.get("due_date") or ""))
+        except ValueError:
+            return Response({"detail": "Enter the new due date as YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(FeeService.carry_forward_dues(
+            from_academic_year=from_year, to_academic_year=to_year, due_date=due_date, user=request.user,
+        ))
+
 
 class PaymentTransitionAPIView(BaseFeeAPIView):
     write_code = "fees.fees_collection.view"
@@ -711,8 +741,9 @@ class PaymentTransitionAPIView(BaseFeeAPIView):
                 user=request.user,
                 reason=reason
             )
-            serializer = PaymentSerializer(updated_payment)
-            return Response(serializer.data)
+            from apps.communication import events
+            events.fee_received(updated_payment)
+            return Response(PaymentSerializer(updated_payment).data)
         except FeeServiceError as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1128,7 +1159,7 @@ class PaymentReconciliationDetailAPIView(BaseFeeAPIView):
 
 def _due_assignments_qs(school):
     """Return FeeAssignments that have an outstanding balance for the given school."""
-    today = date.today()
+    today = school_today()
     posted_sum = Subquery(
         Payment.objects.filter(
             assignment=OuterRef('pk'),
@@ -1155,16 +1186,19 @@ def _due_assignments_qs(school):
 class DuesSummaryAPIView(BaseFeeAPIView):
     def get(self, request):
         school = request.user.school
-        today = date.today()
+        today = school_today()
         qs = _due_assignments_qs(school)
 
         total_overdue = qs.aggregate(total=Sum('net_due_val'))['total'] or Decimal('0.00')
         students_with_dues = qs.values('student_id').distinct().count()
 
-        # Compute average days overdue — use values_list to avoid conflicts with annotations
-        due_dates = list(qs.values_list('due_date', flat=True))
-        days_list = [(today - d).days for d in due_dates if d]
-        avg_days = round(sum(days_list) / len(days_list)) if days_list else 0
+        # Average days overdue, weighted by the money owed (same rule as the reminders list)
+        owed = {}
+        for student_id, due_date, amount in qs.values_list('student_id', 'due_date', 'net_due_val'):
+            first, total = owed.get(student_id, (due_date, Decimal('0.00')))
+            owed[student_id] = (min(first, due_date), total + amount)
+        weighted = sum(((today - first).days * total for first, total in owed.values()), Decimal('0.00'))
+        avg_days = int(weighted / total_overdue) if total_overdue else 0
 
         # % collected = collected / total assigned (explicit output_field required)
         all_assignments = FeeAssignment.objects.filter(student__school=school)
@@ -1176,8 +1210,10 @@ class DuesSummaryAPIView(BaseFeeAPIView):
                 )
             )
         )['s'] or Decimal('0.00')
-        total_due_val = total_overdue
-        collected = total_assigned - total_due_val
+        # Fees that are not due yet are not "collected": count only money received.
+        collected = Payment.objects.filter(
+            assignment__student__school=school, status='posted'
+        ).aggregate(s=Sum('amount_paid'))['s'] or Decimal('0.00')
         pct_collected = round(float(collected) / float(total_assigned) * 100, 1) if total_assigned > 0 else 0.0
 
         return Response({
@@ -1191,7 +1227,7 @@ class DuesSummaryAPIView(BaseFeeAPIView):
 class DuesByClassAPIView(BaseFeeAPIView):
     def get(self, request):
         school = request.user.school
-        today = date.today()
+        today = school_today()
         tier = request.query_params.get('tier')  # '1', '2', or '3'
 
         qs = _due_assignments_qs(school)
@@ -1250,7 +1286,7 @@ class DuesByClassAPIView(BaseFeeAPIView):
                 'cls': stu.current_class.name if stu.current_class else '—',
                 'amount_due': str(data['amount_due']),
                 'days_overdue': days_overdue,
-                'last_reminder': last_int.created_at.date().isoformat() if last_int else None,
+                'last_reminder': timezone.localtime(last_int.created_at).date().isoformat() if last_int else None,
                 'status': stu_status,
                 'is_resolved': last_int.is_resolved if last_int else False,
             })
@@ -1368,7 +1404,7 @@ class DuesSendReminderAPIView(BaseFeeAPIView):
 class DuesExportCSVAPIView(BaseFeeAPIView):
     def get(self, request):
         school = request.user.school
-        today = date.today()
+        today = school_today()
         qs = _due_assignments_qs(school)
 
         response = HttpResponse(content_type='text/csv')
@@ -1397,7 +1433,7 @@ class YearEndReportCSVAPIView(BaseFeeAPIView):
     """Generate CSV reports for the Year-End page."""
     def get(self, request):
         school = request.user.school
-        today  = date.today()
+        today  = school_today()
         report_type = request.query_params.get('report_type', 'fee_collection_summary')
         filename_map = {
             'fee_collection_summary':    'fee-collection-summary',
@@ -1412,7 +1448,7 @@ class YearEndReportCSVAPIView(BaseFeeAPIView):
         writer = csv.writer(response)
 
         if report_type == 'fee_collection_summary':
-            writer.writerow(['Fee Type', 'Total Assigned (₹)', 'Total Collected (₹)', 'Total Outstanding (₹)', 'No. of Students'])
+            writer.writerow(['Fee Type', 'Total Assigned (₹)', 'Discount & Concession (₹)', 'Total Collected (₹)', 'Total Outstanding (₹)', 'No. of Students'])
             posted_sum = Subquery(
                 Payment.objects.filter(
                     assignment=OuterRef('pk'),
@@ -1430,16 +1466,17 @@ class YearEndReportCSVAPIView(BaseFeeAPIView):
                 net  = a.amount - a.discount_amount - a.concession_amount
                 due  = max(Decimal('0.00'), net - paid)
                 if ft not in fee_map:
-                    fee_map[ft] = {'assigned': Decimal('0'), 'paid': Decimal('0'), 'due': Decimal('0'), 'students': set()}
+                    fee_map[ft] = {'assigned': Decimal('0'), 'off': Decimal('0'), 'paid': Decimal('0'), 'due': Decimal('0'), 'students': set()}
                 fee_map[ft]['assigned'] += a.amount
+                fee_map[ft]['off']      += a.amount - net
                 fee_map[ft]['paid']     += paid
                 fee_map[ft]['due']      += due
                 fee_map[ft]['students'].add(a.student_id)
             for ft_name, d in sorted(fee_map.items()):
-                writer.writerow([ft_name, str(d['assigned']), str(d['paid']), str(d['due']), len(d['students'])])
+                writer.writerow([ft_name, str(d['assigned']), str(d['off']), str(d['paid']), str(d['due']), len(d['students'])])
 
         elif report_type == 'class_wise_report':
-            writer.writerow(['Class', 'No. of Students', 'Total Assigned (₹)', 'Total Collected (₹)', 'Total Outstanding (₹)'])
+            writer.writerow(['Class', 'No. of Students', 'Total Assigned (₹)', 'Discount & Concession (₹)', 'Total Collected (₹)', 'Total Outstanding (₹)'])
             posted_sum = Subquery(
                 Payment.objects.filter(
                     assignment=OuterRef('pk'),
@@ -1457,13 +1494,14 @@ class YearEndReportCSVAPIView(BaseFeeAPIView):
                 net  = a.amount - a.discount_amount - a.concession_amount
                 due  = max(Decimal('0.00'), net - paid)
                 if cls not in cls_map:
-                    cls_map[cls] = {'assigned': Decimal('0'), 'paid': Decimal('0'), 'due': Decimal('0'), 'students': set()}
+                    cls_map[cls] = {'assigned': Decimal('0'), 'off': Decimal('0'), 'paid': Decimal('0'), 'due': Decimal('0'), 'students': set()}
                 cls_map[cls]['assigned'] += a.amount
+                cls_map[cls]['off']      += a.amount - net
                 cls_map[cls]['paid']     += paid
                 cls_map[cls]['due']      += due
                 cls_map[cls]['students'].add(a.student_id)
             for cls_name, d in sorted(cls_map.items()):
-                writer.writerow([cls_name, len(d['students']), str(d['assigned']), str(d['paid']), str(d['due'])])
+                writer.writerow([cls_name, len(d['students']), str(d['assigned']), str(d['off']), str(d['paid']), str(d['due'])])
 
         elif report_type == 'outstanding_dues':
             writer.writerow(['Student Name', 'Admission No', 'Class', 'Fee Type', 'Due Date', 'Days Overdue', 'Amount Due (₹)'])
@@ -1525,7 +1563,6 @@ class YearEndReportCSVAPIView(BaseFeeAPIView):
 class YearEndGroupAmountsAPIView(BaseFeeAPIView):
     """
     GET  ?group_id=<id>  — fee types for that group with current amounts.
-    POST                  — stage new amounts for rollover (read-only validation; does not mutate live data).
     """
 
     def get(self, request):
@@ -1646,51 +1683,58 @@ class YearEndGroupAmountsAPIView(BaseFeeAPIView):
             'fee_types':  result,
         })
 
+class YearEndResolveAPIView(BaseFeeAPIView):
+    """Settles what students still owe at year end: carry it forward, waive it, or note a legal follow-up."""
+    write_code = "fees.fees_carry_forward.view"
+
+    REASONS = {'writeoff': 'Balance written off at year end.', 'scholarship': 'Scholarship / waiver given at year end.'}
+
+    @transaction.atomic
     def post(self, request):
-        group_id = request.data.get('group_id')
-        amounts  = request.data.get('amounts', [])
-
-        if not group_id:
-            return Response({'error': 'group_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-
         school = request.user.school
-        get_object_or_404(FeesGroup, pk=group_id, academic_year__school=school)
+        resolution = request.data.get('resolution')
+        students = Student.objects.filter(school=school, pk__in=request.data.get('student_ids') or [])
+        if not students:
+            return Response({'detail': 'Choose at least one student.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        updated, errors = [], []
-        for item in amounts:
-            try:
-                ft      = FeesType.objects.get(pk=item['fee_type_id'], academic_year__school=school)
-                new_amt = Decimal(str(item.get('new_amount', '0')))
-                if new_amt < 0:
-                    errors.append(f'{ft.name}: amount cannot be negative')
-                    continue
-                updated.append({'fee_type_id': ft.id, 'name': ft.name, 'new_amount': str(new_amt)})
-            except (FeesType.DoesNotExist, KeyError, Exception):
-                errors.append(f'fee_type_id {item.get("fee_type_id")} not found or invalid')
+        if resolution == 'carry':
+            to_year = AcademicYear.objects.filter(school=school).order_by('-start_date', '-pk').first()
+            result = FeeService.carry_forward_dues(
+                to_academic_year=to_year, students=students, user=request.user,
+                due_date=max(to_year.start_date, school_today()),
+            )
+            if not result['assignments_created']:
+                return Response(
+                    {'detail': f'These dues already belong to {to_year.name}. Create the next academic year first (Archive & Rollover), then carry them forward.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response({'message': result['message']})
 
-        return Response({
-            'status': 'staged',
-            'group_id': group_id,
-            'updated_count': len(updated),
-            'errors': errors,
-            'message': f'New amounts staged for {len(updated)} fee type(s). Will be applied when rollover executes.',
-        })
+        if resolution in self.REASONS:
+            waived = sum(
+                (FeeService.waive_dues(student=student, user=request.user, reason=self.REASONS[resolution]) for student in students),
+                Decimal('0.00'),
+            )
+            return Response({'message': f'Rs. {waived:,.2f} waived for {len(students)} student{"" if len(students) == 1 else "s"}.'})
+
+        if resolution == 'legal':
+            DueInteraction.objects.bulk_create([
+                DueInteraction(student=student, interaction_type='note', note='Legal follow-up started at year end.', created_by=request.user)
+                for student in students
+            ])
+            return Response({'message': f'Legal follow-up noted for {len(students)} student{"" if len(students) == 1 else "s"}.'})
+
+        return Response({'detail': 'Choose how to settle the dues.'}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class YearEndRolloverAPIView(BaseFeeAPIView):
     write_code = "fees.fees_carry_forward.view"
 
     """Execute the year-end rollover: creates the next AcademicYear and
-    copies selected FeesGroup shells (name + applicable classes) forward.
+    copies the selected fee groups with their fee types and schedules forward.
 
-    FeesType/FeeSchedule line items are NOT auto-copied: FeesType.clean()
-    enforces gl_code uniqueness per-school (not per-year), so a literal
-    duplicate would always fail validation — see FeesType.clean() in
-    apps/fees/models.py. Copying those requires a deliberate decision on
-    how gl_code should behave across years, so this endpoint reports the
-    skipped fee type count instead of silently working around that
-    constraint. The new (empty) FeesGroup is left for the admin to
-    populate via the normal Fee Configuration screen.
+    `amounts` ({fee type id: new yearly amount}) raises or lowers fees on the
+    way; due dates and term amounts move along in the same proportion.
     """
 
     def post(self, request):
@@ -1701,6 +1745,12 @@ class YearEndRolloverAPIView(BaseFeeAPIView):
         next_year_name = (request.data.get('next_year_name') or '').strip()
         rollover_date_raw = (request.data.get('rollover_date') or '').strip()
         group_ids = request.data.get('group_ids') or []
+        try:
+            amounts = {int(key): Decimal(str(value)).quantize(Decimal('0.01')) for key, value in (request.data.get('amounts') or {}).items()}
+        except (ArithmeticError, ValueError, AttributeError):
+            return Response({'error': 'Enter the new amounts as numbers.'}, status=status.HTTP_400_BAD_REQUEST)
+        if any(not value.is_finite() or value <= 0 for value in amounts.values()):
+            return Response({'error': 'New amounts must be greater than 0.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if not next_year_name:
             return Response({'error': 'next_year_name is required'}, status=status.HTTP_400_BAD_REQUEST)
@@ -1726,7 +1776,7 @@ class YearEndRolloverAPIView(BaseFeeAPIView):
         next_end_date = rollover_date + timedelta(days=span_days)
 
         groups_copied = 0
-        fee_types_skipped = 0
+        types_copied = 0
 
         with transaction.atomic():
             new_year = AcademicYear.objects.create(
@@ -1741,42 +1791,73 @@ class YearEndRolloverAPIView(BaseFeeAPIView):
             )
             AcademicYear.objects.filter(pk=current_year.pk).update(is_current=False)
 
-            if group_ids:
-                old_groups = FeesGroup.objects.filter(
-                    id__in=group_ids, academic_year=current_year,
-                ).prefetch_related('applicable_classes', 'fee_types')
-
-                for old_group in old_groups:
-                    new_group = FeesGroup.objects.create(
-                        academic_year=new_year,
-                        name=old_group.name,
-                        description=old_group.description,
-                        is_active=old_group.is_active,
-                        created_by=request.user,
-                    )
-                    new_group.applicable_classes.set(old_group.applicable_classes.all())
-                    groups_copied += 1
-                    fee_types_skipped += old_group.fee_types.filter(is_deleted=False).count()
+            old_groups = FeesGroup.objects.filter(
+                id__in=group_ids, academic_year=current_year,
+            ).prefetch_related('applicable_classes', 'fee_types')
+            for old_group in old_groups:
+                new_group = FeesGroup.objects.create(
+                    academic_year=new_year,
+                    name=old_group.name,
+                    description=old_group.description,
+                    is_active=old_group.is_active,
+                    created_by=request.user,
+                )
+                new_group.applicable_classes.set(old_group.applicable_classes.all())
+                groups_copied += 1
+                for old_type in old_group.fee_types.filter(is_deleted=False).exclude(name='Previous Year Dues'):
+                    self._copy_fee_type(old_type, new_group, new_year, amounts.get(old_type.pk), request.user)
+                    types_copied += 1
 
         return Response({
             'success': True,
             'academic_year': {'id': new_year.id, 'name': new_year.name, 'start_date': str(new_year.start_date), 'end_date': str(new_year.end_date)},
             'archived_year': current_year.name,
             'groups_copied': groups_copied,
-            'fee_types_skipped': fee_types_skipped,
-            'message': (
-                f'{next_year_name} created and set as current. {groups_copied} fee group(s) copied over — '
-                f'{fee_types_skipped} fee type(s) need to be re-added manually in Fee Configuration '
-                f'(GL codes must stay unique per school, so they cannot be auto-duplicated).'
-                if fee_types_skipped else
-                f'{next_year_name} created and set as current. {groups_copied} fee group(s) copied over.'
-            ),
+            'fee_types_copied': types_copied,
+            'message': f'{next_year_name} created and set as current. {groups_copied} fee group(s) and {types_copied} fee type(s) copied over.',
         }, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _copy_fee_type(old_type, new_group, new_year, new_amount, user):
+        schedules = list(old_type.schedules.filter(is_deleted=False))
+        old_total = sum((schedule_total(s) for s in schedules), Decimal('0')) or old_type.amount
+        ratio = new_amount / old_total if new_amount and old_total else Decimal('1')
+        shift = new_year.start_date - old_type.academic_year.start_date
+        cent = Decimal('0.01')
+
+        def next_date(day):
+            try:
+                return day.replace(year=day.year + new_year.start_date.year - old_type.academic_year.start_date.year)
+            except ValueError:  # 29 February
+                return day + shift
+
+        new_type = FeesType.objects.create(
+            academic_year=new_year, fees_group=new_group, name=old_type.name, gl_code=old_type.gl_code,
+            taxable=old_type.taxable, default_structure=old_type.default_structure, status=old_type.status,
+            amount=(new_amount if new_amount and old_type.amount == old_total else (old_type.amount * ratio).quantize(cent)),
+            description=old_type.description, is_active=old_type.is_active, created_by=user,
+        )
+        totals = split_amount((old_total * ratio).quantize(cent), [schedule_total(s) for s in schedules])
+        for old, amount in zip(schedules, totals):
+            terms = [dict(term) for term in old.term_breakdown or []]
+            try:
+                for term, part in zip(terms, split_amount(amount, [Decimal(str(t.get('amount') or 0)) for t in terms])):
+                    term['amount'] = str(part)
+                    if term.get('due_date'):
+                        term['due_date'] = next_date(date.fromisoformat(str(term['due_date'])[:10])).isoformat()
+            except (ArithmeticError, ValueError):
+                terms = []
+            FeeSchedule.objects.create(
+                academic_year=new_year, fee_group=new_group if old.fee_group_id else None, fee_type=new_type, amount=amount,
+                collection_frequency=old.collection_frequency, due_date=next_date(old.due_date),
+                late_fee_applicable=old.late_fee_applicable, grace_period=old.grace_period, late_fee_rule=old.late_fee_rule,
+                term_breakdown=terms, status=old.status, description=old.description, created_by=user,
+            )
 
 
 class TodayFeesSummaryAPIView(BaseFeeAPIView):
     """School-scoped 'Today's Fees' pulse widget — real collections, not mock
-    data. Django's TIME_ZONE is UTC (server/infra convention), but this app
+    data. The server may run anywhere, but this app
     only serves Indian schools, so "today" and the weekday comparison must
     be computed in India's actual local time.
     """
@@ -1786,24 +1867,17 @@ class TodayFeesSummaryAPIView(BaseFeeAPIView):
         if not school:
             return Response({'error': 'No school on this account.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        ist = ZoneInfo("Asia/Kolkata")
-        today = timezone.now().astimezone(ist).date()
+        today = school_today()
         lookback_start = today - timedelta(days=56)  # ~8 weeks of same-weekday history
 
-        rows = (
-            Payment.objects.filter(
-                student__school=school,
-                status='posted',
-                paid_at__date__gte=lookback_start,
-                paid_at__date__lte=today,
-            )
-            .values_list('paid_at', 'amount_paid')
-        )
+        rows = Payment.objects.filter(
+            paid_between(lookback_start, today), student__school=school, status='posted',
+        ).values_list('paid_at', 'amount_paid')
 
         daily_totals: dict = {}
         daily_counts: dict = {}
         for paid_at, amount in rows:
-            d = paid_at.astimezone(ist).date()
+            d = paid_at.astimezone(SCHOOL_TZ).date()
             daily_totals[d] = daily_totals.get(d, Decimal('0')) + amount
             daily_counts[d] = daily_counts.get(d, 0) + 1
 

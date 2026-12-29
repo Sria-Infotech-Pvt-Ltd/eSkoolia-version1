@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Eye, EyeOff, Loader2, Copy, Check } from 'lucide-react';
+import { X, Eye, EyeOff, Loader2, Copy, Check, Mail } from 'lucide-react';
 import { loginPermissionApi } from '@/lib/login-permission/api';
 import { initials } from '@/lib/login-permission/utils';
 import type { LPUser } from '@/lib/login-permission/types';
@@ -12,12 +12,14 @@ const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === 'true';
 
 interface Props {
   user: LPUser;
+  /** Parent logins get the "share dashboard by email" action. */
+  isParent?: boolean;
   onClose: () => void;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }
 
-export function CredentialDrawer({ user, onClose, onSuccess, onError }: Props) {
+export function CredentialDrawer({ user, isParent = false, onClose, onSuccess, onError }: Props) {
   const [loading, setLoading]           = useState(false);
   const [result, setResult]             = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -45,6 +47,17 @@ export function CredentialDrawer({ user, onClose, onSuccess, onError }: Props) {
       onSuccess(res.message);
     } catch {
       onError('Failed to update credentials');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleShare() {
+    setLoading(true);
+    try {
+      onSuccess(await loginPermissionApi.shareDashboard(user.id));
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'Could not send the email');
     } finally {
       setLoading(false);
     }
@@ -182,6 +195,23 @@ export function CredentialDrawer({ user, onClose, onSuccess, onError }: Props) {
             <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-3,#64748b)]">
               Credential Actions
             </p>
+
+            {isParent && (
+              <button
+                disabled={loading}
+                onClick={() => void handleShare()}
+                className="w-full px-4 py-3 rounded-xl border border-[var(--bd,#dbe4f0)] hover:border-[var(--pu,#6D4AFF)] hover:bg-[var(--pu-soft,#EEEAFF)] transition-colors disabled:opacity-50 text-left"
+              >
+                <p className="flex items-center gap-2 text-sm font-medium text-[var(--ink-1,#0f172a)] mb-1">
+                  <Mail size={14} /> Share parent dashboard by email
+                </p>
+                <p className="text-xs text-[var(--ink-3,#64748b)] leading-relaxed">
+                  {user.email
+                    ? `Sends the sign-in page, username and how to set a password to ${user.email}.`
+                    : "This parent has no email address. Add it to the guardian's details first."}
+                </p>
+              </button>
+            )}
 
             {/* Reset temp password — always available */}
             <button

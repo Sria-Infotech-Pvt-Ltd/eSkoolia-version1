@@ -88,9 +88,11 @@ def test_tier_contents_follow_blueprint_3_7():
     assert "library.book_issues.waive_fine" in found[AccessTier.MANAGE]
 
 
-def test_old_classifier_would_have_put_everything_in_full():
-    """The reason for the explicit map: classify() misreads dot-style library codes."""
-    assert {classify(code) for code in LIBRARY_CODES if not code.endswith(".view")} == {AccessTier.FULL}
+def test_general_classifier_reads_dot_style_codes():
+    """classify() used to put every library code in Full; it now reads the action after the last dot."""
+    assert classify("library.books.view") == AccessTier.VIEW
+    assert classify("library.books.create") == AccessTier.OPERATE
+    assert classify("library.books.delete") == AccessTier.MANAGE
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAdminTabScrollReset } from "@/components/administration/useAdminTabScrollReset";
 import { Mail, Send } from "lucide-react";
 import { PostalReceivePanel } from "@/components/administration/PostalReceivePanel";
@@ -15,6 +15,12 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function PostalManagementPage() {
   const [active, setActive] = useState<TabId>("receive");
+
+  // Older links open the tab they are about.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    if (TABS.some((tab) => tab.id === wanted)) setActive(wanted as TabId);
+  }, []);
   const contentRef = useAdminTabScrollReset(active);
 
   return (

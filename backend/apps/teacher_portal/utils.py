@@ -36,6 +36,7 @@ are both FK to users.User, not hr.Staff.
 from __future__ import annotations
 
 
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 
@@ -394,15 +395,15 @@ def build_todays_periods(user) -> list:
     Each slot includes is_now=True if current server time falls within
     the period's start_time–end_time window.
     """
-    from datetime import datetime
     from apps.academics.models import ClassRoutineSlot
 
     school = getattr(user, 'school', None)
     if not school:
         return []
 
-    today_name = datetime.now().strftime('%A').lower()   # e.g. "wednesday"
-    now_time   = datetime.now().time()
+    here = timezone.localtime()
+    today_name = here.strftime('%A').lower()   # e.g. "wednesday"
+    now_time   = here.time()
 
     year = get_current_academic_year(school)
     qs = ClassRoutineSlot.objects.select_related(
@@ -777,33 +778,10 @@ def build_student_credentials(user, student_pk: int) -> dict:
 
 
 def _build_academic(student) -> dict:
-    """
-    Returns exam marks for the student grouped by exam term.
-    Each row: exam_name, subject, obtained, full_marks, pass_marks, absent, date.
-    """
-    from apps.exams.models import ExamMark
+    """The student's marks in every exam, published or not."""
+    from apps.exams.marks import results_of
 
-    marks_qs = ExamMark.objects.select_related(
-        'exam', 'exam__exam_type', 'schedule__subject'
-    ).filter(
-        student=student,
-        school=student.school,
-    ).order_by('exam__exam_type__title', 'schedule__exam_date')
-
-    rows = []
-    for m in marks_qs:
-        rows.append({
-            'exam_name':    m.exam.name if m.exam else '',
-            'term':         m.exam.exam_type.title if (m.exam and m.exam.exam_type) else '',
-            'subject':      m.schedule.subject.name if (m.schedule and m.schedule.subject) else '',
-            'obtained':     float(m.obtained_marks),
-            'full_marks':   float(m.schedule.full_marks) if m.schedule else 100.0,
-            'pass_marks':   float(m.schedule.pass_marks) if m.schedule else 33.0,
-            'absent':       m.absent,
-            'exam_date':    m.schedule.exam_date.isoformat() if (m.schedule and m.schedule.exam_date) else None,
-        })
-
-    return {'marks': rows}
+    return {'marks': results_of(student, published_only=False)}
 
 
 def _build_attendance(student) -> dict:
@@ -886,7 +864,7 @@ def _build_behaviour(student) -> dict:
                 f"{ai.assigned_by.first_name} {ai.assigned_by.last_name}".strip()
                 if ai.assigned_by else ''
             ),
-            'date': ai.created_at.date().isoformat(),
+            'date': timezone.localtime(ai.created_at).date().isoformat(),
         })
         total_points += ai.point
 
@@ -987,9 +965,10 @@ def build_weekly_timetable(user) -> dict:
     if not school:
         return {'days': [], 'kpis': {}, 'week_of': '', 'has_period_grid': False}
 
-    today     = datetime.now().date()
+    here      = timezone.localtime()
+    today     = here.date()
     today_day = today.strftime('%A').lower()
-    now_time  = datetime.now().time()
+    now_time  = here.time()
 
     # Start of current Mon–Sat week
     day_idx    = ORDERED_DAYS.index(today_day) if today_day in ORDERED_DAYS else 0

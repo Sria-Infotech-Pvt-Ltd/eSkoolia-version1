@@ -1,18 +1,23 @@
 import re
 
+from django.core.exceptions import ImproperlyConfigured
 from rest_framework import serializers
 
+from apps.communication import sms
 from apps.access_control.models import Role
+from apps.core.field_rules import FieldRulesMixin
 from apps.core.models import Holiday
 from apps.hr.models import LeaveType
 from apps.tenancy.models import SchoolTenant
 
+from .fields import _get_fernet
 from .models import (
     CarryForwardLog,
     DocumentBrandingSettings,
     LeaveBalance,
     SchoolAttendancePolicy,
     SchoolPolicyDocument,
+    SchoolSMSSettings,
     SchoolSMTPSettings,
     SettingsAuditLog,
     StaffHolidayExclusion,
@@ -70,7 +75,9 @@ class LeavePolicySerializer(serializers.ModelSerializer):
         return normalized
 
 
-class LeaveBalanceSerializer(serializers.ModelSerializer):
+class LeaveBalanceSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("total_days", "used_days", "carried_forward",)
+
     staff_name = serializers.SerializerMethodField()
     leave_type_name = serializers.CharField(source="leave_type.name", read_only=True)
     available_days = serializers.DecimalField(max_digits=5, decimal_places=1, read_only=True)
@@ -144,6 +151,52 @@ class StaffHolidaySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "date", "end_date", "holiday_type", "description", "audience", "is_optional"]
 
 
+def _storable_secret(value, what):
+    if value:
+        try:
+            _get_fernet()
+        except (ImproperlyConfigured, ValueError):
+            raise serializers.ValidationError(
+                f"This server is not ready to store {what}. Ask your ERP support team to set "
+                "SETTINGS_FIELD_ENCRYPTION_KEY, then save again."
+            )
+    return value
+
+
+class SchoolSMSSettingsSerializer(serializers.ModelSerializer):
+    provider = serializers.ChoiceField(choices=[(code, c.name) for code, c in sms.COMPANIES.items()], error_messages={"invalid_choice": "Choose an SMS company from the list."})
+    options = serializers.DictField(required=False)
+    auth_token = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=300)
+    has_token = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SchoolSMSSettings
+        fields = ["provider", "options", "auth_token", "has_token", "is_active", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+    def validate_auth_token(self, value):
+        return _storable_secret(value, "SMS passwords")
+
+    def validate(self, attrs):
+        code = attrs.get("provider") or (self.instance.provider if self.instance else "")
+        if not code:
+            raise serializers.ValidationError({"provider": "Choose the SMS company."})
+        attrs["options"], problems = sms.check_options(code, attrs.get("options"))
+        if problems:
+            raise serializers.ValidationError(problems)
+        # The saved secret belongs to one account at one address; another one needs its own.
+        same = (self.instance and self.instance.auth_token and self.instance.provider == code
+                and sms.same_account(code, self.instance.options, attrs["options"]))
+        if not attrs.get("auth_token"):
+            if not same:
+                raise serializers.ValidationError({"auth_token": f"Enter the {sms.COMPANIES[code].secret} of this account."})
+            attrs.pop("auth_token", None)
+        return attrs
+
+    def get_has_token(self, obj):
+        return bool(obj.auth_token)
+
+
 class SchoolSMTPSettingsSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     password_display = serializers.SerializerMethodField()
@@ -156,6 +209,9 @@ class SchoolSMTPSettingsSerializer(serializers.ModelSerializer):
             "is_active", "updated_by", "updated_at", "created_at",
         ]
         read_only_fields = ["id", "school", "is_active", "updated_by", "updated_at", "created_at"]
+
+    def validate_password(self, value):
+        return _storable_secret(value, "email passwords")
 
     def get_password_display(self, obj):
         return "••••••••" if obj.password else ""
@@ -182,7 +238,9 @@ class SettingsAuditLogSerializer(serializers.ModelSerializer):
         return obj.actor.get_full_name() or obj.actor.username
 
 
-class SchoolAttendancePolicySerializer(serializers.ModelSerializer):
+class SchoolAttendancePolicySerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("min_hours_full_day", "min_hours_half_day", "ot_threshold_hours", "ot_multiplier_regular", "ot_multiplier_holiday",)
+
     updated_by_name = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     applies_to_roles = serializers.PrimaryKeyRelatedField(many=True, queryset=Role.objects.all(), required=False)
@@ -208,8 +266,8 @@ class SchoolAttendancePolicySerializer(serializers.ModelSerializer):
         normalized = (value or "").strip()
         if not normalized:
             raise serializers.ValidationError("Policy name is required.")
-        if not re.fullmatch(r"[A-Za-z\s'.-]+", normalized):
-            raise serializers.ValidationError("Policy name can only contain letters, spaces, and '.- characters.")
+        if not re.fullmatch(r"[\w\s'.,&()/-]+", normalized):
+            raise serializers.ValidationError("Policy name can only contain letters, numbers, spaces and simple punctuation.")
         return normalized
 
     def validate_applies_to_roles(self, roles):

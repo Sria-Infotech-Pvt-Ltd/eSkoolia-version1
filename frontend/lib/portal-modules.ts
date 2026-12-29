@@ -35,7 +35,8 @@ const HOME_IDS = new Set(['teacher-home', 'parent-home', 'student-home']);
 
 // ── Internal permission matcher (mirrors usePermissions.canAnyPrefix) ─────────
 
-function hasPermission(permission: string | undefined, me: MeData): boolean {
+export function hasPermission(permission: string | string[] | undefined, me: MeData): boolean {
+  if (Array.isArray(permission)) return permission.some((one) => hasPermission(one, me));
   if (!permission) return true;                          // no guard → always show
   if (me.is_superuser) return true;
   if (me.is_school_admin) return true;                   // school admins see all modules
@@ -51,10 +52,17 @@ function hasModuleAccess(module: ModuleRoute, me: MeData): boolean {
 
   const subPermissions = module.sub
     .map((s) => s.permission)
-    .filter((p): p is string => Boolean(p));
+    .filter((p): p is string | string[] => Boolean(p));
 
   if (subPermissions.length === 0) return true;
   return subPermissions.some((perm) => hasPermission(perm, me));
+}
+
+/** Keep only the pages this person may open, and land on the first of them. */
+function withAllowedPages(module: ModuleRoute, me: MeData): ModuleRoute {
+  const sub = module.sub.filter((page) => !page.permission || hasPermission(page.permission, me));
+  const landingBlocked = module.sub.some((page) => page.path === module.path) && !sub.some((page) => page.path === module.path);
+  return { ...module, sub, path: landingBlocked && sub[0] ? sub[0].path : module.path };
 }
 
 // ── Options ────────────────────────────────────────────────────────────────────
@@ -117,8 +125,8 @@ export function getModulesForUser(
         !baseIds.has(m.id) &&    // deduplicate by id
         !basePaths.has(m.path),  // deduplicate by path (e.g. prevents two Attendance tiles)
     );
-    return [...filtered, ...extra];
+    return [...filtered, ...extra.map((m) => withAllowedPages(m, me))];
   }
 
-  return filtered;
+  return isAdminLike ? filtered.map((m) => withAllowedPages(m, me)) : filtered;
 }

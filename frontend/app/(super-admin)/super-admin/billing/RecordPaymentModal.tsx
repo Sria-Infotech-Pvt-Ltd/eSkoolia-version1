@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Invoice, InvoicePaymentMethod } from '@/types/super-admin';
@@ -44,7 +45,7 @@ export default function RecordPaymentModal({ invoice, busy, onClose, onSubmit }:
   }, [invoice, grandTotal, alreadyPaid]);
 
   const [amount, setAmount] = useState<string>(initialDue.toFixed(2));
-  const [paidOn, setPaidOn] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [paidOn, setPaidOn] = useState<string>(toLocalISODate());
   const [method, setMethod] = useState<InvoicePaymentMethod>('bank_transfer');
   const [referenceNo, setReferenceNo] = useState<string>('');
   const [notes, setNotes] = useState<string>('');

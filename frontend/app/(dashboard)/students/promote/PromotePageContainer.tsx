@@ -13,7 +13,7 @@ import PromoteSmartFilter, {
 } from './components/PromoteSmartFilter';
 import ClassAccordionCard, { type ClassGroup } from './components/ClassAccordionCard';
 import { type SectionTabItem } from './components/PromoteSectionTabs';
-import { type RecordDecision } from './components/PromoteStudentTable';
+import { type NewSection, type RecordDecision } from './components/PromoteStudentTable';
 import ConfirmBatchModal from './components/ConfirmBatchModal';
 import NotPromotedDialog, { type RetentionReason } from './components/NotPromotedDialog';
 import PromoteOverrideDialog from './components/PromoteOverrideDialog';
@@ -72,6 +72,7 @@ type Toast = { tone: 'success' | 'error' | 'info'; message: string } | null;
 export default function PromotePageContainer() {
   // Academic years
   const [years, setYears] = useState<AcademicYear[]>([]);
+  const [newSections, setNewSections] = useState<NewSection[]>([]);
   const [loadingYears, setLoadingYears] = useState(true);
   const [fromYearId, setFromYearId] = useState('');
   const [toYearId, setToYearId] = useState('');
@@ -106,7 +107,8 @@ export default function PromotePageContainer() {
   const [toast, setToast] = useState<Toast>(null);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3500);
+    // Long answers (who still needs a section) need time to be read.
+    const t = setTimeout(() => setToast(null), Math.max(3500, toast.message.length * 70));
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -116,8 +118,12 @@ export default function PromotePageContainer() {
     (async () => {
       try {
         setLoadingYears(true);
-        const data = await apiRequestWithRefresh<ApiList<AcademicYear>>('/api/v1/core/academic-years/');
+        const [data, places] = await Promise.all([
+          apiRequestWithRefresh<ApiList<AcademicYear>>('/api/v1/core/academic-years/'),
+          apiRequestWithRefresh<ApiList<NewSection>>('/api/v1/core/sections/?page_size=800'),
+        ]);
         if (cancelled) return;
+        setNewSections(listData(places));
         const ys = listData(data).filter((y) => /^\d{4}-\d{4}$/.test(sanitize(y.name)));
         setYears(ys);
         const current = ys.find((y) => y.is_current);
@@ -293,6 +299,12 @@ export default function PromotePageContainer() {
     };
   }, [batch, decisions]);
 
+  // The last class has nowhere to go up to, so it never holds the others back.
+  const undecided = useMemo(
+    () => (batch?.records ?? []).filter((r) => r.to_class && (decisions[r.id]?.status ?? r.status) === 'pending').length,
+    [batch, decisions],
+  );
+
   // ---- Decision actions ----
   const updateDecisionLocal = useCallback((recordId: number, patch: Partial<RecordDecision>) => {
     setDecisions((prev) => {
@@ -301,7 +313,7 @@ export default function PromotePageContainer() {
     });
   }, []);
 
-  const persistRecord = useCallback(async (recordId: number, payload: { status: RecordDecision['status']; retention_reason?: string; notes?: string; }) => {
+  const persistRecord = useCallback(async (recordId: number, payload: { status: RecordDecision['status']; retention_reason?: string; notes?: string; to_section?: number }) => {
     if (!batch) return;
     try {
       const updated = await promotionApi.updateRecord(batch.id, {
@@ -309,6 +321,7 @@ export default function PromotePageContainer() {
         status: payload.status,
         retention_reason: payload.retention_reason,
         notes: payload.notes,
+        to_section: payload.to_section,
       });
       setBatch((prev) => prev ? {
         ...prev,
@@ -336,6 +349,11 @@ export default function PromotePageContainer() {
     updateDecisionLocal(recordId, { status: newStatus, retention_reason: '', notes: '' });
     void persistRecord(recordId, { status: newStatus, retention_reason: '', notes: '' });
   }, [batch, decisions, updateDecisionLocal, persistRecord]);
+
+  const handleSectionChange = useCallback((rec: PromotionRecord, sectionId: number) => {
+    const now = decisions[rec.id] ?? recordToDecision(rec);
+    void persistRecord(rec.id, { status: now.status, retention_reason: now.retention_reason, notes: now.notes, to_section: sectionId });
+  }, [decisions, persistRecord]);
 
   const handlePromoteOverrideConfirm = useCallback(async (recordId: number, overrideNote: string) => {
     updateDecisionLocal(recordId, { status: 'promote', retention_reason: '', notes: overrideNote });
@@ -412,7 +430,7 @@ export default function PromotePageContainer() {
   const handlePromoteAll = useCallback((records: PromotionRecord[]) => {
     // Fix 2: "Promote All" must only touch students currently in "pending".
     // Already-decided "not_promoted" students must not be silently flipped.
-    const eligible = records.filter((r) => (decisions[r.id]?.status ?? r.status) === 'pending');
+    const eligible = records.filter((r) => r.to_class && (decisions[r.id]?.status ?? r.status) === 'pending');
     if (eligible.length === 0) {
       setToast({ tone: 'info', message: 'No pending students to promote in this section.' });
       return;
@@ -504,7 +522,8 @@ export default function PromotePageContainer() {
               {batch.status !== 'confirmed' && batch.status !== 'finalized' && (
                 <button
                   onClick={() => setConfirmOpen(true)}
-                  disabled={!liveKpi || liveKpi.pending > 0}
+                  disabled={!liveKpi || undecided > 0 || liveKpi.pending === liveKpi.total}
+                  title={undecided > 0 ? `${undecided} students still need a decision` : undefined}
                   className="h-9 rounded-lg bg-[#4729F4] px-4 text-sm font-semibold text-white hover:bg-[#3a21d4] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Confirm &amp; Promote
@@ -520,6 +539,16 @@ export default function PromotePageContainer() {
               )}
             </div>
           </div>
+        )}
+
+        {batch && !isReadOnly && undecided > 0 && (
+          <p className="mb-3 text-[12px] text-[#6B6B7B]">
+            {undecided} students still need a decision. Mark the few who repeat, then{' '}
+            <button type="button" onClick={() => handlePromoteAll(batch.records)} className="font-semibold text-[#4729F4] underline">
+              promote everyone else
+            </button>
+            . Nobody moves until you confirm.
+          </p>
         )}
 
         {/* KPI */}
@@ -568,6 +597,8 @@ export default function PromotePageContainer() {
                 onSelectMany={handleSelectMany}
                 onStatusChange={handleStatusChange}
                 onOpenNotPromoted={handleOpenNotPromoted}
+                newSections={newSections}
+                onSectionChange={handleSectionChange}
                 onPromoteAll={handlePromoteAll}
                 onNotPromotedAll={handleNotPromotedAll}
                 onResetAll={handleResetAll}
@@ -588,6 +619,12 @@ export default function PromotePageContainer() {
             <p className="mx-auto mt-1 max-w-md text-sm text-[#6B6B7B]">
               Select the source and target academic years, then click <strong>Load batch</strong> to begin reviewing students.
             </p>
+            {!loadingYears && !toYearId && (
+              <p className="mt-3 text-sm font-semibold text-[#92400E]">
+                Next year is not in the list yet?{' '}
+                <a href="/academics/core-setup?step=1" className="text-[#4729F4] underline">Add the academic year</a> first, then come back here.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -596,6 +633,7 @@ export default function PromotePageContainer() {
       {confirmOpen && batch && liveKpi && (
         <ConfirmBatchModal
           kpi={liveKpi}
+          undecided={undecided}
           targetYearName={batch.target_year_name}
           onConfirm={handleConfirm}
           onCancel={() => setConfirmOpen(false)}

@@ -1,13 +1,15 @@
 'use client';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { X, Send, ExternalLink } from 'lucide-react';
-import { exactMatch, localFuzzySearch } from '@/lib/aiSearch';
+import { clearWinner, exactMatch, EXTRA_PAGES, findPages, navigationTarget, type PageEntry as FlatEntry } from '@/lib/aiSearch';
 import { FLAT_INDEX } from '@/lib/routes';
+import { useVisiblePages } from '@/hooks/useVisiblePages';
+import { quickPages } from '@/lib/quick-pages';
 import { getAccessToken } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/api';
-import { parseIntent } from '@/lib/aiBotIntent';
+import { parseIntent, plannerDate } from '@/lib/aiBotIntent';
 import type { BotAction, DisambiguationResult, LastViewedEntity, ResolvedIntent } from '@/types/bot';
 import { createFAQProvider, createIntentResolver, createMessageDraftProvider } from '@/lib/bot/botFactory';
 import { useBotContextValue } from '@/lib/bot/useBotContextValue';
@@ -15,6 +17,7 @@ import { logBotQuery } from '@/lib/bot/telemetry';
 import { describeBotFetchError } from '@/lib/bot/errorHandling';
 import { listTodos, createTodo, toggleTodo, deleteTodo, type RemoteTodo } from '@/lib/bot/todosApi';
 import { createCalendarEvent } from '@/lib/bot/calendarEventsApi';
+import { toLocalISODate } from '@/lib/local-date';
 import { StudentLookupResults, type StudentResult } from './aibot/StudentLookupResults';
 import { StudentProfilePopup } from './aibot/StudentProfilePopup';
 import { EnquiryLookupResults, type EnquiryResult } from './aibot/EnquiryLookupResults';
@@ -58,8 +61,6 @@ function normalizeStudent(s: RawStudentAPI): StudentResult {
     photoUrl: s.photo,
   };
 }
-
-type FlatEntry = (typeof FLAT_INDEX)[0];
 
 interface Msg {
   id: string;
@@ -106,13 +107,13 @@ async function remoteSearch(q: string): Promise<{ pages?: FlatEntry[]; reply?: s
 let _id = 0;
 const uid = () => String(++_id);
 
-function currentWeekStart(): string {
-  const now = new Date();
+/** The planner's key for the week `now` falls in; same rule as WeekAhead.tsx. */
+function weekStartKey(now: Date): string {
   const day = now.getDay();
   const monday = new Date(now);
   monday.setDate(now.getDate() - (day === 0 ? 6 : day - 1));
   monday.setHours(0, 0, 0, 0);
-  return monday.toISOString().slice(0, 10);
+  return toLocalISODate(monday);
 }
 
 export function AIBot() {
@@ -132,6 +133,9 @@ export function AIBot() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const botContext = useBotContextValue();
+  const menuPages = useVisiblePages();
+  const { can } = botContext;
+  const myPages = useMemo(() => [...menuPages, ...EXTRA_PAGES.filter(p => !p.permission || [p.permission].flat().some(can))], [menuPages, can]);
   const resolverRef = useRef(createIntentResolver());
   const faqProviderRef = useRef(createFAQProvider());
   const draftProviderRef = useRef(createMessageDraftProvider());
@@ -195,25 +199,33 @@ export function AIBot() {
     else addMsg({ role: 'bot', text: "I couldn't complete that — please try again." });
   }, [addMsg, renderResolvedIntent]);
 
-  const ask = useCallback(async (q: string) => {
-    if (!q.trim()) return;
+  const ask = useCallback(async (typed: string) => {
+    if (!typed.trim()) return;
     setInput('');
-    addMsg({ role: 'user', text: q });
+    addMsg({ role: 'user', text: typed });
 
-    const intent = parseIntent(q);
-
-    // Navigate intent
-    if (intent.kind === 'navigate') {
-      const exact = exactMatch(q);
-      if (exact) {
-        addMsg({ role: 'bot', redirect: exact, text: `Navigating to ${exact.label}…` });
-        setTimeout(() => { router.push(exact.path); setOpen(false); }, 680);
-      } else {
-        addMsg({ role: 'bot', text: `Navigating to ${intent.label}…` });
-        setTimeout(() => { router.push(intent.path); setOpen(false); }, 680);
-      }
+    // Opening a page comes first: "navigate to student enroll" is not a student's name.
+    const wanted = navigationTarget(typed);
+    const q = wanted ?? typed;
+    const mine = findPages(q, myPages);
+    const target = exactMatch(typed, myPages) ?? (wanted ? clearWinner(mine) : null);
+    if (target) {
+      addMsg({ role: 'bot', redirect: target, text: `Navigating to ${target.label}…` });
+      setTimeout(() => { router.push(target.path); setOpen(false); }, 680);
       return;
     }
+    const others = FLAT_INDEX.filter(page => page.permission && !myPages.some(p => p.path === page.path));
+    const refused = exactMatch(typed, others) ?? (wanted && !mine[0]?.full ? clearWinner(findPages(q, others)) : null);
+    if (refused) {
+      addMsg({ role: 'bot', text: `You don't have access to ${refused.label}. Ask your administrator if you need it.` });
+      return;
+    }
+    if (wanted && mine[0]?.full) {
+      addMsg({ role: 'bot', text: 'Which page do you mean?', results: mine.filter(m => m.full).map(m => m.page) });
+      return;
+    }
+
+    const intent = parseIntent(q);
 
     // Phone number lookup — check for existing enquiry
     if (intent.kind === 'phone-lookup') {
@@ -225,7 +237,8 @@ export function AIBot() {
           `${API_BASE_URL}/api/v1/admissions/inquiries/?phone=${encodeURIComponent(intent.phone)}&limit=10`,
           { headers: token ? { Authorization: `Bearer ${token}` } : {} }
         );
-        const data = res.ok ? await res.json() : { results: [] };
+        if (!res.ok) throw res;
+        const data = await res.json();
         const raw: Record<string, unknown>[] = Array.isArray(data) ? data : (data.results ?? []);
         const list: EnquiryResult[] = raw.map((i) => ({
           id: i.id as number,
@@ -262,11 +275,9 @@ export function AIBot() {
             phonePrompt: intent.phone,
           }];
         });
-      } catch {
-        setMsgs(prev => {
-          const withoutTyping = prev.filter(m => !m.isTyping);
-          return [...withoutTyping, { id: uid(), role: 'bot' as const, text: 'Could not check enquiry data. Please try again.' }];
-        });
+      } catch (e) {
+        const text = await describeBotFetchError(e, 'enquiries');
+        setMsgs(prev => [...prev.filter(m => !m.isTyping), { id: uid(), role: 'bot' as const, text }]);
       } finally {
         setLoading(false);
       }
@@ -305,7 +316,8 @@ export function AIBot() {
           `${API_BASE_URL}/api/v1/admissions/inquiries/?search=${encodeURIComponent(intent.query)}&limit=5`,
           { headers: token ? { Authorization: `Bearer ${token}` } : {} }
         );
-        const data = res.ok ? await res.json() : { results: [] };
+        if (!res.ok) throw res;
+        const data = await res.json();
         const list: EnquiryResult[] = (Array.isArray(data) ? data : (data.results ?? [])).map((i: Record<string, unknown>) => ({
           id: i.id as number,
           student_name: (i.full_name ?? i.child_name ?? i.student_name ?? '') as string,
@@ -332,11 +344,9 @@ export function AIBot() {
           const withoutTyping = prev.filter(m => !m.isTyping);
           return [...withoutTyping, { id: uid(), role: 'bot' as const, text: '', enquiryResults: list, enquiryQuery: intent.query }];
         });
-      } catch {
-        setMsgs(prev => {
-          const withoutTyping = prev.filter(m => !m.isTyping);
-          return [...withoutTyping, { id: uid(), role: 'bot' as const, text: 'Could not fetch enquiry data. Please try again.' }];
-        });
+      } catch (e) {
+        const text = await describeBotFetchError(e, 'enquiries');
+        setMsgs(prev => [...prev.filter(m => !m.isTyping), { id: uid(), role: 'bot' as const, text }]);
       } finally {
         setLoading(false);
       }
@@ -345,30 +355,18 @@ export function AIBot() {
 
     // Planner task
     if (intent.kind === 'planner-task') {
-      const DAY_MAP: Record<string, number> = {
-        mon: 0, monday: 0, tue: 1, tuesday: 1, wed: 2, wednesday: 2,
-        thu: 3, thursday: 3, fri: 4, friday: 4, sat: 5, saturday: 5, sun: 6, sunday: 6,
-      };
-      const dayIndex = DAY_MAP[intent.day.toLowerCase()] ?? 0;
-      const timeRaw = intent.time.toLowerCase().trim();
-      let timeFormatted = '09:00';
-      const tMatch = timeRaw.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
-      if (tMatch) {
-        let h = parseInt(tMatch[1]);
-        const m2 = tMatch[2] ? parseInt(tMatch[2]) : 0;
-        const mer = tMatch[3];
-        if (mer === 'pm' && h < 12) h += 12;
-        if (mer === 'am' && h === 12) h = 0;
-        timeFormatted = `${String(h).padStart(2, '0')}:${String(m2).padStart(2, '0')}`;
+      const when = plannerDate(intent.day, intent.time);
+      if (!when) {
+        addMsg({ role: 'bot', text: `I didn't understand the time "${intent.time}". Try "add wednesday 10am staff meeting".` });
+        return;
       }
-      const wk = currentWeekStart();
+      const wk = weekStartKey(when.date);
       const created = await createCalendarEvent(wk, {
-        dayIndex, time: timeFormatted, title: intent.title, category: 'meeting', aiGenerated: true,
-      });
-      const DAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        dayIndex: (when.date.getDay() + 6) % 7, time: when.time, title: intent.title.slice(0, 255), category: 'meeting', aiGenerated: true,
+      }).catch(() => null);
       if (created) {
         window.dispatchEvent(new CustomEvent('eskoolia-planner-updated', { detail: { weekKey: wk } }));
-        addMsg({ role: 'bot', text: `✅ Added to your planner: **${intent.title}** on **${DAY_LABELS[dayIndex]}** at **${timeFormatted}**. Check the Week Ahead widget on your home screen.` });
+        addMsg({ role: 'bot', text: `✅ Added to your planner: **${intent.title}** on **${when.date.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}** at **${when.time}**. To change or move it, open the planner on your home screen and click it.` });
       } else {
         addMsg({ role: 'bot', text: await describeBotFetchError(null, 'your planner') });
       }
@@ -387,18 +385,31 @@ export function AIBot() {
     setLoading(true);
     addMsg({ role: 'bot', isTyping: true, text: '' });
 
-    const resolved = await resolverRef.current.resolve(q, botContext);
+    let resolved: Awaited<ReturnType<typeof resolverRef.current.resolve>>;
+    try {
+      resolved = await resolverRef.current.resolve(q, botContext);
+    } catch (e) {
+      const text = await describeBotFetchError(e, 'student records');
+      setLoading(false);
+      setMsgs(prev => [...prev.filter(m => !m.isTyping), { id: uid(), role: 'bot' as const, text }]);
+      return;
+    }
     const resolvedLabel = !resolved ? 'unrecognized' : resolved.kind === 'disambiguation' ? 'disambiguation' : (resolved.action?.id ?? resolved.manifest.id);
     logBotQuery(q, resolverRef.current.resolverType, resolvedLabel);
 
     if (resolved?.kind === 'disambiguation') {
+      const choice = resolved;
       setLoading(false);
       setMsgs(prev => {
         const withoutTyping = prev.filter(m => !m.isTyping);
-        return [...withoutTyping, { id: uid(), role: 'bot' as const, text: '', disambiguation: resolved, disambiguationQuery: q }];
+        return [...withoutTyping, { id: uid(), role: 'bot' as const, text: '', disambiguation: choice, disambiguationQuery: q }];
       });
       return;
     }
+
+    // Read as a name, but nobody has that name and it is a page: show the page.
+    const noSuchName = resolved?.kind === 'resolved' && !resolved.action && !resolved.entityResults?.length;
+    if (noSuchName && mine[0]?.full) resolved = null;
 
     if (resolved?.kind === 'resolved') {
       setLoading(false);
@@ -409,7 +420,7 @@ export function AIBot() {
 
     // FAQ provider — unified topic classification + lookup (fixes the
     // previous PARENT_FAQ/QA_TOPICS disconnect: same topic_key drives both).
-    const topicKey = faqProviderRef.current.classify(q);
+    const topicKey = noSuchName ? null : faqProviderRef.current.classify(q);
     if (topicKey) {
       const answer = await faqProviderRef.current.lookup(topicKey);
       if (answer) {
@@ -427,7 +438,7 @@ export function AIBot() {
       pages = remote.pages;
       reply = remote.reply || '';
     } else {
-      pages = localFuzzySearch(q) as FlatEntry[];
+      pages = mine.slice(0, 5).map(m => m.page);
     }
 
     setLoading(false);
@@ -443,7 +454,7 @@ export function AIBot() {
       };
       return [...withoutTyping, botReply];
     });
-  }, [addMsg, router, botContext, renderResolvedIntent]);
+  }, [addMsg, router, botContext, renderResolvedIntent, myPages]);
 
   return (
     <>
@@ -852,7 +863,7 @@ export function AIBot() {
                             onComplete={(note: string) => {
                               setMsgs(prev => prev.filter(x => x.id !== m.id));
                               const labels: Record<IssueType, string> = { bus: '🚌 Bus issue', lunch: '🍱 Lunch concern', emergency: '🚨 Emergency pickup' };
-                              addMsg({ role: 'bot', text: `✅ ${labels[m.issueFlow!.type]} logged:\n_"${note}"_\n\nPlease follow up with the relevant staff.` });
+                              addMsg({ role: 'bot', text: `✅ ${labels[m.issueFlow!.type]} saved in the complaint register:\n_"${note}"_\n\nPlease follow up with the relevant staff.` });
                             }}
                             onCancel={() => {
                               setMsgs(prev => prev.filter(x => x.id !== m.id));
@@ -919,17 +930,17 @@ export function AIBot() {
             {showChips && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {/* ── Group 1: Call-log actions ── */}
-                <div>
+                {(can('student_info.student_attendance.add') || can('admin_section.complaint.add')) && <div>
                   <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
                     📞 Log a Call
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                     {([
-                      { label: '🏥 Absence', q: 'report absence', color: '#dc2626', bg: 'rgba(220,38,38,0.07)', border: 'rgba(220,38,38,0.3)' },
-                      { label: '🚌 Bus Issue', q: 'bus late', color: '#d97706', bg: 'rgba(217,119,6,0.07)', border: 'rgba(217,119,6,0.3)' },
-                      { label: '🍱 Lunch', q: 'forgot lunch', color: '#16a34a', bg: 'rgba(22,163,74,0.07)', border: 'rgba(22,163,74,0.3)' },
-                      { label: '🚨 Pickup', q: 'emergency pickup', color: '#7c3aed', bg: 'rgba(124,58,237,0.07)', border: 'rgba(124,58,237,0.3)' },
-                    ] as const).map(c => (
+                      { label: '🏥 Absence', q: 'report absence', need: 'student_info.student_attendance.add', color: '#dc2626', bg: 'rgba(220,38,38,0.07)', border: 'rgba(220,38,38,0.3)' },
+                      { label: '🚌 Bus Issue', q: 'bus late', need: 'admin_section.complaint.add', color: '#d97706', bg: 'rgba(217,119,6,0.07)', border: 'rgba(217,119,6,0.3)' },
+                      { label: '🍱 Lunch', q: 'forgot lunch', need: 'admin_section.complaint.add', color: '#16a34a', bg: 'rgba(22,163,74,0.07)', border: 'rgba(22,163,74,0.3)' },
+                      { label: '🚨 Pickup', q: 'emergency pickup', need: 'admin_section.complaint.add', color: '#7c3aed', bg: 'rgba(124,58,237,0.07)', border: 'rgba(124,58,237,0.3)' },
+                    ] as const).filter(c => can(c.need)).map(c => (
                       <button key={c.q} onClick={() => { ask(c.q); setShowChips(false); }} style={{
                         fontSize: 10.5, padding: '4px 10px', border: `1px solid ${c.border}`,
                         borderRadius: 20, background: c.bg, cursor: 'pointer',
@@ -940,23 +951,15 @@ export function AIBot() {
                       >{c.label}</button>
                     ))}
                   </div>
-                </div>
+                </div>}
                 {/* ── Group 2: Navigate ── */}
                 <div>
                   <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
                     🔗 Go To
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                    {[
-                      { label: '📋 Attendance', q: 'student attendance' },
-                      { label: '💰 Fee dues', q: 'fees due' },
-                      { label: '🚌 Live bus', q: 'live bus tracking' },
-                      { label: '📅 Exam schedule', q: 'exam schedule' },
-                      { label: '📝 Marks', q: 'marks register' },
-                      { label: '🏥 Sick bay', q: 'sick bay' },
-                      { label: '📢 Broadcast', q: 'send broadcast' },
-                    ].map(c => (
-                      <button key={c.q} onClick={() => { ask(c.q); setShowChips(false); }} style={{
+                    {quickPages(myPages, 7).map(c => (
+                      <button key={c.path} onClick={() => { router.push(c.path); setShowChips(false); }} style={{
                         fontSize: 10.5, padding: '3px 9px', border: '1px solid var(--bd)',
                         borderRadius: 20, background: 'var(--bg-2)', cursor: 'pointer',
                         color: 'var(--ink-2)', transition: 'all 0.12s',
@@ -973,8 +976,8 @@ export function AIBot() {
                     🔍 Search & Tools
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                    <button onClick={() => { setInput('find '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(109,74,255,0.4)', borderRadius: 20, background: 'var(--pu-soft)', cursor: 'pointer', color: 'var(--pu)', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--pu)'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--pu-soft)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--pu)'; }}>🎓 Find student…</button>
-                    <button onClick={() => { setInput('find enquiry '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(234,88,12,0.4)', borderRadius: 20, background: '#FEF3C7', cursor: 'pointer', color: '#92400E', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = '#EA580C'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = '#FEF3C7'; (e.currentTarget as HTMLButtonElement).style.color = '#92400E'; }}>📋 Find enquiry…</button>
+                    {can('student_info.student_list.view') && <button onClick={() => { setInput('find '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(109,74,255,0.4)', borderRadius: 20, background: 'var(--pu-soft)', cursor: 'pointer', color: 'var(--pu)', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--pu)'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--pu-soft)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--pu)'; }}>🎓 Find student…</button>}
+                    {can('admin_section.admission_query.view') && <button onClick={() => { setInput('find enquiry '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(234,88,12,0.4)', borderRadius: 20, background: '#FEF3C7', cursor: 'pointer', color: '#92400E', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = '#EA580C'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = '#FEF3C7'; (e.currentTarget as HTMLButtonElement).style.color = '#92400E'; }}>📋 Find enquiry…</button>}
                     <button onClick={() => { setInput('add wednesday 10am '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(59,130,246,0.4)', borderRadius: 20, background: '#DBEAFE', cursor: 'pointer', color: '#1E40AF', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = '#3B82F6'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = '#DBEAFE'; (e.currentTarget as HTMLButtonElement).style.color = '#1E40AF'; }}>📅 Add to planner…</button>
                   </div>
                 </div>

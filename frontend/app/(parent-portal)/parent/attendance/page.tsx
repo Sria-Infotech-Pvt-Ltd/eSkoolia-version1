@@ -1,7 +1,9 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useState, useCallback } from "react";
 import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
+import { ReportAbsence } from "@/components/parent/ReportAbsence";
 import { useParentChild } from "@/contexts/ParentChildContext";
 import {
   fetchAttendanceCalendar,
@@ -82,7 +84,7 @@ function CalendarGrid({
           const type = dayMap.get(dateStr);
           const holiday = holidayMap.get(dateStr);
           const cfg = type ? TYPE_CONFIG[type] : (holiday ? TYPE_CONFIG.H : null);
-          const isToday = dateStr === new Date().toISOString().slice(0, 10);
+          const isToday = dateStr === toLocalISODate();
 
           return (
             <div
@@ -193,6 +195,8 @@ export default function AttendancePage() {
           })}
         </div>
       )}
+
+      {selectedChild && <ReportAbsence childId={selectedChild.id} childName={selectedChild.name} onChange={load} />}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 280px", gap: 24, alignItems: "start" }}>
 

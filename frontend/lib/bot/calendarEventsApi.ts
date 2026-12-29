@@ -42,7 +42,7 @@ export async function createCalendarEvent(weekStart: string, event: {
   return res.ok ? res.json() : null;
 }
 
-export async function updateCalendarEvent(id: number, patch: Partial<Pick<CalendarEvent, 'done' | 'title' | 'time' | 'category' | 'note'>>): Promise<CalendarEvent | null> {
+export async function updateCalendarEvent(id: number, patch: Partial<Pick<CalendarEvent, 'done' | 'title' | 'time' | 'category' | 'note' | 'dayIndex' | 'weekStartDate'>>): Promise<CalendarEvent | null> {
   const res = await fetch(`${API_BASE_URL}/api/v1/assistant/calendar-events/${id}/`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },

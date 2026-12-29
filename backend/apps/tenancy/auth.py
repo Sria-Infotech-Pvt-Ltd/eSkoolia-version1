@@ -15,7 +15,7 @@ from typing import Optional, Tuple
 
 from django.contrib.auth import get_user_model
 from django.http import HttpRequest
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 from rest_framework.request import Request
 from rest_framework.exceptions import AuthenticationFailed
 

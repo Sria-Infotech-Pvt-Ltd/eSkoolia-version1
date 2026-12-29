@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import BotQueryLog, FAQEntry, MessageTemplate, PersonalCalendarEvent
+from .models import BotQueryLog, FAQEntry, MessageTemplate, PersonalCalendarEvent, planner_week
 
 
 class FAQEntrySerializer(serializers.ModelSerializer):
@@ -45,9 +45,13 @@ class BotQueryLogReadSerializer(serializers.ModelSerializer):
 class PersonalCalendarEventSerializer(serializers.ModelSerializer):
     # camelCase aliases, matching the convention TodoItemSerializer already
     # established for this frontend's widgets.
-    dayIndex = serializers.IntegerField(source='day_index')
+    dayIndex = serializers.IntegerField(source='day_index', min_value=0, max_value=6)
+    time = serializers.RegexField(r'^([01]\d|2[0-3]):[0-5]\d$', error_messages={'invalid': 'Enter a time like 09:30.'})
     aiGenerated = serializers.BooleanField(source='ai_generated', required=False)
     weekStartDate = serializers.DateField(source='week_start_date', required=False)
+
+    def validate_weekStartDate(self, value):
+        return planner_week(value)
 
     class Meta:
         model = PersonalCalendarEvent

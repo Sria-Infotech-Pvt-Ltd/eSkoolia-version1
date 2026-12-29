@@ -46,7 +46,7 @@ export function ReceiptPrintView({ donationId, onClose }: { donationId: number; 
           {headerImageDataUrl ? (
             // Data URL from the school's document branding; next/image cannot optimise it.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={headerImageDataUrl} alt="" style={{ maxWidth: "100%", maxHeight: 80, display: "block", marginBottom: 10 }} />
+            <img src={headerImageDataUrl} alt="" style={{ width: "100%", maxHeight: "32mm", objectFit: "contain", display: "block", marginBottom: 10 }} />
           ) : null}
           <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>Library donation receipt</h2>
           <p style={{ margin: "0 0 12px", fontSize: 12, color: "var(--ink-3)" }}>Receipt no. {receipt.receipt_no} · {formatDate(receipt.donation_date)}</p>

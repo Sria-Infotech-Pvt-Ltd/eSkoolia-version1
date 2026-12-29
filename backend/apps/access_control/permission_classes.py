@@ -5,6 +5,62 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from apps.tenancy.context import get_current_tenant
 
 
+# A ".view" code only ever allows reading. When the same page is asked to change
+# something, the matching ".add" / ".edit" / ".delete" code is needed instead.
+CORE_SETUP = "academics.core_setup"  # may be granted whole (".write") or as add / edit / delete
+
+# These POSTs only look something up or draw a preview; they save nothing.
+READ_ONLY_POST_ENDINGS = (
+    "search", "/preview", "/filled-form", "/ai-recommendation", "/competitions/ai/review",
+    "/admit-card-fee-check",
+)
+
+
+class ExactCode(str):
+    """A code that is checked as written, for actions that have their own stricter check."""
+
+
+def write_code_for(method: str, path: str, code: str, *, is_detail: bool = False) -> str:
+    """The code needed to run `method` on a page guarded by `code`."""
+    method = (method or "GET").upper()
+    if method in SAFE_METHODS or isinstance(code, ExactCode) or not code.endswith(".view"):
+        return code
+    path = (path or "").rstrip("/")
+    if method == "POST" and path.endswith(READ_ONLY_POST_ENDINGS):
+        return code
+    last = path.rsplit("/", 1)[-1]
+    if method == "DELETE" or "delete" in last:
+        action = "delete"
+    elif method in ("PUT", "PATCH") or is_detail or "update" in last:
+        action = "edit"
+    else:
+        action = "add"
+    return f"{code[:-len('.view')]}.{action}"
+
+
+def user_may(request, code) -> bool:
+    """True when the signed-in user holds what this request needs (any one of several codes)."""
+    user = getattr(request, "user", None)
+    if not user or not user.is_authenticated or not hasattr(user, "has_permission_code"):
+        return False
+    if user.is_superuser or getattr(user, "is_school_admin", False):
+        return True
+    kwargs = (getattr(request, "parser_context", None) or {}).get("kwargs") or {}
+    codes = (code,) if isinstance(code, str) else (code or ())
+    held = user.get_permission_codes()
+    if "*" in held:
+        return True
+    for one in codes:
+        if one == f"{CORE_SETUP}.write":
+            one = f"{CORE_SETUP}.view"
+        needed = write_code_for(request.method, request.path, one, is_detail=bool(kwargs))
+        if needed in held:
+            return True
+        if needed != one and needed.startswith(f"{CORE_SETUP}.") and f"{CORE_SETUP}.write" in held:
+            return True
+    return False
+
+
 class IsSuperAdmin(BasePermission):
     """
     Strict super-admin permission class for Sprint 1 Super Admin Console.
@@ -111,6 +167,4 @@ class CodeByMethod(BasePermission):
             codes = getattr(view, "write_code", None)
             if codes is None:
                 return bool(user.is_superuser or user.is_school_admin)
-        if isinstance(codes, str):
-            codes = (codes,)
-        return any(user.has_permission_code(code) for code in codes)
+        return user_may(request, codes)

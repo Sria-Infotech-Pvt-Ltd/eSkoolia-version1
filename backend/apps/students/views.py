@@ -1,3 +1,9 @@
+import copy
+from apps.core.deletion import KeepsRecords
+from apps.core.name_search import full_name_q
+from apps.access_control.default_roles import portal_role
+from apps.access_control.models import UserRole
+from apps.access_control.permission_classes import user_may
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 import logging
@@ -6,7 +12,7 @@ import io
 import os
 import re
 from uuid import uuid4
-from datetime import datetime
+from datetime import datetime, timedelta
 from django.conf import settings
 from django.core.cache import cache
 from django.core.files.storage import default_storage
@@ -19,9 +25,17 @@ from rest_framework import permissions, status, viewsets
 from config.pagination import ApiPageNumberPagination
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
+from apps.core.uploads import upload_problem
+from apps.reports.export_utils import build_export_response
+from . import promotion
+from .bulk_import import GUARDIAN, StudentImportMixin
+from .families import give_parent_login, share_parent_dashboard, share_problem, sync_login_email
 from .forms import StudentValidationModelForm
+from .leaving import come_back
+from .overview import overview_of
+from .papers import docs_pending, files_pending, missing_of, with_missing
 from .models import (
     Guardian,
     PromotionAuditLog,
@@ -55,7 +69,6 @@ from .serializers import (
     StudentRecordAuditSerializer,
     StudentSubjectAssignmentRequestSerializer,
     StudentSubjectAssignmentSerializer,
-    StudentPromoteRequestSerializer,
     StudentPromotionHistorySerializer,
     PincodeLookupQuerySerializer,
     StudentListSerializer,
@@ -85,7 +98,7 @@ class TenantScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):
@@ -140,6 +153,28 @@ class StudentCategoryViewSet(TenantScopedModelViewSet):
     serializer_class = StudentCategorySerializer
     pagination_class = ApiPageNumberPagination
     permission_codes = {"*": "student_info.student_category.view"}
+
+    @action(detail=False, methods=["get"], url_path="export")
+    def export(self, request):
+        """CSV of the categories on screen (?search=, ?status=active|inactive, ?attention=1)."""
+        import csv
+
+        from django.http import HttpResponse
+
+        rows = self.filter_queryset(self.get_queryset())
+        data = StudentCategorySerializer(rows, many=True, context=self.get_serializer_context()).data
+        if request.query_params.get("attention"):
+            data = [row for row in data if not row.get("students_count") or not (row.get("description") or "").strip()]
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="student_categories.csv"'
+        response.write("\ufeff")
+        writer = csv.writer(response)
+        writer.writerow(["Category", "Description", "Students", "Active"])
+        for row in data:
+            text = [str(row.get(key) or "") for key in ("name", "description")]
+            text = ["'" + value if value[:1] in "=+-@" else value for value in text]
+            writer.writerow([*text, row.get("students_count") or 0, "Yes" if row.get("is_active", True) else "No"])
+        return response
 
     @action(detail=True, methods=["patch"])
     def deactivate(self, request, pk=None):
@@ -408,7 +443,10 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         if user.school_id:
             qs = qs.filter(school_id=user.school_id).annotate(
                 students_count=Case(
-                    When(type="CLUB", then=Count("memberships", distinct=True)), default=Count("students", distinct=True)
+                    When(type="CLUB", then=Count("memberships", distinct=True, filter=Q(
+                        memberships__student__is_deleted=False, memberships__student__is_active=True))),
+                    default=Count("students", distinct=True, filter=Q(
+                        students__is_deleted=False, students__is_active=True)),
                 )
             )
         else:
@@ -445,6 +483,38 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
 
         serializer.save(school_id=school_id)
 
+    def _group(self, group_id):
+        group = StudentGroup.objects.filter(school_id=self._school_id(), pk=self._number(group_id)).first()
+        if group is None:
+            raise NotFound("Group not found")
+        return group
+
+    @staticmethod
+    def _number(value):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise ValidationError({"error": "Invalid number."})
+
+    def _put(self, group, student_ids):
+        """Put active students of this school in a house, or add them to a club. Refused when it would be over capacity."""
+        wanted = set(Student.objects.filter(
+            school_id=self._school_id(), pk__in=[self._number(i) for i in student_ids], is_deleted=False, is_active=True,
+        ).values_list("pk", flat=True))
+        with transaction.atomic():
+            StudentGroup.objects.select_for_update().get(pk=group.pk)
+            here = Student.objects.filter(is_deleted=False, is_active=True)
+            here = here.filter(club_memberships__club=group) if group.type == "CLUB" else here.filter(student_group=group)
+            inside = set(here.values_list("pk", flat=True))
+            new = wanted - inside
+            if new and len(inside) + len(new) > group.capacity:
+                raise ValidationError({"error": f"{group.name} has {max(group.capacity - len(inside), 0)} free places of {group.capacity}. Raise its capacity first."})
+            if group.type == "CLUB":
+                StudentClubMembership.objects.bulk_create([StudentClubMembership(student_id=i, club=group) for i in new], ignore_conflicts=True)
+            else:
+                Student.objects.filter(pk__in=new).update(student_group=group)
+        return len(wanted)
+
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         # Unassign all students from this group (SET_NULL via FK cascade is automatic,
@@ -456,12 +526,8 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
     @action(detail=False, methods=["get"], url_path="stats")
     def stats(self, request):
         school_id = self._school_id()
-        qs = Student.objects.filter(is_deleted=False, is_active=True)
-        if school_id:
-            qs = qs.filter(school_id=school_id)
-        groups_qs = StudentGroup.objects.all()
-        if school_id:
-            groups_qs = groups_qs.filter(school_id=school_id)
+        qs = Student.objects.filter(is_deleted=False, is_active=True).filter(school_id=school_id)
+        groups_qs = StudentGroup.objects.all().filter(school_id=school_id)
 
         total = qs.count()
         assigned = qs.filter(student_group__isnull=False).count()
@@ -479,9 +545,7 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
     @action(detail=False, methods=["get"], url_path="students")
     def list_students(self, request):
         school_id = self._school_id()
-        qs = Student.objects.filter(is_deleted=False, is_active=True)
-        if school_id:
-            qs = qs.filter(school_id=school_id)
+        qs = Student.objects.filter(is_deleted=False, is_active=True).filter(school_id=school_id)
         qs = qs.select_related("current_class", "current_section", "student_group")
 
         # Filters
@@ -571,25 +635,17 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         if not student_id:
             return Response({"error": "studentId is required"}, status=400)
 
-        qs = Student.objects.filter(id=student_id)
-        if school_id:
-            qs = qs.filter(school_id=school_id)
+        qs = Student.objects.filter(school_id=school_id, id=self._number(student_id), is_deleted=False)
         student = qs.first()
         if not student:
             return Response({"error": "Student not found"}, status=404)
 
         if group_id is None:
             student.student_group = None
+            student.save(update_fields=["student_group"])
         else:
-            group_qs = StudentGroup.objects.filter(id=group_id)
-            if school_id:
-                group_qs = group_qs.filter(school_id=school_id)
-            group = group_qs.first()
-            if not group:
-                return Response({"error": "Group not found"}, status=404)
-            student.student_group = group
-
-        student.save(update_fields=["student_group"])
+            self._put(self._group(group_id), [student.id])
+            student.refresh_from_db(fields=["student_group"])
         return Response({"studentId": student.id, "groupId": student.student_group_id})
 
     @action(detail=False, methods=["post"], url_path="bulk-assign")
@@ -601,20 +657,12 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         if not isinstance(student_ids, list) or not student_ids:
             return Response({"error": "studentIds must be a non-empty list"}, status=400)
 
-        qs = Student.objects.filter(id__in=student_ids)
-        if school_id:
-            qs = qs.filter(school_id=school_id)
+        qs = Student.objects.filter(school_id=school_id, id__in=[self._number(i) for i in student_ids])
 
         if group_id is None:
             assigned = qs.update(student_group=None)
         else:
-            group_qs = StudentGroup.objects.filter(id=group_id)
-            if school_id:
-                group_qs = group_qs.filter(school_id=school_id)
-            group = group_qs.first()
-            if not group:
-                return Response({"error": "Group not found"}, status=404)
-            assigned = qs.update(student_group=group)
+            assigned = self._put(self._group(group_id), student_ids)
 
         return Response({"assigned": assigned})
 
@@ -633,20 +681,18 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         student_id = request.data.get("studentId")
         club_id = request.data.get("clubId")
         role = request.data.get("role", "member")
+        if role not in dict(StudentClubMembership.ROLE_CHOICES):
+            return Response({"error": "Invalid role"}, status=400)
 
         if not student_id or not club_id:
             return Response({"error": "studentId and clubId are required"}, status=400)
 
-        student_qs = Student.objects.filter(id=student_id, is_deleted=False)
-        if school_id:
-            student_qs = student_qs.filter(school_id=school_id)
+        student_qs = Student.objects.filter(id=student_id, is_deleted=False).filter(school_id=school_id)
         student = student_qs.first()
         if not student:
             return Response({"error": "Student not found"}, status=404)
 
-        club_qs = StudentGroup.objects.filter(id=club_id, type="CLUB")
-        if school_id:
-            club_qs = club_qs.filter(school_id=school_id)
+        club_qs = StudentGroup.objects.filter(id=club_id, type="CLUB").filter(school_id=school_id)
         club = club_qs.first()
         if not club:
             return Response({"error": "Club not found"}, status=404)
@@ -656,7 +702,8 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
             membership.delete()
             action_taken = "removed"
         else:
-            StudentClubMembership.objects.create(student=student, club=club, role=role)
+            self._put(club, [student.id])
+            StudentClubMembership.objects.filter(student=student, club=club).update(role=role)
             action_taken = "added"
 
         club_ids = list(
@@ -679,27 +726,25 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         student_id = request.data.get("studentId")
         club_id = request.data.get("clubId")
         role = request.data.get("role", "member")
+        if role not in dict(StudentClubMembership.ROLE_CHOICES):
+            return Response({"error": "Invalid role"}, status=400)
 
         if not student_id or not club_id:
             return Response({"error": "studentId and clubId are required"}, status=400)
 
-        student_qs = Student.objects.filter(id=student_id, is_deleted=False)
-        if school_id:
-            student_qs = student_qs.filter(school_id=school_id)
+        student_qs = Student.objects.filter(id=student_id, is_deleted=False).filter(school_id=school_id)
         student = student_qs.first()
         if not student:
             return Response({"error": "Student not found"}, status=404)
 
-        club_qs = StudentGroup.objects.filter(id=club_id, type="CLUB")
-        if school_id:
-            club_qs = club_qs.filter(school_id=school_id)
+        club_qs = StudentGroup.objects.filter(id=club_id, type="CLUB").filter(school_id=school_id)
         club = club_qs.first()
         if not club:
             return Response({"error": "Club not found"}, status=404)
 
-        membership, created = StudentClubMembership.objects.get_or_create(
-            student=student, club=club, defaults={"role": role}
-        )
+        created = not StudentClubMembership.objects.filter(student=student, club=club).exists()
+        self._put(club, [student.id])
+        membership = StudentClubMembership.objects.get(student=student, club=club)
         if not created and membership.role != role:
             membership.role = role
             membership.save(update_fields=["role"])
@@ -756,9 +801,7 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         if not club_id:
             return Response({"error": "clubId is required"}, status=400)
 
-        club_qs = StudentGroup.objects.filter(id=club_id, type="CLUB")
-        if school_id:
-            club_qs = club_qs.filter(school_id=school_id)
+        club_qs = StudentGroup.objects.filter(id=club_id, type="CLUB").filter(school_id=school_id)
         if not club_qs.exists():
             return Response({"error": "Club not found"}, status=404)
 
@@ -833,16 +876,13 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         scope = request.query_params.get("scope", "unassigned")
 
         houses = list(StudentGroup.objects.filter(
-            **{"school_id": school_id} if school_id else {},
-            type="HOUSE"
+            school_id=school_id, type="HOUSE"
         ).order_by("id"))
 
         if not houses:
             return Response({"houses": [], "total": 0})
 
-        qs = Student.objects.filter(is_deleted=False, is_active=True)
-        if school_id:
-            qs = qs.filter(school_id=school_id)
+        qs = Student.objects.filter(is_deleted=False, is_active=True).filter(school_id=school_id)
         if scope == "unassigned":
             qs = qs.filter(student_group__isnull=True)
 
@@ -873,8 +913,7 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         scope = request.data.get("scope", "unassigned")
 
         houses = list(StudentGroup.objects.filter(
-            **{"school_id": school_id} if school_id else {},
-            type="HOUSE"
+            school_id=school_id, type="HOUSE"
         ).order_by("id"))
 
         if not houses:
@@ -883,14 +922,10 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
         with transaction.atomic():
             if scope == "all":
                 # Clear all house-type assignments
-                qs_clear = Student.objects.filter(student_group__type="HOUSE")
-                if school_id:
-                    qs_clear = qs_clear.filter(school_id=school_id)
+                qs_clear = Student.objects.filter(student_group__type="HOUSE").filter(school_id=school_id)
                 qs_clear.update(student_group=None)
 
-            qs = Student.objects.filter(is_deleted=False, is_active=True)
-            if school_id:
-                qs = qs.filter(school_id=school_id)
+            qs = Student.objects.filter(is_deleted=False, is_active=True).filter(school_id=school_id)
             if scope == "unassigned":
                 qs = qs.filter(student_group__isnull=True)
 
@@ -908,17 +943,21 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
             elif method == "gender":
                 males = [s for s in students if s.gender == "male"]
                 females = [s for s in students if s.gender != "male"]
-                interleaved = []
-                for idx in range(max(len(males), len(females))):
-                    if idx < len(males):
-                        interleaved.append(males[idx])
-                    if idx < len(females):
-                        interleaved.append(females[idx])
-                students = interleaved
+                # One gender after the other: alternating them would give every second house one gender only.
+                students = males + females
 
+            # Round the houses in turn, passing over the full ones.
             distribution = {h.id: [] for h in houses}
-            for idx, student in enumerate(students):
-                house = houses[idx % len(houses)]
+            size = dict(Student.objects.filter(school_id=school_id, is_deleted=False, is_active=True, student_group__in=houses)
+                        .order_by().values_list("student_group").annotate(Count("pk")))
+            turn = 0
+            for student in students:
+                in_turn = houses[turn:] + houses[:turn]
+                house = next((h for h in in_turn if size.get(h.id, 0) < h.capacity), None)
+                if house is None:
+                    raise ValidationError({"error": f"The houses have places for {sum(h.capacity for h in houses)} students and more are needed. Raise their capacity first."})
+                turn = (houses.index(house) + 1) % len(houses)
+                size[house.id] = size.get(house.id, 0) + 1
                 distribution[house.id].append(student.id)
 
             total = 0
@@ -956,9 +995,7 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        students_qs = Student.objects.filter(id__in=valid_ids, school_id=request.user.school_id)
-
-        updated = students_qs.update(student_group=group)
+        updated = self._put(group, valid_ids)
         return Response(
             {
                 "success": True,
@@ -968,15 +1005,23 @@ class StudentGroupViewSet(TenantScopedModelViewSet):
             status=status.HTTP_200_OK,
         )
 
-class GuardianViewSet(TenantScopedModelViewSet):
+class GuardianViewSet(KeepsRecords, TenantScopedModelViewSet):
     model = Guardian
     serializer_class = GuardianSerializer
     pagination_class = ApiPageNumberPagination
     permission_codes = {"*": "student_info.add_student.view"}
 
-class StudentViewSet(TenantScopedModelViewSet):
+    def perform_update(self, serializer):
+        old_email = serializer.instance.email
+        guardian = serializer.save()
+        sync_login_email(guardian, old_email)
+
+
+class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
     model = Student
     serializer_class = StudentSerializer
+    _student_creds = None
+    _enrollment_credentials = {}
     pagination_class = ApiPageNumberPagination
     permission_codes = {
         # NOTE: perform_create is overridden below to auto-create a User login
@@ -986,6 +1031,7 @@ class StudentViewSet(TenantScopedModelViewSet):
         "create": "student_info.add_student.view",
         "update": "student_info.add_student.view",
         "partial_update": "student_info.add_student.view",
+        "share_parent_dashboard": "student_info.add_student.view",
         "check_admission_no": "student_info.add_student.view",
         "next_admission_no": "student_info.add_student.view",
         "upload_photo": "student_info.add_student.view",
@@ -995,12 +1041,12 @@ class StudentViewSet(TenantScopedModelViewSet):
         "set_status": "student_info.add_student.view",
         "restore": "student_info.delete_student_record.view",
         "permanent_delete": "student_info.delete_student_record.view",
-        "promote": "student_info.student_promote.view",
         "auto_assign_classes": "student_info.student_list.view",
         "next_roll_no": "student_info.add_student.view",
         "sections_summary": "student_info.add_student.view",
         "export_xlsx": "student_info.student_export.view",
         "bulk_import": "student_info.add_student.view",
+        "bulk_import_template": "student_info.add_student.view",
         # Any action not named above needs at least the student list permission.
         "*": "student_info.student_list.view",
     }
@@ -1065,6 +1111,7 @@ class StudentViewSet(TenantScopedModelViewSet):
 
             student.user = user
             student.save(update_fields=["user"])
+            UserRole.objects.get_or_create(user=user, role=portal_role(student_school, "student"))
             self._student_creds = {"username": username, "password": default_password}
             from apps.communication import events
             events.login_created(student_school, user, created_by=self.request.user)
@@ -1077,89 +1124,26 @@ class StudentViewSet(TenantScopedModelViewSet):
                 exc_info=True,
             )
 
-    def _auto_create_guardian_user(self, student):
-        """Create a User account for the student's guardian and link guardian.user to it.
-
-        Username = Guardian 1's phone number.
-        Password = phone number (must_change_password=True forces change on first login).
-        If the phone already has an account, re-use it and add the Parent role.
-        Failures never roll back the student record.
-        Credentials are stored on self._guardian_creds for inclusion in the API response.
-        """
-        guardian = getattr(student, "guardian", None)
-        self._guardian_creds = None
-        if guardian is None:
-            return
-        if guardian.user_id:
-            return  # Already has a login account
-
-        phone = (guardian.phone or "").strip()
-        if not phone:
-            return
-
-        User = get_user_model()
+    def _give_logins(self, student, *, enrolled):
+        """After the student is saved. A failure here never loses the student record."""
+        if settings.STUDENT_LOGINS_ENABLED and enrolled and not student.user_id:
+            self._auto_create_student_user(student)
+        parent = None
         try:
-            from apps.access_control.models import Role, UserRole
-
-            # Re-use the account if the phone is already registered.
-            # Only inside this school: the same phone may belong to a parent of another school.
-            username = phone
-            user = User.objects.filter(username=phone, school=student.school).first()
-            if user is None and User.objects.filter(username=phone).exists():
-                username = f"{phone}-{student.school.subdomain or student.school.code}".lower()
-                user = User.objects.filter(username=username, school=student.school).first()
-            if user is not None and hasattr(user, "guardian_profile"):
-                self._login_notes.append(
-                    "This phone number already has a parent login under another guardian record. "
-                    "Choose that existing guardian for this student, so the parent sees both children."
-                )
-                return
-            if user is None:
-                guardian_email = (guardian.email or "").strip()
-                if guardian_email and User.objects.filter(email__iexact=guardian_email).exists():
-                    guardian_email = ""
-                user = User(
-                    username=username,
-                    first_name=(guardian.full_name or "").split()[0] if guardian.full_name else "",
-                    last_name=" ".join((guardian.full_name or "").split()[1:]),
-                    email=guardian_email,
-                    school=student.school,
-                    must_change_password=True,
-                )
-                # Initial password = phone number itself (shown to admin after enrollment)
-                user.set_password(phone)
-                with transaction.atomic():
-                    user.save()
-                self._guardian_creds = {"username": username, "password": phone}
-                from apps.communication import events
-                events.login_created(student.school, user, created_by=self.request.user)
-
-            # Link guardian → user
-            guardian.user = user
-            guardian.save(update_fields=["user"])
-
-            # Assign the school's "Parent" role (portal_type='parent') if it exists.
-            parent_role = (
-                Role.objects.filter(
-                    school=student.school,
-                    portal_type="parent",
-                ).first()
-                or Role.objects.filter(
-                    school=student.school,
-                    name__icontains="parent",
-                ).first()
-            )
-            if parent_role:
-                UserRole.objects.get_or_create(user=user, role=parent_role)
-
+            with transaction.atomic():
+                parent = give_parent_login(student, self._login_notes)
         except Exception:
             self._login_notes.append("The parent login could not be created. Please create it from Login Permission.")
-            logger.warning(
-                "Auto-create guardian user failed for student admission_no=%s; "
-                "student saved without guardian login account.",
-                student.admission_no,
-                exc_info=True,
-            )
+            logger.warning("Parent login failed for student %s", student.admission_no, exc_info=True)
+        if not enrolled and not parent:
+            return  # an ordinary edit
+        self._enrollment_credentials = {
+            key: value for key, value in (("student", self._student_creds), ("parent", parent), ("notes", self._login_notes)) if value
+        }
+        user = student.guardian.user if student.guardian_id else None
+        if user:  # the form asks staff whether to email the dashboard to the parent
+            self._enrollment_credentials["share"] = {
+                "parent_name": student.guardian.full_name, "username": user.username, "email": user.email, "problem": share_problem(user)}
 
     def perform_create(self, serializer):
         school = self.request.user.school
@@ -1170,16 +1154,19 @@ class StudentViewSet(TenantScopedModelViewSet):
         # failed enrollment never leaves orphan guardian records behind.
         with transaction.atomic():
             student = serializer.save(school=school) if school else serializer.save()
-        self._auto_create_student_user(student)
-        self._auto_create_guardian_user(student)
-        # Aggregate credentials for the create() response
-        self._enrollment_credentials = {}
-        if getattr(self, "_student_creds", None):
-            self._enrollment_credentials["student"] = self._student_creds
-        if getattr(self, "_guardian_creds", None):
-            self._enrollment_credentials["parent"] = self._guardian_creds
-        if self._login_notes:
-            self._enrollment_credentials["notes"] = self._login_notes
+        # A draft (saved while documents are uploaded) gets its logins when the enrolment is finished.
+        if student.status == "active" and not self._is_draft():
+            self._give_logins(student, enrolled=True)
+
+    def perform_update(self, serializer):
+        student = serializer.save()
+        self._login_notes = []
+        if student.status == "active" and not self._is_draft():
+            # "is_draft": false is only sent when a draft becomes a real enrolment.
+            self._give_logins(student, enrolled="is_draft" in self.request.data)
+
+    def _is_draft(self):
+        return str(self.request.data.get("is_draft", "")).strip().lower() in {"1", "true", "yes"}
 
     def get_serializer_class(self):
         if getattr(self, "action", None) == "list":
@@ -1214,8 +1201,15 @@ class StudentViewSet(TenantScopedModelViewSet):
                 "is_disabled",
                 "is_active",
                 "is_deleted",
+                "documents_due",
+                "imported_at",
+                "photo",
+                "is_pwd",
+                "allergies",
+                "current_medications",
                 "created_at",
             )
+            qs = with_missing(qs)
         else:
             qs = Student.objects.select_related(
                 "school",
@@ -1228,8 +1222,8 @@ class StudentViewSet(TenantScopedModelViewSet):
                 "admission_inquiry",
             )
 
-        if action in {"retrieve", "create", "update", "partial_update"}:
-            qs = qs.prefetch_related("documents")
+        if action in {"retrieve", "overview", "create", "update", "partial_update"}:
+            qs = with_missing(qs.prefetch_related("documents"))
 
         search = (self.request.query_params.get("search") or "").strip()
         class_id = self.request.query_params.get("class") or self.request.query_params.get("current_class")
@@ -1287,11 +1281,14 @@ class StudentViewSet(TenantScopedModelViewSet):
             qs = qs.filter(is_active=True)
         elif is_active_param in {"0", "false", "no"}:
             qs = qs.filter(is_active=False)
+        if (self.request.query_params.get("is_disabled") or "").strip().lower() in {"1", "true", "yes"}:
+            qs = qs.filter(is_disabled=True)
+        if action in {"list", "export_xlsx"}:
+            qs = self._narrowed(qs)
         if search:
             parts = search.strip().split()
             q = (
-                Q(first_name__icontains=search)
-                | Q(last_name__icontains=search)
+                full_name_q(search)
                 | Q(admission_no__icontains=search)
                 | Q(roll_no__icontains=search)
             )
@@ -1427,87 +1424,6 @@ class StudentViewSet(TenantScopedModelViewSet):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    def _normalize_import_row(self, raw_row):
-        key_aliases = {
-            "admission no": "admission_no",
-            "admission_no": "admission_no",
-            "admission number": "admission_no",
-            "admission_number": "admission_no",
-            "roll no": "roll_no",
-            "roll_no": "roll_no",
-            "roll number": "roll_no",
-            "roll_number": "roll_no",
-            "first name": "first_name",
-            "first_name": "first_name",
-            "last name": "last_name",
-            "last_name": "last_name",
-            "dob": "date_of_birth",
-            "date of birth": "date_of_birth",
-            "date_of_birth": "date_of_birth",
-            "academic year": "academic_year",
-            "academic_year": "academic_year",
-            "class": "current_class",
-            "current class": "current_class",
-            "current_class": "current_class",
-            "section": "current_section",
-            "current section": "current_section",
-            "current_section": "current_section",
-            "custom gender": "custom_gender",
-            "custom_gender": "custom_gender",
-            "blood group": "blood_group",
-            "blood_group": "blood_group",
-            "address": "address_line",
-            "address line": "address_line",
-            "address_line": "address_line",
-            "pin": "pincode",
-            "zip": "pincode",
-            "postal code": "pincode",
-            "postal_code": "pincode",
-            "student category": "category",
-            "student_category": "category",
-        }
-
-        cleaned = {}
-        for key, value in (raw_row or {}).items():
-            key_text = str(key or "").strip()
-            if not key_text:
-                continue
-            normalized_key = key_aliases.get(key_text.lower(), key_text.replace(" ", "_").lower())
-
-            value_text = "" if value is None else str(value).strip()
-            if value_text == "":
-                cleaned[normalized_key] = ""
-                continue
-
-            if normalized_key == "date_of_birth":
-                parsed = None
-                for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
-                    try:
-                        parsed = datetime.strptime(value_text, fmt).date().isoformat()
-                        break
-                    except ValueError:
-                        continue
-                cleaned[normalized_key] = parsed or value_text
-                continue
-
-            if normalized_key in {"academic_year", "current_class", "current_section", "category", "guardian"}:
-                cleaned[normalized_key] = int(value_text) if value_text.isdigit() else value_text
-                continue
-
-            if normalized_key in {"is_active", "is_disabled"}:
-                lowered = value_text.lower()
-                if lowered in {"true", "1", "yes", "y"}:
-                    cleaned[normalized_key] = True
-                elif lowered in {"false", "0", "no", "n"}:
-                    cleaned[normalized_key] = False
-                else:
-                    cleaned[normalized_key] = value_text
-                continue
-
-            cleaned[normalized_key] = value_text
-
-        return cleaned
-
     def _duplicate_warning(self, validated_data):
         first_name = (validated_data.get("first_name") or "").strip()
         last_name = (validated_data.get("last_name") or "").strip()
@@ -1552,7 +1468,9 @@ class StudentViewSet(TenantScopedModelViewSet):
     def _validate_with_model_form(self, data, instance=None, partial=False):
         form = StudentValidationModelForm(
             data=self._build_model_form_data(data),
-            instance=instance,
+            # A copy: checking a form writes the answers, and blanks for boxes that
+            # were not sent, onto its instance, which would then be saved.
+            instance=copy.copy(instance),
             partial=partial,
             user=self.request.user,
         )
@@ -1583,7 +1501,7 @@ class StudentViewSet(TenantScopedModelViewSet):
                 "message": "Student added successfully",
                 "warning": warning,
                 "data": serializer.data,
-                "credentials": getattr(self, "_enrollment_credentials", {}),
+                "credentials": self._enrollment_credentials,
             },
             status=status.HTTP_201_CREATED,
             headers=headers,
@@ -1612,6 +1530,7 @@ class StudentViewSet(TenantScopedModelViewSet):
                 "success": True,
                 "message": "Student updated successfully",
                 "data": serializer.data,
+                "credentials": self._enrollment_credentials,
             },
             status=status.HTTP_200_OK,
         )
@@ -1619,6 +1538,25 @@ class StudentViewSet(TenantScopedModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
         return self.update(request, *args, **kwargs)
+
+    @action(detail=True, methods=["post"], url_path="share-parent-dashboard")
+    def share_parent_dashboard(self, request, pk=None):
+        """Staff said yes after enrolling: email the parent how to sign in."""
+        student = self.get_object()
+        user = student.guardian.user if student.guardian_id else None
+        if user is None:
+            raise ValidationError({"detail": "This student has no parent login yet."})
+        try:
+            share_parent_dashboard(user, created_by=request.user)
+        except ValueError as problem:
+            raise ValidationError({"detail": str(problem)}) from problem
+        return Response({"success": True, "message": f"Sign-in details are on their way to {user.email}."})
+
+    @action(detail=True, methods=["get"], url_path="overview")
+    def overview(self, request, pk=None):
+        """Subjects, brothers and sisters, house and marks for the student's profile."""
+        with_marks = user_may(request, "examination.add_marks.view")
+        return Response(overview_of(self.get_object(), with_marks=with_marks))
 
     @action(detail=False, methods=["get"], url_path="summary", permission_classes=[permissions.IsAuthenticated])
     def summary(self, request):
@@ -1629,7 +1567,6 @@ class StudentViewSet(TenantScopedModelViewSet):
         KPI card reflects an absolute number (not limited by the currently
         selected status pill).
         """
-        from datetime import timedelta
         from django.utils import timezone
 
         user = request.user
@@ -1647,6 +1584,7 @@ class StudentViewSet(TenantScopedModelViewSet):
                         "new_count": 0,
                         "new_last_7_days_count": 0,
                         "docs_pending_count": 0,
+                        "imported_files_count": 0,
                     },
                 },
                 status=status.HTTP_200_OK,
@@ -1666,20 +1604,24 @@ class StudentViewSet(TenantScopedModelViewSet):
             qs = qs.filter(academic_year_id=int(academic_year_id))
         if search and re.fullmatch(r"[A-Za-z0-9 _\-./]+", search):
             qs = qs.filter(
-                Q(first_name__icontains=search)
-                | Q(last_name__icontains=search)
+                full_name_q(search)
                 | Q(admission_no__icontains=search)
                 | Q(roll_no__icontains=search)
             )
 
+        left = qs.filter(is_deleted=False, is_disabled=True).count()
+        qs = qs.filter(Q(is_deleted=True) | Q(is_disabled=False))  # those who left are on the Leaving school page
         total = qs.count()
         archived = qs.filter(is_deleted=True).count()
         live = qs.filter(is_deleted=False)
         active = live.filter(is_active=True, is_disabled=False).count()
         inactive = live.filter(is_active=False).count()
-        docs_pending = live.filter(is_disabled=True).count()
+        pending = docs_pending(live).count()
+        imported_files = files_pending(live).count()
         cutoff = timezone.now() - timedelta(days=30)
         new_count = live.filter(created_at__gte=cutoff).count()
+        month_start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        new_this_month = live.filter(created_at__gte=month_start).count()
         # "Total enrolled" card hint: students added in the last 7 days.
         new_last_7_days = live.filter(created_at__gte=timezone.now() - timedelta(days=7)).count()
 
@@ -1693,8 +1635,11 @@ class StudentViewSet(TenantScopedModelViewSet):
                     "inactive_count": inactive,
                     "archived_count": archived,
                     "new_count": new_count,
+                    "new_this_month_count": new_this_month,
                     "new_last_7_days_count": new_last_7_days,
-                    "docs_pending_count": docs_pending,
+                    "docs_pending_count": pending,
+                    "imported_files_count": imported_files,
+                    "left_count": left,
                 },
             },
             status=status.HTTP_200_OK,
@@ -1702,132 +1647,68 @@ class StudentViewSet(TenantScopedModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="export-xlsx")
     def export_xlsx(self, request):
-        """Export students as an Excel (.xlsx) file using openpyxl.
+        """The students of the list's filters (or ?ids=1,2,3) as Excel, or CSV with ?type=csv.
 
-        Uses the same filter params as the list view (search, is_active,
-        include_deleted, deleted_only, current_class, current_section).
-        Optional ?ids=1,2,3 restricts export to those specific student IDs.
+        The headings are those of the bulk import, so an exported list can be filled in and used again.
         """
-        import io
-        from datetime import datetime
+        students = self.get_queryset().select_related("academic_year", "category", "guardian", "current_class", "current_section")
+        ids = [int(x) for x in request.query_params.get("ids", "").split(",") if x.strip().isdigit()]
+        if ids:
+            students = students.filter(id__in=ids)
+        students = with_missing(students)
+        rows = []
+        for student in students.iterator(chunk_size=500):
+            guardian = student.guardian
+            row = {column.key: getattr(student, column.key, "") or "" for column in self.import_columns}
+            row.update({key: getattr(guardian, name, "") or "" for key, name in GUARDIAN.items()})
+            owed = missing_of(student) if student.status == "active" and not student.is_deleted else []
+            row.update(
+                gender=student.get_gender_display(), academic_year=str(getattr(student.academic_year, "name", "")),
+                current_class=getattr(student.current_class, "name", ""), current_section=getattr(student.current_section, "name", ""),
+                category=getattr(student.category, "name", ""), has_photo="Yes" if student.photo else "No", imported_at=student.imported_at,
+                status="Archived" if student.is_deleted else student.get_status_display(),
+                owed=", ".join(item["label"] if isinstance(item, dict) else str(item) for item in owed),
+            )
+            rows.append(row)
+        columns = [(column.label, column.key) for column in self.import_columns] + [("Status", "status"), ("Documents Pending", "owed"), ("Photo", "has_photo"), ("Imported On", "imported_at")]
+        kind = "csv" if request.query_params.get("type") == "csv" else "excel"
+        return build_export_response(kind, rows, columns, f"students-{timezone.localdate():%Y%m%d}", "Students")
 
-        import openpyxl
-        from openpyxl.styles import Alignment, Font, PatternFill
-        from django.http import HttpResponse
+    def _narrowed(self, students):
+        """The pills of the student list, so that an export holds the same students as the screen."""
+        wanted = self.request.query_params
+        if wanted.get("docs_pending") in {"1", "true"}:
+            students = docs_pending(students)
+        if wanted.get("imported") == "files":
+            students = files_pending(students)
+        elif wanted.get("imported") == "all":
+            students = students.filter(imported_at__isnull=False)
+        if wanted.get("new_days", "").isdigit():
+            students = students.filter(created_at__gte=timezone.now() - timedelta(days=min(int(wanted["new_days"]), 3650)))
+        if wanted.get("left") == "no":
+            students = students.filter(is_disabled=False)
+        special = wanted.get("special")
+        if special == "special":
+            students = students.filter(is_pwd=True)
+        elif special == "allergy":
+            students = students.exclude(allergies=[])
+        elif special == "meds":
+            students = students.exclude(current_medications="")
+        return students
 
-        qs = self.get_queryset().select_related("current_class", "current_section", "guardian")
-
-        # Optional specific-IDs filter
-        ids_param = request.query_params.get("ids", "").strip()
-        if ids_param:
-            id_list = [int(x) for x in ids_param.split(",") if x.strip().isdigit()]
-            if id_list:
-                qs = qs.filter(id__in=id_list)
-
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Students"
-
-        headers = ["Admission No", "Student", "Class", "Section", "Guardian", "Phone", "DOB", "Status"]
-
-        # Header style
-        header_fill = PatternFill(start_color="5B4FCF", end_color="5B4FCF", fill_type="solid")
-        header_font = Font(color="FFFFFF", bold=True, size=11)
-        header_align = Alignment(horizontal="center", vertical="center")
-
-        for col_idx, header in enumerate(headers, start=1):
-            cell = ws.cell(row=1, column=col_idx, value=header)
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = header_align
-
-        # Column widths
-        col_widths = [15, 25, 12, 12, 22, 14, 12, 12]
-        for col_idx, width in enumerate(col_widths, start=1):
-            ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = width
-
-        row_align = Alignment(vertical="center")
-        for row_idx, student in enumerate(qs.iterator(chunk_size=500), start=2):
-            full_name = f"{student.first_name or ''} {student.last_name or ''}".strip() or "-"
-            cls = student.current_class.name if student.current_class else "-"
-            sec = student.current_section.name if student.current_section else "-"
-            guardian = student.guardian.full_name if student.guardian else "-"
-            phone = student.phone or "-"
-            dob = student.date_of_birth.strftime("%d/%m/%Y") if student.date_of_birth else "-"
-            if student.is_deleted or getattr(student, "status", None) == "deleted":
-                status_label = "Archived"
-            elif student.is_active:
-                status_label = "Docs pending" if student.is_disabled else "Active"
-            else:
-                status_label = "Inactive"
-
-            row_data = [student.admission_no or "-", full_name, cls, sec, guardian, phone, dob, status_label]
-            for col_idx, value in enumerate(row_data, start=1):
-                cell = ws.cell(row=row_idx, column=col_idx, value=value)
-                cell.alignment = row_align
-
-        # Freeze header row
-        ws.freeze_panes = "A2"
-
-        output = io.BytesIO()
-        wb.save(output)
-        output.seek(0)
-
-        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        filename = f"students-export-{timestamp}.xlsx"
-        response = HttpResponse(
-            output.getvalue(),
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
-        return response
+    def free_admission_no(self):
+        """The next ``ADM<YYYY><NNN>`` of this school. Numbers in another style are left out of the count."""
+        prefix = f"ADM{timezone.localdate().year}"
+        # Deleted students keep their number: the school + number rule covers them too.
+        taken = Student.objects.filter(
+            school_id=self.request.user.school_id, admission_no__startswith=prefix).values_list("admission_no", flat=True)
+        last = max((int(no[len(prefix):]) for no in taken if no[len(prefix):].isdigit()), default=0)
+        return f"{prefix}{last + 1:03d}"
 
     @action(detail=False, methods=["get"], url_path="next-admission-no")
     def next_admission_no(self, request):
-        """Suggest the next admission number for the current school.
-
-        Format: ``ADM<YYYY><NNN>`` (10 chars total, e.g. ``ADM2026001``).
-        Strategy:
-          * Filter existing admission_no values matching the current year's
-            ``ADM<YYYY>`` prefix and find the maximum 3-digit suffix.
-          * Junky/legacy values that don't match the prefix are ignored, so a
-            stray ``2222222222`` row no longer poisons the next number.
-          * If no matching row exists yet for this year, start at ``001``.
-        """
-        from datetime import date
-
-        year = date.today().year
-        prefix = f"ADM{year}"
-        # Scan ALL rows for this school (including soft-deleted) — the
-        # school+admission_no uniqueness constraint doesn't exempt soft-deleted
-        # students, so a suggestion that ignores them can collide on save.
-        qs = Student.objects.filter(
-            school_id=request.user.school_id, admission_no__startswith=prefix
-        ).values_list("admission_no", flat=True)
-        max_num = 0
-        for value in qs:
-            if not value:
-                continue
-            text = str(value).strip()
-            suffix = text[len(prefix):]
-            if not suffix.isdigit():
-                continue
-            try:
-                num = int(suffix)
-            except (TypeError, ValueError):
-                continue
-            if num > max_num:
-                max_num = num
-
-        next_num = max_num + 1
-        # Pad to at least 3 digits; widen automatically once sequence passes 999
-        # so we never have to truncate (truncation corrupts the prefix).
-        padding = max(3, len(str(next_num)))
-        admission_no = f"{prefix}{str(next_num).zfill(padding)}"
-        return Response(
-            {"success": True, "admission_no": admission_no},
-            status=status.HTTP_200_OK,
-        )
+        """Suggest the next admission number for the current school."""
+        return Response({"success": True, "admission_no": self.free_admission_no()})
 
     @action(detail=False, methods=["get"], url_path="check-admission-no")
     def check_admission_no(self, request):
@@ -2065,112 +1946,6 @@ class StudentViewSet(TenantScopedModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
-    @action(detail=False, methods=["post"], url_path="promote")
-    def promote(self, request):
-        serializer = StudentPromoteRequestSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        school_id = request.user.school_id
-        if not school_id:
-            raise ValidationError("User school context is required.")
-
-        target_class_id = data["to_class"]
-        target_section_id = data.get("to_section")
-        target_year_id = data.get("to_academic_year")
-
-        from apps.core.models import AcademicYear, Class, Section
-
-        # Validate target class/section/year belongs to same school for tenant safety
-        class_qs = Class.objects.filter(id=target_class_id, school_id=school_id)
-        target_class = class_qs.first()
-        if not target_class:
-            raise ValidationError("Target class not found in your school.")
-
-        if target_section_id:
-            section_qs = Section.objects.filter(id=target_section_id, school_class_id=target_class_id)
-            if not section_qs.exists():
-                raise ValidationError("Target section not found under target class.")
-
-        if target_year_id:
-            year_qs = AcademicYear.objects.filter(id=target_year_id, school_id=school_id)
-            if not year_qs.exists():
-                raise ValidationError("Target academic year not found in your school.")
-
-        students_qs = Student.objects.filter(id__in=data["student_ids"], school_id=school_id)
-        students = list(students_qs)
-
-        if not students:
-            raise ValidationError("No students found for promotion.")
-
-        # Track promoted count and errors for partial success
-        promoted_count = 0
-        failed_count = 0
-        errors_list = []
-
-        # Process each student individually to support partial success
-        for st in students:
-            try:
-                # Validate: prevent promoting to same class
-                if st.current_class_id == target_class_id:
-                    failed_count += 1
-                    errors_list.append({
-                        "student_id": st.id,
-                        "admission_no": st.admission_no,
-                        "error": f"Cannot promote to the same class ({target_class.name})"
-                    })
-                    continue
-
-                # Create promotion history
-                StudentPromotionHistory.objects.create(
-                    student=st,
-                    from_class=st.current_class,
-                    from_section=st.current_section,
-                    to_class_id=target_class_id,
-                    to_section_id=target_section_id,
-                    to_academic_year_id=target_year_id,
-                    note=data.get("note", ""),
-                    promoted_by=request.user,
-                )
-
-                # Update student's current class and section
-                st.current_class_id = target_class_id
-                st.current_section_id = target_section_id
-                st.save(update_fields=["current_class", "current_section", "updated_at"])
-                promoted_count += 1
-
-            except Exception as e:
-                failed_count += 1
-                errors_list.append({
-                    "student_id": st.id,
-                    "admission_no": st.admission_no,
-                    "error": str(e)
-                })
-                continue
-
-        # Return comprehensive response
-        response_data = {
-            "promoted": promoted_count,
-            "failed": failed_count,
-            "total": promoted_count + failed_count,
-            "success": failed_count == 0
-        }
-
-        if errors_list:
-            # Limit errors to first 50 for response
-            response_data["errors"] = errors_list[:50]
-
-        # Determine status code based on promotion success
-        if promoted_count == 0:
-            # Complete failure
-            return Response(response_data, status=status.HTTP_400_BAD_REQUEST)
-        elif failed_count > 0:
-            # Partial success
-            return Response(response_data, status=status.HTTP_200_OK)
-        else:
-            # Complete success
-            return Response(response_data, status=status.HTTP_200_OK)
-
     @action(detail=False, methods=["post"], url_path="auto-assign-classes")
     def auto_assign_classes(self, request):
         """
@@ -2193,7 +1968,7 @@ class StudentViewSet(TenantScopedModelViewSet):
 
         unassigned_qs = Student.objects.filter(
             is_deleted=False,
-            **self.school_filter(request),
+            school_id=school_id,
         ).filter(
             db_models.Q(current_class__isnull=True) | db_models.Q(current_section__isnull=True)
         )
@@ -2204,7 +1979,7 @@ class StudentViewSet(TenantScopedModelViewSet):
 
         # Load classes with their first section, ordered correctly
         cls_qs = (
-            Class.objects.filter(**self.school_filter(request))
+            Class.objects.filter(school_id=school_id)
             .prefetch_related("sections")
             .order_by("numeric_order", "name")
         )
@@ -2395,6 +2170,9 @@ class StudentViewSet(TenantScopedModelViewSet):
                 {"success": False, "message": "A reason is required to deactivate a student.", "field_errors": {"reason": "Reason is required."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if next_active and student.is_disabled:  # had left the school: the logins switched off then work again
+            come_back(student, request)
+            return Response({"success": True, "message": "Student activated"})
         student.is_active = next_active
         student.is_disabled = False
         student.status = "active" if next_active else "inactive"
@@ -2810,59 +2588,6 @@ class StudentViewSet(TenantScopedModelViewSet):
             "students": students_out,
         }, status=status.HTTP_200_OK)
 
-    @action(detail=False, methods=["post"], url_path="bulk-import")
-    def bulk_import(self, request):
-        upload = request.FILES.get("file")
-        if not upload:
-            return self._validation_response({"file": ["Please upload a file"]})
-
-        filename = (upload.name or "").lower()
-        if not filename.endswith((".csv", ".xlsx")):
-            return self._validation_response({"file": ["Only CSV or XLSX files are supported"]})
-
-        rows = []
-        if filename.endswith(".csv"):
-            decoded = upload.read().decode("utf-8", errors="ignore")
-            reader = csv.DictReader(io.StringIO(decoded))
-            rows = list(reader)
-        else:
-            try:
-                from openpyxl import load_workbook
-            except Exception:
-                return self._validation_response({"file": ["XLSX import requires openpyxl installation"]})
-            workbook = load_workbook(upload, read_only=True)
-            worksheet = workbook.active
-            header = [str(cell.value or "").strip() for cell in next(worksheet.iter_rows(min_row=1, max_row=1))]
-            for data_row in worksheet.iter_rows(min_row=2, values_only=True):
-                rows.append({header[index]: value for index, value in enumerate(data_row)})
-
-        created = 0
-        errors = []
-        for index, row in enumerate(rows, start=2):
-            normalized_row = self._normalize_import_row(row)
-            if not any(str(value or "").strip() for value in normalized_row.values()):
-                continue
-
-            serializer = self.get_serializer(data=normalized_row)
-            if serializer.is_valid():
-                try:
-                    self.perform_create(serializer)
-                    created += 1
-                except IntegrityError:
-                    errors.append({"row": index, "field_errors": {"admission_no": "Admission number already exists"}})
-            else:
-                errors.append({"row": index, "field_errors": self._normalize_field_errors(serializer.errors)})
-
-        return Response(
-            {
-                "success": len(errors) == 0,
-                "message": "Bulk import completed",
-                "created": created,
-                "failed": len(errors),
-                "errors": errors,
-            },
-            status=status.HTTP_200_OK,
-        )
 
 class StudentDocumentViewSet(TenantScopedModelViewSet):
     serializer_class = StudentDocumentSerializer
@@ -2872,9 +2597,20 @@ class StudentDocumentViewSet(TenantScopedModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = StudentDocument.objects.select_related("student__school")
+        if student := self.request.query_params.get("student"):
+            qs = qs.filter(student_id=student) if student.isdigit() else qs.none()
+        if document_type := self.request.query_params.get("document_type"):
+            qs = qs.filter(document_type=document_type)
         if user.school_id:
             return qs.filter(student__school_id=user.school_id)
         return qs.none()
+
+    def perform_destroy(self, instance):
+        """A removed paper is a child's personal data: the file goes with the record."""
+        stored = instance.file
+        instance.delete()
+        if stored:
+            transaction.on_commit(lambda: stored.storage.delete(stored.name))
 
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def upload_document(self, request):
@@ -2883,7 +2619,8 @@ class StudentDocumentViewSet(TenantScopedModelViewSet):
         
         Expects:
         - student_id (required): Student ID (database ID or UUID)
-        - document_type (required): Document type (birth_certificate, aadhaar_card, medical_information)
+        - document_type (required): one of StudentDocument.DOCUMENT_TYPES
+        - title: the document's name; required for "marksheet" and "other"
         - file (required): File to upload
         """
         try:
@@ -2950,38 +2687,37 @@ class StudentDocumentViewSet(TenantScopedModelViewSet):
                 logger.warning(f"Permission denied: user school {request.user.school_id} != student school {student.school_id}")
                 raise PermissionDenied("You don't have permission to upload documents for this student.")
             
-            # Validate file type
-            allowed_extensions = [".pdf", ".jpg", ".jpeg", ".png"]
-            file_name_lower = file_obj.name.lower()
-            if not any(file_name_lower.endswith(ext) for ext in allowed_extensions):
-                return Response(
-                    {"error": "Only PDF, JPG, JPEG, and PNG files are allowed."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Validate file size (5MB)
-            if file_obj.size > 5242880:
-                return Response(
-                    {"error": "File size must be less than 5MB."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
+            if document_type not in dict(StudentDocument.DOCUMENT_TYPES):
+                return Response({"error": "Unknown document type."}, status=status.HTTP_400_BAD_REQUEST)
+            title = str(request.data.get("title") or "").strip()[:150]
+            if document_type in {"marksheet", "other"} and not title:
+                return Response({"error": "Please give the document a name."}, status=status.HTTP_400_BAD_REQUEST)
+            if problem := upload_problem(file_obj):
+                return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
+
             # Create document record
+            replaced = []
+            if document_type not in {"marksheet", "other", "consent_form"}:  # one copy of each: a new one replaces the old
+                replaced = list(StudentDocument.objects.filter(student=student, document_type=document_type))
             document = StudentDocument.objects.create(
                 student=student,
                 school=student.school,
                 document_type=document_type,
-                title=document_type.replace("_", " ").title(),
+                title=title or document_type.replace("_", " ").title(),
                 file=file_obj,
                 original_name=file_obj.name,
                 file_size=file_obj.size,
                 uploaded_by=request.user,
             )
-            
+            for old in replaced:
+                self.perform_destroy(old)
+
             # Serialize and return
             serializer = self.get_serializer(document)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         
+        except APIException:
+            raise
         except Exception as e:
             logger.error(f"Document upload error: {str(e)}", exc_info=True)
             return Response(
@@ -3008,7 +2744,11 @@ class StudentTransferHistoryViewSet(TenantScopedModelViewSet):
 class PromotionBatchViewSet(TenantScopedModelViewSet):
     serializer_class = PromotionBatchSerializer
     model = PromotionBatch
+    http_method_names = ["get", "post", "head", "options"]  # changed only through the steps below
     permission_codes = {"*": "student_info.student_promote.view"}
+
+    def create(self, request, *args, **kwargs):
+        raise MethodNotAllowed("POST")
 
     def get_queryset(self):
         from django.db.models import Prefetch
@@ -3053,44 +2793,6 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
             return forwarded.split(",")[0].strip()
         return request.META.get("REMOTE_ADDR", "")
 
-    def _initialize_records(self, batch: PromotionBatch):
-        from apps.core.models import Class
-
-        if batch.records.exists():
-            self._recompute_counts(batch)
-            return
-
-        classes = list(Class.objects.filter(school_id=batch.school_id).order_by("numeric_order", "id"))
-        next_map = {}
-        for idx, row in enumerate(classes):
-            next_map[row.id] = classes[idx + 1].id if idx + 1 < len(classes) else None
-
-        students = Student.objects.filter(
-            school_id=batch.school_id,
-            academic_year_id=batch.academic_year_id,
-            is_active=True,
-            is_deleted=False,
-        ).select_related("current_class", "current_section")
-
-        to_create = []
-        for student in students:
-            to_create.append(
-                PromotionRecord(
-                    batch=batch,
-                    student=student,
-                    from_class=student.current_class,
-                    from_section=student.current_section,
-                    to_class_id=next_map.get(student.current_class_id),
-                    status=PromotionRecord.STATUS_PENDING,
-                )
-            )
-
-        PromotionRecord.objects.bulk_create(to_create, ignore_conflicts=True)
-        if to_create:
-            batch.status = PromotionBatch.STATUS_IN_PROGRESS
-            batch.save(update_fields=["status"])
-        self._recompute_counts(batch)
-
     @action(detail=False, methods=["post"], url_path="create-or-get")
     def create_or_get(self, request):
         serializer = PromotionBatchCreateSerializer(data=request.data, context={"request": request})
@@ -3111,11 +2813,12 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
             },
         )
 
-        if not created and batch.status == PromotionBatch.STATUS_DRAFT and batch.target_year_id != target.id:
+        if not created and batch.status in promotion.OPEN and batch.target_year_id != target.id:
             batch.target_year = target
             batch.save(update_fields=["target_year"])
 
-        self._initialize_records(batch)
+        promotion.refresh(batch)
+        self._recompute_counts(batch)
         # CHANGED (perf): re-fetch through prefetched queryset so nested record
         # serialization doesn't trigger N+1 queries on student/class/section.
         batch = self.get_queryset().get(pk=batch.pk)
@@ -3143,6 +2846,7 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
         from apps.core.models import Class, Section, Subject
 
         batch = self.get_object()
+        promotion.must_be_open(batch)
         serializer = PromotionRecordUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -3204,6 +2908,7 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
     @action(detail=True, methods=["post"], url_path="bulk-update")
     def bulk_update(self, request, pk=None):
         batch = self.get_object()
+        promotion.must_be_open(batch)
         serializer = PromotionBulkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -3217,29 +2922,20 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
         else:
             records = records.filter(id__in=data["record_ids"])
 
-        now = timezone.now()
-        action_name = data["action"]
-        changed = 0
-        for record in records:
+        now, action_name = timezone.now(), data["action"]
+        by = {"decision_made_at": now, "decision_made_by": request.user, "last_modified_at": now, "last_modified_by": request.user}
+        ids = list(records.filter(to_class__isnull=False).values_list("id", flat=True) if action_name == "promote" else records.values_list("id", flat=True))
+        chosen = PromotionRecord.objects.filter(id__in=ids).order_by()
+        with transaction.atomic():
             if action_name == "promote":
-                if not record.to_class_id:
-                    continue
-                record.status = PromotionRecord.STATUS_PROMOTE
-                record.retention_reason = ""
+                chosen.update(status=PromotionRecord.STATUS_PROMOTE, retention_reason="", **by)
             elif action_name == "skip":
-                record.status = PromotionRecord.STATUS_NOT_PROMOTED
-                record.retention_reason = record.retention_reason or PromotionRecord.REASON_OTHER
+                chosen.filter(retention_reason="").update(retention_reason=PromotionRecord.REASON_OTHER)
+                chosen.update(status=PromotionRecord.STATUS_NOT_PROMOTED, **by)
             else:
-                record.status = PromotionRecord.STATUS_PENDING
-                record.retention_reason = ""
-                record.notes = ""
-                record.failed_subjects.clear()
-
-            record.decision_made_at = now
-            record.decision_made_by = request.user
-            record.last_modified_by = request.user
-            record.save()
-            changed += 1
+                PromotionRecord.failed_subjects.through.objects.filter(promotionrecord_id__in=ids).delete()
+                chosen.update(status=PromotionRecord.STATUS_PENDING, retention_reason="", notes="", **by)
+        changed = len(ids)
 
         PromotionAuditLog.objects.create(
             batch=batch,
@@ -3250,11 +2946,13 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
         )
 
         self._recompute_counts(batch)
-        return Response({"updated": changed, "batch": self.get_serializer(batch).data})
+        # read again: `batch` still holds the records as they were before the update
+        return Response({"updated": changed, "batch": self.get_serializer(self.get_queryset().get(pk=batch.pk)).data})
 
     @action(detail=True, methods=["post"], url_path="ai-recommendation")
     def ai_recommendation(self, request, pk=None):
         batch = self.get_object()
+        promotion.must_be_open(batch)
         serializer = PromotionAiRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -3370,54 +3068,26 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
     @action(detail=True, methods=["post"], url_path="confirm")
     def confirm(self, request, pk=None):
         batch = self.get_object()
-        if batch.status == PromotionBatch.STATUS_FINALIZED:
-            return Response({"error": "Finalized batch cannot be modified."}, status=status.HTTP_400_BAD_REQUEST)
-
-        promote_records = batch.records.filter(status=PromotionRecord.STATUS_PROMOTE).select_related(
-            "student",
-            "to_class",
-            "to_section",
-        )
-
-        promoted = 0
-        with transaction.atomic():
-            for record in promote_records:
-                if not record.to_class_id:
-                    continue
-
-                student = record.student
-                StudentPromotionHistory.objects.create(
-                    student=student,
-                    from_class=student.current_class,
-                    from_section=student.current_section,
-                    to_class=record.to_class,
-                    to_section=record.to_section,
-                    from_academic_year=batch.academic_year,
-                    to_academic_year=batch.target_year,
-                    note="Promoted from Promotion Batch",
-                    promoted_by=request.user,
-                )
-                student.current_class = record.to_class
-                student.current_section = record.to_section
-                student.academic_year = batch.target_year
-                student.save(update_fields=["current_class", "current_section", "academic_year", "updated_at"])
-                promoted += 1
-
-            batch.status = PromotionBatch.STATUS_CONFIRMED
-            batch.confirmed_at = timezone.now()
-            batch.confirmed_by = request.user
-            batch.save(update_fields=["status", "confirmed_at", "confirmed_by"])
-
+        done = promotion.confirm(batch, request.user)
+        batch.refresh_from_db()
+        said = [f"{done['promoted']} students moved up to {batch.target_year}."]
+        if done["repeat"]:
+            said.append(f"{done['repeat']} repeat their class.")
+        if done["new_rolls"]:
+            said.append(f"{done['new_rolls']} got a new roll number because theirs was taken.")
+        if done["waiting"]:
+            said.append(f"{done['waiting']} in the last class stay in {batch.academic_year} until they leave school.")
+        message = " ".join(said)
         PromotionAuditLog.objects.create(
             batch=batch,
             action="confirmed",
             performed_by=request.user,
-            details=f"Batch confirmed. Promoted {promoted} students.",
+            details=message,
             ip_address=self._get_client_ip(request),
         )
 
         self._recompute_counts(batch)
-        return Response({"message": f"Promotion batch confirmed. Promoted {promoted} students.", "batch": self.get_serializer(batch).data})
+        return Response({"message": message, "batch": self.get_serializer(self.get_queryset().get(pk=batch.pk)).data})
 
     @action(detail=True, methods=["post"], url_path="finalize")
     def finalize(self, request, pk=None):
@@ -3439,6 +3109,7 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
 class PromotionAuditLogViewSet(TenantScopedModelViewSet):
     serializer_class = PromotionAuditLogSerializer
     model = PromotionAuditLog
+    http_method_names = ["get", "head", "options"]  # an audit trail is never written by hand
     permission_codes = {"*": "student_info.student_promote.view"}
 
     def get_queryset(self):
@@ -3451,6 +3122,7 @@ class PromotionAuditLogViewSet(TenantScopedModelViewSet):
 class StudentPromotionHistoryViewSet(TenantScopedModelViewSet):
     serializer_class = StudentPromotionHistorySerializer
     model = StudentPromotionHistory
+    http_method_names = ["get", "head", "options"]  # written only when a year is promoted
     permission_codes = {"*": "student_info.student_promote.view"}
 
     def get_queryset(self):
@@ -3761,13 +3433,13 @@ class StudentSubjectAssignmentViewSet(TenantScopedModelViewSet):
             if not student:
                 return Response({"success": False, "message": "Student not found"}, status=status.HTTP_404_NOT_FOUND)
 
+            if not student.current_class_id or not student.current_section_id:
+                return Response({"success": False, "message": "Give this student a class and section first."}, status=status.HTTP_400_BAD_REQUEST)
+
             # Determine active academic year for this school
             school_id = student.school_id
             year_qs = AcademicYear.objects.filter(is_current=True, school_id=school_id)
             year = year_qs.first()
-            if not year:
-                # Fallback: any current academic year
-                year = AcademicYear.objects.filter(is_current=True).first()
             if not year:
                 # Last fallback: most recent year for this school
                 year = AcademicYear.objects.filter(school_id=school_id).order_by("-start_date").first()
@@ -3822,7 +3494,7 @@ class StudentSubjectAssignmentViewSet(TenantScopedModelViewSet):
                     is_optional=True,
                 ).delete()
 
-                if resolved and student.current_class and student.current_section:
+                if resolved:
                     # Exclude subjects already assigned as non-optional (unique constraint guard)
                     non_optional_ids = set(
                         StudentSubjectAssignment.objects.filter(
@@ -3885,8 +3557,7 @@ class StudentRecordAuditViewSet(TenantScopedModelViewSet):
             qs = qs.filter(student__current_section_id=section_id)
         if search:
             qs = qs.filter(
-                Q(student__first_name__icontains=search)
-                | Q(student__last_name__icontains=search)
+                full_name_q(search, "student__")
                 | Q(student__admission_no__icontains=search)
                 | Q(note__icontains=search)
             )

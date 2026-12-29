@@ -1,11 +1,13 @@
 import json
 import calendar
 from datetime import date, timedelta
+from django.core.files.storage import default_storage
 from django.core.validators import FileExtensionValidator
 import re
 from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 from apps.access_control.models import Role
+from apps.core.field_rules import MOBILE_ERROR, FieldRulesMixin, is_mobile
 from apps.core.models import AcademicYear, Class as SchoolClass, Section
 from apps.students.models import Student
 from rest_framework import serializers
@@ -46,15 +48,19 @@ def _is_gibberish_name(value: str) -> bool:
 
 
 def _is_gibberish_address(value: str) -> bool:
-    """Return True if the address looks like gibberish (3+ consecutive identical chars or 5+ consecutive consonants)."""
-    t = value.strip()
+    """True for keyboard mashing ("aaaa", "sdfghjk"). The same rule as `isGibberishAddress` on the page.
+
+    "Plot 1000", "III Floor" and "APSRTC Colony" are real: digits, Roman numbers and short names in capitals are left alone.
+    """
+    t = (value or "").strip()
     if len(t) < 4:
         return False
-    if re.search(r'(.)\1{2,}', t, re.IGNORECASE):
-        return True
-    if re.search(r'[bcdfghjklmnpqrstvwxyz]{5,}', t, re.IGNORECASE):
-        return True
-    return False
+    for word in re.split(r"[^A-Za-z]+", t):
+        if re.fullmatch(r"[IVX]+", word, re.IGNORECASE) or (len(word) <= 7 and word.isupper() and not re.fullmatch(r"(.)\1+", word)):
+            continue
+        if re.search(r"(.)\1{2,}", word, re.IGNORECASE) or re.search(r"[bcdfghjklmnpqrstvwxyz]{5,}", word, re.IGNORECASE):
+            return True
+    return bool(re.fullmatch(r"(.)\1+", re.sub(r"\s+", "", t)))
 
 
 def _is_gibberish_place_name(value: str) -> bool:
@@ -338,7 +344,18 @@ class StaffDocumentSerializer(serializers.ModelSerializer):
     Supports multiple file uploads with type categorization.
     """
     document_type_display = serializers.CharField(source="get_document_type_display", read_only=True)
-    
+    # The names the website reads. Without them an existing staff member's saved
+    # documents showed as missing and had to be uploaded again on every edit.
+    doc_type = serializers.CharField(source="document_type", read_only=True)
+    name = serializers.CharField(source="file_name", read_only=True)
+    status = serializers.ReadOnlyField(default="uploaded")
+    uploaded_at = serializers.DateTimeField(source="created_at", read_only=True)
+    file_url = serializers.SerializerMethodField()
+
+    def get_file_url(self, obj):
+        path = obj.file_path or ""
+        return path if path.startswith(("http://", "https://", "/")) else default_storage.url(path) if path else ""
+
     class Meta:
         model = StaffDocument
         fields = [
@@ -349,6 +366,11 @@ class StaffDocumentSerializer(serializers.ModelSerializer):
             "file_path",
             "file_name",
             "file_size",
+            "doc_type",
+            "name",
+            "status",
+            "uploaded_at",
+            "file_url",
             "created_at",
             "updated_at",
         ]
@@ -399,7 +421,9 @@ class StaffDocumentSerializer(serializers.ModelSerializer):
         return value.strip()
 
 
-class StaffSerializer(serializers.ModelSerializer):
+class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    mobile_fields = ("phone", "emergency_mobile", "bank_mobile_no")
+
     staff_photo = serializers.ImageField(
         required=False,
         allow_null=True,
@@ -535,6 +559,7 @@ class StaffSerializer(serializers.ModelSerializer):
             "join_date",
             "basic_salary",
             "status",
+            "imported_at",
             "created_at",
             "updated_at",
             "department_name",
@@ -564,7 +589,7 @@ class StaffSerializer(serializers.ModelSerializer):
             "permanent_pin",
             "permanent_country",
         ]
-        read_only_fields = ["id", "school", "created_at", "updated_at"]
+        read_only_fields = ["id", "school", "imported_at", "created_at", "updated_at"]
 
     @staticmethod
     def _normalize_other_documents(value):
@@ -900,6 +925,8 @@ class StaffSerializer(serializers.ModelSerializer):
                 return attrs.get(field_name)
             return getattr(self.instance, field_name, None)
 
+        # Copied now: the answers are written into custom_field further down.
+        saved_custom = dict(getattr(self.instance, "custom_field", None) or {})
         department = get_value("department")
         designation = get_value("designation")
         user = get_value("user")
@@ -930,6 +957,10 @@ class StaffSerializer(serializers.ModelSerializer):
         instagram_url = self._normalize_text_input(get_value("instagram_url"))
 
         required_errors = {}
+        # Asked for on the form; an edit may change these but not empty them.
+        for field in ("department", "designation"):
+            if self.instance and field in attrs and attrs[field] is None and getattr(self.instance, field) is not None:
+                required_errors[field] = f"{field.capitalize()} is required."
         if not staff_no:
             required_errors["staff_no"] = "Staff no is required."
         if role is None:
@@ -950,13 +981,17 @@ class StaffSerializer(serializers.ModelSerializer):
             required_errors["phone"] = "Mobile number is required."
         if not join_date:
             required_errors["join_date"] = "Joining date is required."
-        if not staff_photo:
+        # A spreadsheet cannot carry a photo or signature: they are added later, and until then other edits still work.
+        def is_owed(field, value):
+            return not value and not self.context.get("papers_later") and (self.instance is None or field in self.initial_data)
+
+        if is_owed("staff_photo", staff_photo):
             required_errors["staff_photo"] = "Staff photo is required."
         if not current_address:
             required_errors["current_address"] = "Current address is required."
         if not permanent_address:
             required_errors["permanent_address"] = "Permanent address is required."
-        if not other_document_values:
+        if is_owed("other_document", other_document_values):
             required_errors["other_document"] = "Signature upload is required."
         if not bank_account_name:
             required_errors["bank_account_name"] = "Account holder name is required."
@@ -1087,17 +1122,20 @@ class StaffSerializer(serializers.ModelSerializer):
 
         whatsapp = self._normalize_text_input(custom_field_data.get("whatsapp"))
         whatsapp_digits = re.sub(r"\D", "", whatsapp)
-        if whatsapp and len(whatsapp_digits) != 10:
-            raise serializers.ValidationError({"whatsapp": "Enter a valid 10-digit mobile number."})
+        if whatsapp and whatsapp != saved_custom.get("whatsapp") and not is_mobile(whatsapp_digits):
+            raise serializers.ValidationError({"whatsapp": MOBILE_ERROR})
 
         alternate_mobile = self._normalize_text_input(custom_field_data.get("alternate_mobile"))
         alt_mobile_digits = re.sub(r"\D", "", alternate_mobile)
-        if alternate_mobile and len(alt_mobile_digits) != 10:
-            raise serializers.ValidationError({"alternate_mobile": "Enter a valid 10-digit mobile number."})
+        if alternate_mobile and alternate_mobile != saved_custom.get("alternate_mobile") and not is_mobile(alt_mobile_digits):
+            raise serializers.ValidationError({"alternate_mobile": MOBILE_ERROR})
 
         current_pin = self._normalize_text_input(custom_field_data.get("current_pin"))
         if current_pin and not re.fullmatch(r"\d{5,6}", current_pin):
             raise serializers.ValidationError({"current_pin": "Enter a valid PIN code (5–6 digits)."})
+        permanent_pin = self._normalize_text_input(custom_field_data.get("permanent_pin"))
+        if permanent_pin and permanent_pin != saved_custom.get("permanent_pin") and not re.fullmatch(r"\d{5,6}", permanent_pin):
+            raise serializers.ValidationError({"permanent_pin": "Enter a valid PIN code (5–6 digits)."})
 
         current_address_val = self._normalize_text_input(get_value("current_address"))
         if current_address_val and len(current_address_val) < 5:
@@ -1873,7 +1911,7 @@ class StaffSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"med_cert_no": "Enter a valid Medical Fitness Certificate Number."})
             if not re.search(r"[A-Za-z]", _med_cert_no):
                 raise serializers.ValidationError({"med_cert_no": "Enter a valid Medical Fitness Certificate Number."})
-            if re.search(r"(.)\1{2,}", _med_cert_no, re.IGNORECASE):
+            if re.search(r"([A-Za-z])\1{2,}", _med_cert_no, re.IGNORECASE):  # MED/0001 is a normal number
                 raise serializers.ValidationError({"med_cert_no": "Enter a valid Medical Fitness Certificate Number."})
             if _med_is_all_same(_med_cert_no):
                 raise serializers.ValidationError({"med_cert_no": "Enter a valid Medical Fitness Certificate Number."})
@@ -1924,7 +1962,7 @@ class StaffSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"disability_cert_no": "Enter a valid Disability Certificate Number."})
             if not re.search(r"[A-Za-z]", _disab_cert_no):
                 raise serializers.ValidationError({"disability_cert_no": "Enter a valid Disability Certificate Number."})
-            if re.search(r"(.)\1{2,}", _disab_cert_no, re.IGNORECASE):
+            if re.search(r"([A-Za-z])\1{2,}", _disab_cert_no, re.IGNORECASE):  # MED/0001 is a normal number
                 raise serializers.ValidationError({"disability_cert_no": "Enter a valid Disability Certificate Number."})
             if _med_is_all_same(_disab_cert_no):
                 raise serializers.ValidationError({"disability_cert_no": "Enter a valid Disability Certificate Number."})
@@ -2288,7 +2326,7 @@ class LeaveApprovalStepSerializer(serializers.ModelSerializer):
     def get_approver_name(self, obj):
         if obj.approver_id:
             return obj.approver.get_full_name() or obj.approver.username
-        return "Unavailable" if obj.role_label else ""
+        return "School admin" if obj.role_label else ""  # nobody has the role, so the school admins decide
 
     def get_acted_by_name(self, obj):
         if not obj.acted_by_id:
@@ -2320,12 +2358,14 @@ class ApprovalChainPolicySerializer(serializers.ModelSerializer):
             "id", "school", "designation", "designation_name", "department", "department_name",
             "l1_approver_role", "l1_approver_role_name",
             "l2_approver_role", "l2_approver_role_name",
-            "l2_trigger_days", "response_window_days", "is_active",
+            "l2_trigger_days", "response_window_days", "is_active", "for_teachers",
             "created_at", "updated_at",
         ]
         read_only_fields = ["id", "school", "created_at", "updated_at"]
 
     def get_designation_name(self, obj):
+        if obj.for_teachers:
+            return "All Teachers"
         return obj.designation.name if obj.designation_id else "All Designations"
 
     def get_department_name(self, obj):
@@ -2352,8 +2392,32 @@ class ApprovalChainPolicySerializer(serializers.ModelSerializer):
             role = attrs.get(field_name) if field_name in attrs else getattr(self.instance, field_name, None)
             if school_id and role and role.school_id and role.school_id != school_id:
                 raise serializers.ValidationError({field_name: "Selected role does not belong to your school."})
+            if role and role.portal_type in ("parent", "student") and field_name in attrs:
+                raise serializers.ValidationError({field_name: "Parents and students cannot approve leave."})
+
+        def now(name, empty=None):
+            return attrs[name] if name in attrs else getattr(self.instance, name, empty)
+
+        if now("for_teachers", False):
+            if designation or department:
+                raise serializers.ValidationError({"for_teachers": "The rule for teachers covers every designation and department."})
+            others = ApprovalChainPolicy.objects.filter(school_id=school_id, for_teachers=True)
+            if self.instance:
+                others = others.exclude(pk=self.instance.pk)
+            if others.exists():
+                raise serializers.ValidationError({"for_teachers": "The school already has a rule for teachers."})
+            second = now("l2_approver_role")
+            if second and second == now("l1_approver_role"):
+                raise serializers.ValidationError({"l2_approver_role": "Pick a different role for each level."})
+            if second and not now("l2_trigger_days", 0):
+                raise serializers.ValidationError({"l2_trigger_days": "Say from how many days the second level is needed."})
 
         return attrs
+
+
+def _plain_number(value):
+    """0.5 as 0.5, but 3 as 3 rather than 3.0."""
+    return int(value) if value == int(value) else float(value)
 
 
 class LeaveRequestSerializer(serializers.ModelSerializer):
@@ -2390,6 +2454,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
             "attachment",
             "approval_note",
             "substitute_staff_name",
+            "substitute_staff",
             "status",
             "approved_by",
             "approved_by_name",
@@ -2427,8 +2492,8 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         return obj.staff.department.name if obj.staff.department_id else ""
 
     def get_duration(self, obj):
-        from .holiday_utils import compute_leave_days
-        return compute_leave_days(obj.school_id, obj.leave_type, obj.from_date, obj.to_date)
+        from .holiday_utils import request_days
+        return _plain_number(request_days(obj))
 
     def get_coverage_risk(self, obj):
         from .coverage_utils import has_coverage_risk
@@ -2456,16 +2521,14 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         if len(steps) != 1 or steps[0].status != LeaveApprovalStep.STATUS_PENDING:
             return ""
 
-        from .approval_chain import get_policy_for_staff
+        from .approval_chain import get_policy_for_staff, l2_applies, post_of
         policy = get_policy_for_staff(obj.staff)
-        if not policy or not policy.l2_approver_role_id or not policy.l2_trigger_days:
+        from .holiday_utils import request_days
+        if not l2_applies(policy, request_days(obj)):
             return ""
 
-        from .holiday_utils import compute_leave_days
-        duration = compute_leave_days(obj.school_id, obj.leave_type, obj.from_date, obj.to_date)
-        if duration < policy.l2_trigger_days:
-            return ""
-
+        if policy.staff_id:  # a person picked by name on the profile
+            return post_of(policy.l2_approver) or policy.l2_approver.get_full_name() or policy.l2_approver.username
         return policy.l2_approver_role.name
 
     def get_applied_by_name(self, obj):
@@ -2487,16 +2550,6 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     def validate_leave_type(self, value):
         if not value:
             raise serializers.ValidationError("Leave type is required.")
-        return value
-
-    def validate_from_date(self, value):
-        import datetime
-        today = datetime.date.today()
-        if value < today:
-            raise serializers.ValidationError("From date cannot be in the past.")
-        max_future = today + datetime.timedelta(days=180)  # 6 months
-        if value > max_future:
-            raise serializers.ValidationError("From date cannot be more than 6 months in the future.")
         return value
 
     def validate_reason(self, value):
@@ -2523,53 +2576,40 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
             if to_date < from_date:
                 raise serializers.ValidationError({"to_date": "To date cannot be earlier than From date."})
 
-        if leave_type and from_date and to_date:
-            from .holiday_utils import compute_leave_days
-            requested_days = compute_leave_days(school_id, leave_type, from_date, to_date)
-            max_allowed = int(getattr(leave_type, "max_days_per_year", 0) or 0)
-            # 0 = no annual cap (e.g. Loss of Pay, which is tracking-only —
-            # a hard 0-day cap would make it impossible to ever request).
-            if max_allowed > 0 and requested_days > max_allowed:
-                raise serializers.ValidationError(
-                    {"to_date": "Leave limit exceeded"}
-                )
-
-        # Eligibility rules from Settings > Leave Policy (LeaveType policy
-        # fields) — e.g. Maternity Leave is female-only, requires 6 months
-        # of prior service; Paternity Leave is male-only. Enforced here since
-        # this is the actual point of use, not just a display field.
-        if staff and leave_type:
-            import datetime as _dt
-
-            if leave_type.applicable_gender != LeaveType.GENDER_ALL and staff.gender != leave_type.applicable_gender:
-                raise serializers.ValidationError(
-                    {"leave_type": f"{leave_type.name} is only available to {leave_type.get_applicable_gender_display().lower()} staff."}
-                )
-            if leave_type.applicable_departments and str(staff.department_id) not in [str(d) for d in leave_type.applicable_departments]:
-                raise serializers.ValidationError({"leave_type": f"{leave_type.name} is not applicable to your department."})
-            if leave_type.applicable_designations and str(staff.designation_id) not in [str(d) for d in leave_type.applicable_designations]:
-                raise serializers.ValidationError({"leave_type": f"{leave_type.name} is not applicable to your designation."})
-            if leave_type.applicable_employment_types and staff.contract_type not in leave_type.applicable_employment_types:
-                raise serializers.ValidationError({"leave_type": f"{leave_type.name} is not applicable to your employment type."})
-            if leave_type.minimum_service_period and staff.join_date:
-                months_served = (_dt.date.today().year - staff.join_date.year) * 12 + (_dt.date.today().month - staff.join_date.month)
-                if months_served < leave_type.minimum_service_period:
-                    raise serializers.ValidationError(
-                        {"leave_type": f"{leave_type.name} requires at least {leave_type.minimum_service_period} months of service (you have {max(months_served, 0)})."}
-                    )
-            if leave_type.minimum_notice_period and from_date:
-                notice_days = (from_date - _dt.date.today()).days
-                if notice_days < leave_type.minimum_notice_period:
-                    raise serializers.ValidationError(
-                        {"from_date": f"{leave_type.name} requires at least {leave_type.minimum_notice_period} days' notice."}
-                    )
-
         # Validate school associations
         if school_id and staff and staff.school_id != school_id:
             raise serializers.ValidationError({"staff": "Selected staff member does not belong to your school."})
         if school_id and leave_type and leave_type.school_id != school_id:
             raise serializers.ValidationError({"leave_type": "Selected leave type does not belong to your school."})
-        
+        if leave_type and not leave_type.is_active:
+            raise serializers.ValidationError({"leave_type": f"{leave_type.name} is no longer in use."})
+
+        # The rules of Settings > Leave Policy. Someone applying for themselves
+        # sends no staff, so their own profile is looked up here.
+        view = self.context.get("view")
+        if staff is None and hasattr(view, "_current_staff"):
+            staff = view._current_staff()
+
+        substitute = attrs.get("substitute_staff")
+        if substitute:
+            from .substitutes import away_staff_ids
+            if substitute.school_id != school_id or substitute.status != Staff.STATUS_ACTIVE:
+                raise serializers.ValidationError({"substitute_staff": "Pick a substitute from your school's active staff."})
+            if staff and substitute.pk == staff.pk:
+                raise serializers.ValidationError({"substitute_staff": "The substitute must be someone else."})
+            if from_date and to_date and substitute.pk in away_staff_ids(school_id, from_date, to_date):
+                raise serializers.ValidationError({"substitute_staff": f"{substitute.first_name} is on leave on these days. Pick someone else."})
+            attrs["substitute_staff_name"] = f"{substitute.first_name} {substitute.last_name}".strip()[:150]
+        dates_changed = not self.instance or {"leave_type", "from_date", "to_date", "half_day_type"} & attrs.keys()
+        if staff and leave_type and from_date and to_date and dates_changed:
+            from .leave_rules import check_leave_request
+            check_leave_request(
+                staff, leave_type, from_date, to_date,
+                attrs.get("half_day_type", getattr(self.instance, "half_day_type", "")),
+                on_behalf=self.context.get("on_behalf", False),
+                exclude_request_id=getattr(self.instance, "pk", None),
+            )
+
         return attrs
 
 

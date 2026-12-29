@@ -1,5 +1,7 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
+import { openUploadedFile } from "@/lib/open-uploaded-file";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { TopToast } from "@/components/common/TopToast";
@@ -384,7 +386,7 @@ export function CertificatePanel() {
   const previewBody = sanitizeCertificateBody(body)
     .replaceAll("[student_name]", "John Doe")
     .replaceAll("[class]", "Grade 10")
-    .replaceAll("[date]", new Date().toISOString().slice(0, 10));
+    .replaceAll("[date]", toLocalISODate());
 
   const previewBg = previewUploadUrl || backgroundUrl;
 
@@ -590,7 +592,7 @@ export function CertificatePanel() {
                   </button>
                   <p className="helper">Upload a background image for the certificate template.</p>
                   {errors.background ? <p className="error-text">{errors.background}</p> : null}
-                  {backgroundUrl ? <a href={backgroundUrl} target="_blank" rel="noreferrer" className="existing-link">View current background image</a> : null}
+                  {backgroundUrl ? <a href={backgroundUrl} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openUploadedFile(e.currentTarget.href); }} className="existing-link">View current background image</a> : null}
                 </div>
 
                 <button type="submit" disabled={saving} className="save-btn">

@@ -1,4 +1,8 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
+
+from .admission_form import EmailAdmissionForm
+from .leaving import LeavingFinishMany, LeavingList, StudentComeBack, StudentLeavingFinish, StudentLeavingView
 from .views import (
     GuardianViewSet,
     PromotionAuditLogViewSet,
@@ -28,4 +32,12 @@ router.register("multi-class-records", StudentMultiClassRecordViewSet, basename=
 router.register("subject-assignments", StudentSubjectAssignmentViewSet, basename="student-subject-assignment")
 router.register("record-audits", StudentRecordAuditViewSet, basename="student-record-audit")
 
-urlpatterns = router.urls
+urlpatterns = [
+    path("admission-form/email/", EmailAdmissionForm.as_view()),
+    path("leaving/", LeavingList.as_view()),
+    path("leaving/finish/", LeavingFinishMany.as_view()),
+    path("students/<int:pk>/leaving/", StudentLeavingView.as_view()),
+    path("students/<int:pk>/leaving/finish/", StudentLeavingFinish.as_view()),
+    path("students/<int:pk>/come-back/", StudentComeBack.as_view()),
+    *router.urls,
+]

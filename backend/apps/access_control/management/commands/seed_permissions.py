@@ -1,5 +1,6 @@
 from django.core.management.base import BaseCommand
 from apps.access_control.models import Permission
+from apps.access_control.write_codes import write_permissions
 
 
 PERMISSIONS = [
@@ -264,7 +265,7 @@ class Command(BaseCommand):
         created = 0
         updated = 0
 
-        for code, name, module in PERMISSIONS:
+        for code, name, module in PERMISSIONS + write_permissions():
             obj, is_created = Permission.objects.update_or_create(
                 code=code,
                 defaults={"name": name, "module": module},

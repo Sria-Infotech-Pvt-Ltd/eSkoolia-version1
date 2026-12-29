@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 
 DAY_CHOICES = [
@@ -357,6 +358,15 @@ class Homework(models.Model):
     class Meta:
         db_table = "homeworks"
         ordering = ["-homework_date", "-created_at"]
+
+    def close_if_marked(self, user):
+        """Homework counts as evaluated once it was due and nobody's work is still waiting to be looked at."""
+        today = timezone.localdate()
+        if self.evaluation_date or self.submission_date > today:
+            return
+        if self.evaluations.exists() and not self.evaluations.filter(complete_status="P").exists():
+            self.evaluation_date, self.evaluated_by = today, user
+            self.save(update_fields=["evaluation_date", "evaluated_by", "updated_at"])
 
 
 class HomeworkSubmission(models.Model):

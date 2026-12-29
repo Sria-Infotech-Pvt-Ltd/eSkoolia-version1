@@ -9,6 +9,8 @@ type ConfirmationModalProps = {
   details?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** One button only, for a message that needs no choice. */
+  hideCancel?: boolean;
   loadingLabel?: string;
   isConfirming?: boolean;
   /** "danger" (default) uses a red confirm button + warning icon.
@@ -25,6 +27,7 @@ export function ConfirmationModal({
   details,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
+  hideCancel = false,
   loadingLabel,
   isConfirming = false,
   variant = "danger",
@@ -56,14 +59,16 @@ export function ConfirmationModal({
         {details ? <p className="confirm-details">{details}</p> : null}
 
         <div className="modal-actions">
-          <button
-            type="button"
-            className="btn-cancel"
-            onClick={onCancel}
-            disabled={isConfirming}
-          >
-            {cancelLabel}
-          </button>
+          {!hideCancel && (
+            <button
+              type="button"
+              className="btn-cancel"
+              onClick={onCancel}
+              disabled={isConfirming}
+            >
+              {cancelLabel}
+            </button>
+          )}
           <button
             type="button"
             className={`btn-confirm ${variant}`}

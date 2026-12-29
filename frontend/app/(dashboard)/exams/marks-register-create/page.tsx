@@ -10,6 +10,8 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { saveCsv } from "@/lib/csv";
+import { marksSheet, readMarksCsv } from "@/lib/marks-csv";
 import { ArrowLeft, ClipboardList, UserCheck, CheckSquare, AlertTriangle } from "lucide-react";
 import { examTheme as T } from "@/lib/examTheme";
 import { Accordion, Badge, StepPills, ProgressBar, type Tone } from "@/components/exams/ExamUi";
@@ -20,6 +22,7 @@ import {
   searchExamMarksReport,
   storeExamAttendance,
   storeExamMarks,
+  unlockExamMarks,
   useExamAttendanceCriteria,
   useExamMarksProgress,
   type ExamMarksStoreRow,
@@ -89,7 +92,7 @@ export default function ConductAndMarksPage() {
         });
         setAttMap(map);
       })
-      .catch((e) => { setAttStudents([]); setAttError(e instanceof ExamsApiError ? e.message : "Failed to load roster."); })
+      .catch((e) => { setAttStudents([]); setAttError(e instanceof Error ? e.message : "Failed to load roster."); })
       .finally(() => setAttSearching(false));
   }, [examId, attSubjectId, attClassId, attSectionId]);
 
@@ -119,7 +122,7 @@ export default function ConductAndMarksPage() {
       await storeExamAttendance({ exam_id: examId, subject_id: attSubjectId, class_id: attClassId, section_id: attSectionId, attendance });
       setAttSaved(true);
     } catch (e) {
-      setAttError(e instanceof ExamsApiError ? e.message : "Failed to save attendance.");
+      setAttError(e instanceof Error ? e.message : "Failed to save attendance.");
     } finally {
       setAttSaving(false);
     }
@@ -143,7 +146,8 @@ export default function ConductAndMarksPage() {
   const [marksSearching, setMarksSearching] = useState(false);
   const [marksSaving, setMarksSaving] = useState(false);
   const [marksError, setMarksError] = useState<string | null>(null);
-  const [marksSaved, setMarksSaved] = useState(false);
+  const [marksSaved, setMarksSaved] = useState("");
+  const [marksLocked, setMarksLocked] = useState(false);
 
   useEffect(() => {
     if (!examId || !marksSubjectId || !marksClassId) {
@@ -153,10 +157,12 @@ export default function ConductAndMarksPage() {
     }
     setMarksSearching(true);
     setMarksError(null);
-    setMarksSaved(false);
+    setMarksSaved("");
+    setMarksLocked(false);
     searchExamMarksCreate({ exam: examId, subject: marksSubjectId, class_id: marksClassId, section: marksSectionId ?? undefined })
       .then((res) => {
         setMarksStudents(res.students);
+        setMarksLocked(res.is_locked);
         setMarksComponents(res.marks_entry_form);
         const values: Record<number, Record<number, string>> = {};
         const absent: Record<number, boolean> = {};
@@ -191,7 +197,7 @@ export default function ConductAndMarksPage() {
       marksStudents.forEach((s) => {
         const recordId = s.student_record_id;
         const marks: Record<string, string> = {};
-        marksComponents.forEach((c) => { marks[String(c.id)] = marksValues[recordId]?.[c.id] || "0"; });
+        marksComponents.forEach((c) => { marks[String(c.id)] = marksValues[recordId]?.[c.id] ?? ""; }); // empty stays empty: it is not a zero
         markStore[String(recordId)] = {
           student: s.student,
           section: s.section,
@@ -200,13 +206,29 @@ export default function ConductAndMarksPage() {
           absent_students: marksAbsent[recordId] ? [recordId] : [],
         };
       });
-      await storeExamMarks({ exam_id: examId, class_id: marksClassId, section_id: marksSectionId, subject_id: marksSubjectId, markStore });
-      setMarksSaved(true);
-      window.setTimeout(() => setMarksSaved(false), 2500);
+      const done = await storeExamMarks({ exam_id: examId, class_id: marksClassId, section_id: marksSectionId, subject_id: marksSubjectId, markStore });
+      setMarksSaved([
+        `Marks saved for ${done.saved} student(s).`,
+        done.partly_entered ? `${done.partly_entered} of them still miss a part.` : "",
+        done.not_entered ? `${done.not_entered} have no marks yet.` : "",
+      ].filter(Boolean).join(" "));
+      void refetchProgress();
     } catch (e) {
-      setMarksError(e instanceof ExamsApiError ? e.message : "Failed to save marks.");
+      setMarksError(e instanceof Error ? e.message : "Failed to save marks.");
     } finally {
       setMarksSaving(false);
+    }
+  };
+
+  const handleUnlock = async () => {
+    if (!examId || !marksSubjectId || !marksClassId) return;
+    setMarksError(null);
+    try {
+      await unlockExamMarks({ exam: examId, subject: marksSubjectId, class_id: marksClassId, section: marksSectionId ?? undefined });
+      setMarksLocked(false);
+      setMarksSaved("The teacher can change these marks again.");
+    } catch (e) {
+      setMarksError(e instanceof Error ? e.message : "The marks could not be given back.");
     }
   };
 
@@ -217,83 +239,29 @@ export default function ConductAndMarksPage() {
   // above, it only pre-fills the same grid state that button already sends.
   const [csvError, setCsvError] = useState<string | null>(null);
 
-  const parseCsvLine = (line: string): string[] => {
-    const cells: string[] = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQuotes) {
-        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-        else if (ch === '"') inQuotes = false;
-        else cur += ch;
-      } else if (ch === '"') inQuotes = true;
-      else if (ch === ",") { cells.push(cur); cur = ""; }
-      else cur += ch;
-    }
-    cells.push(cur);
-    return cells.map((c) => c.trim());
-  };
-
   const handleExportMarksCsv = () => {
-    const header = ["roll_no", "student", ...marksComponents.map((c) => c.exam_title)];
-    const lines = [header];
-    marksStudents.forEach((s) => {
-      lines.push([
-        s.roll_no,
-        `${s.first_name} ${s.last_name}`.trim(),
-        ...marksComponents.map((c) => marksValues[s.student_record_id]?.[c.id] || "0"),
-      ]);
-    });
-    const csv = lines.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `marks-entry-${marksSubjectId ?? "export"}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    saveCsv(`marks-entry-${marksSubjectId ?? "export"}.csv`, marksSheet(marksStudents, marksComponents, marksValues, marksAbsent));
   };
 
-  const handleImportMarksCsv = (file: File) => {
+  const handleImportMarksCsv = async (file: File) => {
     setCsvError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const text = String(reader.result || "");
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length < 2) throw new Error("CSV has no data rows.");
-        const header = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
-        const rollIdx = header.indexOf("roll_no");
-        if (rollIdx === -1) throw new Error('CSV must have a "roll_no" column, matching the exported format.');
-        const componentCols = marksComponents.map((c) => ({ id: c.id, idx: header.indexOf(c.exam_title.toLowerCase()) }));
-
-        const byRoll = new Map(marksStudents.map((s) => [s.roll_no.trim(), s]));
-        let matched = 0;
-        setMarksValues((prev) => {
-          const next = { ...prev };
-          for (let i = 1; i < lines.length; i++) {
-            const cells = parseCsvLine(lines[i]);
-            const student = byRoll.get((cells[rollIdx] || "").trim());
-            if (!student) continue;
-            matched++;
-            const recordId = student.student_record_id;
-            next[recordId] = { ...next[recordId] };
-            componentCols.forEach(({ id, idx }) => {
-              if (idx === -1 || cells[idx] === undefined || cells[idx] === "") return;
-              next[recordId][id] = cells[idx].replace(/[^0-9.]/g, "");
-            });
-          }
-          return next;
-        });
-        if (matched === 0) setCsvError("No rows matched this roster — check that roll_no values line up.");
-      } catch (e) {
-        setCsvError(e instanceof Error ? e.message : "Failed to read CSV file.");
+    setMarksSaved("");
+    try {
+      const read = readMarksCsv(await file.text(), marksStudents, marksComponents);
+      setMarksValues((prev) => {
+        const next = { ...prev };
+        Object.entries(read.marks).forEach(([id, marks]) => { next[Number(id)] = { ...next[Number(id)], ...marks }; });
+        return next;
+      });
+      setMarksAbsent((prev) => ({ ...prev, ...read.absent }));
+      if (read.students) setMarksSaved(`${read.students} student(s) filled in from the file. Check them, then press Save marks.`);
+      if (read.problems.length) {
+        const more = read.problems.length > 5 ? ` And ${read.problems.length - 5} more.` : "";
+        setCsvError(`Not used: ${read.problems.slice(0, 5).join(" ")}${more}`);
       }
-    };
-    reader.readAsText(file);
+    } catch (e) {
+      setCsvError(e instanceof Error ? e.message : "The file could not be read.");
+    }
   };
 
   // Enter moves down the same column (spreadsheet convention) instead of
@@ -307,7 +275,7 @@ export default function ConductAndMarksPage() {
   };
 
   // ─── Step 2: marks progress monitor + cross-check matrix ─────────────────
-  const { data: progress, loading: progressLoading } = useExamMarksProgress(examId);
+  const { data: progress, loading: progressLoading, refetch: refetchProgress } = useExamMarksProgress(examId);
   const progressRows = useMemo(() => progress?.rows ?? [], [progress]);
 
   const classSectionOptions = useMemo(() => {
@@ -542,10 +510,21 @@ export default function ConductAndMarksPage() {
               <div style={{ background: T.dangerSoft, color: T.danger, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>{csvError}</div>
             )}
             {marksSaved && (
-              <div style={{ background: T.okSoft, color: T.ok, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>Marks saved.</div>
+              <div style={{ background: T.okSoft, color: T.ok, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>{marksSaved}</div>
             )}
             {marksSearching && <div style={{ fontSize: 12.5, color: T.ink3, marginBottom: 16 }}>Loading roster…</div>}
 
+            {!marksSearching && marksLocked && (
+              <div style={{ background: T.warnSoft, color: T.warn, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 12, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                The teacher has handed in these marks and can no longer change them. You can still correct them here.
+                <button
+                  type="button" onClick={() => void handleUnlock()}
+                  style={{ height: 30, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                >
+                  Give back to the teacher
+                </button>
+              </div>
+            )}
             {!marksSearching && marksStudents.length > 0 && (
               <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16, marginBottom: 16, overflowX: "auto" }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10, gap: 10, flexWrap: "wrap" }}>
@@ -560,7 +539,7 @@ export default function ConductAndMarksPage() {
                       Export CSV
                     </button>
                     <label
-                      title="Import a CSV with a roll_no column plus one column per mark component"
+                      title="Fill in the exported file and bring it back. Write AB for an absent student."
                       style={{ height: 34, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 12.5, fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center" }}
                     >
                       Import CSV
@@ -568,7 +547,7 @@ export default function ConductAndMarksPage() {
                         type="file" accept=".csv,text/csv" style={{ display: "none" }}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
-                          if (file) handleImportMarksCsv(file);
+                          if (file) void handleImportMarksCsv(file);
                           e.target.value = "";
                         }}
                       />
@@ -605,7 +584,7 @@ export default function ConductAndMarksPage() {
                             <input
                               key={c.id}
                               id={`mark-${s.student_record_id}-${c.id}`}
-                              type="number" min={0} max={c.exam_mark} placeholder="0" disabled={absent}
+                              type="number" min={0} max={c.exam_mark} step="any" placeholder="–" aria-label={`${c.exam_title} for ${s.first_name} ${s.last_name}`} disabled={absent}
                               value={marksValues[s.student_record_id]?.[c.id] ?? ""}
                               onChange={(e) => setMarksValues((m) => ({ ...m, [s.student_record_id]: { ...m[s.student_record_id], [c.id]: e.target.value } }))}
                               onKeyDown={(e) => handleMarkKeyDown(e, rowIndex, c.id)}

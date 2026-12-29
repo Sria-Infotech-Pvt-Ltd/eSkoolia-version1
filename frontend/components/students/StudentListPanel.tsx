@@ -4,13 +4,22 @@ import Link from "next/link";
 import type { HubEvent } from "@/components/competitions/inspireHubStore";
 import { useSearchParams } from "next/navigation";
 import { Manrope, Playfair_Display } from "next/font/google";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AttendanceHistory, type AttendanceRow } from "@/components/shared/AttendanceHistory";
+import { AuthImage } from "@/components/shared/AuthImage";
 import { Spinner } from "@/components/common/Spinner";
 import { PaginationControls } from "@/components/common/PaginationControls";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
 import { usePersistentPagination } from "@/hooks/usePersistentPagination";
+import { downloadCsv } from "@/lib/csv";
+import { toLocalISODate } from "@/lib/local-date";
+import { BulkImport } from "@/components/common/BulkImport";
+import { awaitsFiles, filesNeeded, hasLeft, isArchived, owesDocuments, statusOf } from "@/lib/student-status";
+import { StudentPapers } from "@/components/students/StudentPapers";
+import { LeavingSteps } from "./leaving/LeavingSteps";
+import { usePermissions } from "@/hooks/usePermissions";
 import { pluralize } from "@/lib/utils/pluralize";
 
 const playfairDisplay = Playfair_Display({
@@ -26,6 +35,7 @@ const manrope = Manrope({
 });
 
 type StudentRow = {
+  created_at?: string;
   id: number;
   admission_no: string;
   roll_no?: string;
@@ -47,6 +57,12 @@ type StudentRow = {
   is_deleted?: boolean;
   is_active: boolean;
   is_disabled: boolean;
+  missing_documents?: Array<{ type: string; label: string; due: string | null }>;
+  missing_photo?: boolean;
+  imported_at?: string | null;
+  has_special_needs?: boolean;
+  has_allergy?: boolean;
+  on_medication?: boolean;
 };
 
 type StudentDetail = StudentRow & {
@@ -56,10 +72,22 @@ type StudentDetail = StudentRow & {
   district?: string;
   state?: string;
   pincode?: string;
-  academic_year_name?: string;
+  photo?: string | null;
   admission_type?: string;
-  guardian_relation?: string;
+  created_at?: string;
 };
+
+type StudentOverview = {
+  academic_year: string;
+  house: string;
+  subjects: Array<{ name: string; category: string; chosen: boolean }>;
+  siblings: Array<{ id: number; name: string; admission_no: string; class_name: string; section_name: string }>;
+  marks: Array<{ subject: string; exam_name: string; obtained: number; full_marks: number; absent: boolean }> | null;
+};
+
+const loadStudentAttendance = (studentId: number) => async (from: string, to: string) => extractListData<AttendanceRow>(
+  await apiGet<ListApiResponse<AttendanceRow>>(`/api/v1/attendance/student-attendance/?student_id=${studentId}&date_from=${from}&date_to=${to}&page_size=1000`),
+);
 
 type StudentSummaryResponse = {
   success?: boolean;
@@ -70,14 +98,27 @@ type StudentSummaryResponse = {
     inactive_count?: number;
     archived_count?: number;
     new_count?: number;
+    new_this_month_count?: number;
     new_last_7_days_count?: number;
     docs_pending_count?: number;
+    imported_files_count?: number;
   };
 };
 
 type SchoolClass = { id: number; name?: string; class_name?: string; total_students?: number; sections?: Array<{ id: number; name?: string; section_name?: string; student_count?: number }> };
 type Section = { id: number; school_class: number; name?: string; section_name?: string; student_count?: number };
-type StatusFilter = "all" | "active" | "inactive" | "archived" | "new" | "docs";
+type ListPreset = { name: string; status: StatusFilter; special: "" | "special" | "allergy" | "meds"; classId: string; sectionId: string; yearId: string; search: string };
+
+const PRESETS_KEY = "students:list:presets";
+function readPresets(): ListPreset[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(PRESETS_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
+  } catch { return []; }
+}
+
+type StatusFilter = "all" | "active" | "inactive" | "archived" | "new" | "docs" | "imported";
 
 // Synthetic section id for students who have a class but no section assigned.
 // Real section ids are always positive, so -1 never collides with a real one.
@@ -183,6 +224,10 @@ function resolvePrimaryGuardian(row: StudentRow) {
   return row.guardians.find((g) => g.is_primary) || row.guardians[0];
 }
 
+function initialsOf(row: StudentRow) {
+  return [row.first_name, row.last_name].map((n) => n?.trim()[0] ?? "").join("").toUpperCase() || "ST";
+}
+
 function resolveGuardianName(row: StudentRow) {
   return row.guardian_name || row.guardian_details?.full_name || resolvePrimaryGuardian(row)?.full_name || "Not linked";
 }
@@ -193,6 +238,16 @@ function resolveGuardianPhone(row: StudentRow) {
 
 export function StudentListPanel() {
   const searchParams = useSearchParams();
+  // Buttons follow the same codes the server checks, so nobody is offered an action it will refuse.
+  const { can } = usePermissions();
+  const canAdd = can("student_info.add_student.add");
+  const canEdit = can("student_info.add_student.edit");
+  const canArchive = can("student_info.delete_student_record.delete");
+  const canRestore = can("student_info.delete_student_record.edit");
+  const canExport = can("student_info.student_export");
+  const canChangeClubs = can("student_info.student_group.add");
+  const canSeeAttendance = can("student_info.student_attendance");
+  const canSeeGroups = can("student_info.student_group");
   const { page, pageSize, setPage, setPageSize } = usePersistentPagination("students.list", 1, 25);
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
@@ -222,18 +277,24 @@ export function StudentListPanel() {
   const [archivedCount, setArchivedCount] = useState(0);
   const [newCount, setNewCount] = useState(0);
   const [newLast7DaysCount, setNewLast7DaysCount] = useState<number | null>(null);
+  const [newThisMonthCount, setNewThisMonthCount] = useState<number | null>(null);
   const [docsPendingCount, setDocsPendingCount] = useState(0);
+  const [importedCount, setImportedCount] = useState(0);
+  const [importing, setImporting] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [viewDrawerOpen, setViewDrawerOpen] = useState(false);
   const [viewStudentId, setViewStudentId] = useState<number | null>(null);
   const [viewStudent, setViewStudent] = useState<StudentDetail | null>(null);
+  const [overview, setOverview] = useState<StudentOverview | null>(null);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState("");
   const [viewTogglingStatus, setViewTogglingStatus] = useState(false);
   const [filterPanelOpen, setFilterPanelOpen] = useState(true);
   const [browsePanelOpen, setBrowsePanelOpen] = useState(true);
   const [filterApplied, setFilterApplied] = useState(false);
-  const [academicYear, setAcademicYear] = useState("2026-27");
+  const [academicYear, setAcademicYear] = useState("");
+  const [academicYears, setAcademicYears] = useState<Array<{ id: number; name: string }>>([]);
+  const [presets, setPresets] = useState<ListPreset[]>(readPresets);
   const [specialFilter, setSpecialFilter] = useState<"" | "special" | "allergy" | "meds">("");
   const [openClasses, setOpenClasses] = useState<Set<number>>(new Set());
   const [activeSectionMap, setActiveSectionMap] = useState<Map<number, number>>(new Map());
@@ -253,10 +314,7 @@ export function StudentListPanel() {
     });
   };
   const [showWholeSchool, setShowWholeSchool] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<"profile" | "academic" | "attendance" | "fees" | "achievements">("profile");
-  const [drawerAttendance, setDrawerAttendance] = useState<Array<{ id: number; attendance_date: string; status?: string; remarks?: string }>>([]);
-  const [drawerAttendanceLoading, setDrawerAttendanceLoading] = useState(false);
-  const [drawerAttendanceError, setDrawerAttendanceError] = useState("");
+  const [drawerTab, setDrawerTab] = useState<"profile" | "academic" | "documents" | "attendance" | "achievements">("profile");
   const [studentEvents, setStudentEvents] = useState<HubEvent[]>([]);
   const [achievementsAiReview, setAchievementsAiReview] = useState("");
   const [achievementsAiBusy, setAchievementsAiBusy] = useState(false);
@@ -269,23 +327,6 @@ export function StudentListPanel() {
   const [clubAddOpen, setClubAddOpen] = useState(false);
   const [clubAddTarget, setClubAddTarget] = useState("");
   const [clubSaving, setClubSaving] = useState(false);
-  const [attViewYear, setAttViewYear] = useState(() => new Date().getFullYear());
-  const [attViewMonth, setAttViewMonth] = useState(() => new Date().getMonth());
-  const [attOpenOverall, setAttOpenOverall] = useState(true);
-  const [attOpenCalendar, setAttOpenCalendar] = useState(false);
-  const [attOpenIncidents, setAttOpenIncidents] = useState(false);
-  // Academic year start year for the attendance drawer (e.g. 2025 means 2025-26)
-  const [drawerAcYearStartYear, setDrawerAcYearStartYear] = useState(() => {
-    const now = new Date();
-    return now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1;
-  });
-  // Build fetch URL for given student + academic year (June–May range)
-  const drawerAttFetchUrl = (studentId: number, acStartYear: number) => {
-    const from = `${acStartYear}-06-01`;
-    const to = `${acStartYear + 1}-05-31`;
-    return `/api/v1/attendance/student-attendance/?student_id=${studentId}&date_from=${from}&date_to=${to}&page_size=1000`;
-  };
-
   const activeFilterCount = useMemo(() => {
     let n = 0;
     if (statusFilter !== "all") n++;
@@ -305,7 +346,7 @@ export function StudentListPanel() {
     setSearch("");
     setPage(1);
     setSpecialFilter("");
-    setAcademicYear("2026-27");
+    setAcademicYear("");
     setFilterApplied(false);
     setClassSectionStudents(new Map());
     setClassesWithUnassigned(new Set());
@@ -319,6 +360,23 @@ export function StudentListPanel() {
     applyFiltersGuardRef.current = true;
     setFilterApplied(true);
     setRefreshTick((n) => n + 1);
+  };
+
+  const keepPresets = (next: ListPreset[]) => {
+    setPresets(next);
+    try { window.localStorage.setItem(PRESETS_KEY, JSON.stringify(next)); } catch { setError("This browser does not allow saving presets."); }
+  };
+  const savePreset = () => {
+    const name = window.prompt("Name for these filters")?.trim();
+    if (!name) return;
+    keepPresets([...presets.filter((p) => p.name !== name), { name, status: statusFilter, special: specialFilter, classId: classFilter, sectionId: sectionFilter, yearId: academicYear, search: search.trim() }]);
+    setSuccess(`"${name}" is saved in this browser.`);
+  };
+  const openPreset = (preset: ListPreset) => {
+    clearAllFilters();
+    setStatusFilter(preset.status); setSpecialFilter(preset.special); setClassFilter(preset.classId); setSectionFilter(preset.sectionId);
+    setAcademicYear(preset.yearId); setSearch(preset.search); setDebouncedSearch(preset.search);
+    applyFilters();
   };
 
   // When any filter input changes, mark filters as dirty so the accordion is
@@ -374,6 +432,7 @@ export function StudentListPanel() {
     "Long-term inactive",
   ];
   const [pendingReason, setPendingReason] = useState<PendingReason | null>(null);
+  const [leavingFor, setLeavingFor] = useState<StudentRow | null>(null);
   const [reasonPick, setReasonPick] = useState<string>("");
   const [reasonText, setReasonText] = useState<string>("");
   const [reasonBusy, setReasonBusy] = useState(false);
@@ -458,6 +517,20 @@ export function StudentListPanel() {
     return map;
   }, [sections, classesWithUnassigned]);
 
+  // Class, section and search are part of the request; status and special needs are applied here.
+  const matchesFilter = (r: StudentRow): boolean => {
+    if (statusFilter === "active" && !(r.is_active && !hasLeft(r) && !isArchived(r))) return false;
+    if (statusFilter === "inactive" && (r.is_active || isArchived(r))) return false;
+    if (statusFilter === "archived" && !isArchived(r)) return false;
+    if (statusFilter === "docs" && !owesDocuments(r)) return false;
+    if (statusFilter === "imported" && !awaitsFiles(r)) return false;
+    if (statusFilter === "new" && !(r.created_at && Date.now() - new Date(r.created_at).getTime() <= 30 * 24 * 60 * 60 * 1000)) return false;
+    if (specialFilter === "special" && !r.has_special_needs) return false;
+    if (specialFilter === "allergy" && !r.has_allergy) return false;
+    if (specialFilter === "meds" && !r.on_medication) return false;
+    return true;
+  };
+
   const loadClassSection = async (classId: number, sectionId: number) => {
     const key = `${classId}-${sectionId}`;
     if (classSectionStudents.has(key) || classSectionLoading.has(key)) return;
@@ -474,10 +547,11 @@ export function StudentListPanel() {
         // whole class and keep only the students with no section client-side.
         current_section: unassigned ? undefined : String(sectionId),
         search: debouncedSearch || undefined,
+        academic_year: academicYear || undefined,
         include_deleted: "true",
       });
       const payload = await apiGet<ListApiResponse<StudentRow>>(`/api/v1/students/students/?${query}`);
-      let items = extractListData(payload);
+      let items = extractListData(payload).filter((row) => debouncedSearch || !hasLeft(row));
       if (unassigned) {
         items = items.filter((row) => !row.current_section);
         // Reveal the synthetic "Unassigned" tab for this class once we know it
@@ -507,7 +581,7 @@ export function StudentListPanel() {
           // Prefer the first section that already has loaded students so the
           // class doesn't open on an empty tab when the pupils sit elsewhere
           // (e.g. the synthetic "Unassigned" section).
-          const preferred = secs.find((s) => (classSectionStudents.get(`${classId}-${s.id}`) || []).length > 0) ?? secs[0];
+          const preferred = secs.find((s) => (classSectionStudents.get(`${classId}-${s.id}`) || []).some(matchesFilter)) ?? secs[0];
           setActiveSectionMap((sm) => {
             if (sm.has(classId)) return sm;
             void loadClassSection(classId, preferred.id);
@@ -550,6 +624,7 @@ export function StudentListPanel() {
         };
         if (classFilter) params.current_class = classFilter;
         if (sectionFilter) params.current_section = sectionFilter;
+        if (academicYear) params.academic_year = academicYear;
 
         // Page through results until we have everything (backend caps page_size at 1000)
         const items: StudentRow[] = [];
@@ -560,7 +635,8 @@ export function StudentListPanel() {
           const payload = await apiGet<ListApiResponse<StudentRow>>(`/api/v1/students/students/?${query}`);
           if (cancelled) return;
           const batch = extractListData(payload);
-          items.push(...batch);
+          // Those who left are on the Leaving school page; a search still finds them.
+          items.push(...batch.filter((row) => debouncedSearch || !hasLeft(row)));
           const next = (payload as unknown as { next?: string | null })?.next;
           if (!next || batch.length === 0) break;
           pageNum += 1;
@@ -608,11 +684,11 @@ export function StudentListPanel() {
             if (!sectionFilter && unassignedClassIds.has(classId)) realIds.push(UNASSIGNED_SECTION_ID);
             return realIds;
           };
-          const firstClass = eligibleClasses.find((c) => sectionIdsFor(c.id).some((sid) => (grouped.get(`${c.id}-${sid}`) || []).length > 0))
+          const firstClass = eligibleClasses.find((c) => sectionIdsFor(c.id).some((sid) => (grouped.get(`${c.id}-${sid}`) || []).some(matchesFilter)))
             ?? eligibleClasses.find((c) => sectionIdsFor(c.id).length > 0);
           if (firstClass) {
             const secIds = sectionIdsFor(firstClass.id);
-            const firstWithStudents = secIds.find((sid) => (grouped.get(`${firstClass.id}-${sid}`) || []).length > 0) ?? secIds[0];
+            const firstWithStudents = secIds.find((sid) => (grouped.get(`${firstClass.id}-${sid}`) || []).some(matchesFilter)) ?? secIds[0];
             setOpenClasses(new Set([firstClass.id]));
             setActiveSectionMap(new Map([[firstClass.id, firstWithStudents]]));
           }
@@ -700,6 +776,9 @@ export function StudentListPanel() {
     };
 
     void loadMeta();
+    apiGet<ListApiResponse<{ id: number; name: string }>>("/api/v1/core/academic-years/?page_size=100")
+      .then((payload) => setAcademicYears(extractListData(payload)))
+      .catch(() => setAcademicYears([])); // the other filters still work
   }, []);
 
   useEffect(() => {
@@ -716,7 +795,9 @@ export function StudentListPanel() {
         setArchivedCount(summary.archived_count ?? 0);
         setNewCount(summary.new_count ?? 0);
         setNewLast7DaysCount(typeof summary.new_last_7_days_count === "number" ? summary.new_last_7_days_count : null);
+        setNewThisMonthCount(summary.new_this_month_count ?? null);
         setDocsPendingCount(summary.docs_pending_count ?? 0);
+        setImportedCount(summary.imported_files_count ?? 0);
       } catch {
         setNewLast7DaysCount(null);
         setTotalEnrolledCount(totalCount);
@@ -724,7 +805,7 @@ export function StudentListPanel() {
         setInactiveCount(students.filter((row) => !row.is_active).length);
         setArchivedCount(students.filter((row) => row.is_deleted || row.status === "deleted").length);
         setNewCount(students.length);
-        setDocsPendingCount(students.filter((row) => !row.phone || !row.date_of_birth || row.is_disabled).length);
+        setDocsPendingCount(students.filter(owesDocuments).length);
       } finally {
         setLoadingStats(false);
       }
@@ -788,19 +869,6 @@ export function StudentListPanel() {
     const now = new Date();
     return now.toLocaleString("en-US", { month: "long", year: "numeric" });
   }, []);
-  const newThisMonthCount = useMemo(() => {
-    const now = new Date();
-    const month = now.getMonth();
-    const year = now.getFullYear();
-    return students.filter((row) => {
-      const raw = (row as { created_at?: string; admission_date?: string }).created_at
-        || (row as { created_at?: string; admission_date?: string }).admission_date;
-      if (!raw) return false;
-      const d = new Date(raw);
-      if (Number.isNaN(d.getTime())) return false;
-      return d.getMonth() === month && d.getFullYear() === year;
-    }).length;
-  }, [students]);
 
   const allVisibleSelected = students.length > 0 && students.every((row) => selectedIds.includes(row.id));
 
@@ -818,69 +886,21 @@ export function StudentListPanel() {
 
   const openViewDrawer = (row: StudentRow) => {
     setViewStudentId(row.id);
-    setViewStudent({
-      ...row,
-      guardian_relation: "Guardian",
-      admission_type: row.is_active ? "New admission" : "Inactive profile",
-    });
+    setViewStudent(row);
+    setOverview(null);
     setViewError("");
     setDrawerTab("profile");
     setViewDrawerOpen(true);
-    setDrawerAttendance([]); // reset on student change
-    // Reset academic year to current year when opening a new student
-    const now = new Date();
-    setDrawerAcYearStartYear(now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1);
   };
 
   const closeViewDrawer = () => {
     setViewDrawerOpen(false);
     setViewStudentId(null);
     setViewError("");
-    setDrawerAttendance([]);
-    setDrawerAttendanceError("");
     setAchievementsAiReview("");
     setAchievementsAiError("");
     setAchievementsAiEditing(false);
   };
-
-  // Lazily fetch attendance when its tab is opened or academic year changes
-  useEffect(() => {
-    if (!viewDrawerOpen || drawerTab !== "attendance" || !viewStudentId) return;
-    if (drawerAttendanceLoading) return;
-    let cancelled = false;
-    (async () => {
-      setDrawerAttendanceLoading(true);
-      setDrawerAttendanceError("");
-      try {
-        // Fetch academic year June–May range. Backend `attendance_type` is letter codes P/A/L.
-        const url = drawerAttFetchUrl(viewStudentId, drawerAcYearStartYear);
-        const data = await apiGet<unknown>(url);
-        if (cancelled) return;
-        const raw = Array.isArray(data)
-          ? data
-          : Array.isArray((data as { results?: unknown[] })?.results)
-            ? (data as { results: unknown[] }).results
-            : Array.isArray((data as { data?: unknown[] })?.data)
-              ? (data as { data: unknown[] }).data
-              : [];
-        // Normalise: backend field is `attendance_type` (letter codes P/A/L),
-        // map to full-word status so all downstream comparisons work
-        const ATT_TYPE_MAP: Record<string, string> = { P: 'present', A: 'absent', L: 'late', F: 'absent', H: 'holiday' };
-        const list = (raw as Record<string, unknown>[]).map(r => {
-          const rawType = String(r.attendance_type ?? r.status ?? '').toUpperCase();
-          const resolvedStatus = ATT_TYPE_MAP[rawType] ?? String(r.status ?? '').toLowerCase();
-          return { ...r, status: resolvedStatus };
-        });
-        setDrawerAttendance(list as Array<{ id: number; attendance_date: string; status?: string; remarks?: string }>);
-      } catch {
-        if (!cancelled) setDrawerAttendanceError("Could not load attendance for this student.");
-      } finally {
-        if (!cancelled) setDrawerAttendanceLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewDrawerOpen, drawerTab, viewStudentId, drawerAcYearStartYear]);
 
   const toggleStudentStatus = async (reason: string = "") => {
     if (!viewStudentId || !viewStudent || viewTogglingStatus) return;
@@ -1144,35 +1164,16 @@ export function StudentListPanel() {
       return;
     }
 
-    const headers = ["Admission No", "Student", "Class", "Section", "Guardian", "Phone", "DOB", "Status"];
-    const rows = rowsToExport.map((row) => {
-      const status = row.is_deleted || row.status === "deleted" ? "Archived" : row.is_active ? (row.is_disabled ? "Docs pending" : "Active") : "Inactive";
-      return [
-        row.admission_no || "-",
-        fullName(row),
-        row.current_class ? String(classMap.get(row.current_class) || row.current_class) : "-",
-        row.current_section ? String(sectionMap.get(row.current_section) || row.current_section) : "-",
-        resolveGuardianName(row),
-        row.phone || "-",
-        formatDate(row.date_of_birth),
-        status,
-      ];
-    });
-
-    const csvText = [headers, ...rows]
-      .map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${filePrefix}-${Date.now()}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    window.setTimeout(() => {
-      URL.revokeObjectURL(url);
-      link.remove();
-    }, 0);
+    downloadCsv(`${filePrefix}-${toLocalISODate()}.csv`, [
+      { header: "Admission No", value: (row) => row.admission_no },
+      { header: "Student", value: fullName },
+      { header: "Class", value: (row) => (row.current_class ? classMap.get(row.current_class) ?? "" : "") },
+      { header: "Section", value: (row) => (row.current_section ? sectionMap.get(row.current_section) ?? "" : "") },
+      { header: "Guardian", value: resolveGuardianName },
+      { header: "Phone", value: (row) => row.phone },
+      { header: "DOB", value: (row) => formatDate(row.date_of_birth) },
+      { header: "Status", value: (row) => statusOf(row).label },
+    ], rowsToExport);
   };
 
   const downloadXlsxBlob = async (queryString: string, filename: string) => {
@@ -1195,10 +1196,16 @@ export function StudentListPanel() {
     if (debouncedSearch) params.set("search", debouncedSearch);
     if (statusFilter === "active") params.set("is_active", "true");
     else if (statusFilter === "inactive") params.set("is_active", "false");
-    params.set("include_deleted", "true");
+    else if (statusFilter === "docs") params.set("docs_pending", "true");
+    else if (statusFilter === "imported") params.set("imported", "files");
+    else if (statusFilter === "new") params.set("new_days", "30");
     if (statusFilter === "archived") params.set("deleted_only", "true");
+    else if (statusFilter === "all" || statusFilter === "new") params.set("include_deleted", "true");
+    if (!debouncedSearch) params.set("left", "no"); // as on the screen: only a search finds those who left
+    if (specialFilter) params.set("special", specialFilter);
     if (classFilter) params.set("current_class", classFilter);
     if (sectionFilter) params.set("current_section", sectionFilter);
+    if (academicYear) params.set("academic_year", academicYear);
     return params;
   };
 
@@ -1208,7 +1215,7 @@ export function StudentListPanel() {
     try {
       const params = buildFilterParams();
       await downloadXlsxBlob(params.toString(), `students-all-${Date.now()}.xlsx`);
-      setSuccess("All students exported to Excel.");
+      setSuccess("The students these filters show were exported to Excel.");
     } catch {
       setError("Failed to export students. Please try again.");
     } finally {
@@ -1237,17 +1244,6 @@ export function StudentListPanel() {
       .finally(() => setExportAllBusy(false));
   };
 
-  const handleExportVisible = () => {
-    if (exportAllBusy) return;
-    setExportAllBusy(true);
-    const params = buildFilterParams();
-    params.set("ids", students.map((s) => s.id).join(","));
-    downloadXlsxBlob(params.toString(), `students-list-${Date.now()}.xlsx`)
-      .then(() => setSuccess("Student list exported to Excel."))
-      .catch(() => setError("Failed to export student list. Please try again."))
-      .finally(() => setExportAllBusy(false));
-  };
-
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
   useEffect(() => {
@@ -1256,17 +1252,24 @@ export function StudentListPanel() {
     const loadStudentDetail = async () => {
       try {
         setViewLoading(true);
-        const detail = await apiGet<StudentDetail>(`/api/v1/students/students/${viewStudentId}/`);
+        const [detail, more] = await Promise.all([
+          apiGet<StudentDetail>(`/api/v1/students/students/${viewStudentId}/?include_deleted=1`),
+          apiGet<StudentOverview>(`/api/v1/students/students/${viewStudentId}/overview/?include_deleted=1`),
+        ]);
+        if (stale) return;
         setViewStudent(detail);
+        setOverview(more);
         setViewError("");
       } catch {
-        setViewError("Unable to load full student profile.");
+        if (!stale) setViewError("Unable to load full student profile.");
       } finally {
-        setViewLoading(false);
+        if (!stale) setViewLoading(false);
       }
     };
 
+    let stale = false; // a slower answer for the student looked at before must not replace this one
     void loadStudentDetail();
+    return () => { stale = true; };
   }, [viewDrawerOpen, viewStudentId]);
 
   // Competition results of this student, from the server
@@ -1284,7 +1287,7 @@ export function StudentListPanel() {
 
   // Fetch student's club memberships + all available clubs when drawer opens
   useEffect(() => {
-    if (!viewDrawerOpen || !viewStudentId) {
+    if (!viewDrawerOpen || !viewStudentId || !canSeeGroups) {
       setDrawerStudentClubs([]);
       return;
     }
@@ -1309,7 +1312,7 @@ export function StudentListPanel() {
       finally { setDrawerClubsLoading(false); }
     };
     void loadClubs();
-  }, [viewDrawerOpen, viewStudentId]);
+  }, [viewDrawerOpen, viewStudentId, canSeeGroups]);
 
   useEffect(() => {
     if (!viewDrawerOpen) return;
@@ -1331,17 +1334,29 @@ export function StudentListPanel() {
             <p>Browse, search, and manage every enrolled student · Click any row to see full profile.</p>
           </div>
           <div className="actions">
-            <button className="btn btn-ghost" type="button" title="Export student list" onClick={handleExportVisible} disabled={exportAllBusy}>
+            {canAdd && (<button className="btn btn-ghost" type="button" onClick={() => setImporting(true)}>Import</button>)}
+            {canExport && (<button className="btn btn-ghost" type="button" title="Export every student these filters show" onClick={() => void handleExportAll()} disabled={exportAllBusy}>
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" width="12" height="12" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 13h10"/></svg>
               Export
-            </button>
-           <Link href="/students/add">
+            </button>)}
+           {canAdd && (<Link href="/students/add">
   <button className="btn btn-primary enroll-btn">
     Enroll Student
   </button>
-</Link>
+</Link>)}
           </div>
         </div>
+
+        {importing && (
+          <BulkImport what="students" path="/api/v1/students/students/" sampleName="students-to-import"
+            onClose={() => setImporting(false)} onImported={() => setRefreshTick((n) => n + 1)} />
+        )}
+        {importedCount > 0 && statusFilter !== "imported" && (
+          <button type="button" className="w-full text-left rounded-xl px-4 py-3 my-3 text-sm font-semibold bg-[var(--warn-soft)] text-[var(--warn)]"
+            onClick={() => { clearAllFilters(); setStatusFilter("imported"); applyFilters(); }}>
+            {pluralize(importedCount, "imported student")} still {importedCount === 1 ? "needs" : "need"} a photo or documents. Show them
+          </button>
+        )}
 
         <div className="stats-grid">
           <article className="stat-card">
@@ -1362,7 +1377,7 @@ export function StudentListPanel() {
           </article>
           <article className="stat-card">
             <p className="stat-label">New this month</p>
-            <p className="stat-value">{formatCount(newThisMonthCount)}</p>
+            <p className="stat-value">{newThisMonthCount === null ? "..." : formatCount(newThisMonthCount)}</p>
             <p className="stat-hint">Enrolled in {currentMonthLabel}</p>
           </article>
           <article className={docsPendingCount > 0 ? "stat-card attention" : "stat-card"}>
@@ -1371,7 +1386,7 @@ export function StudentListPanel() {
             <p className="stat-hint">
               {docsPendingCount === 0
                 ? "All documents up to date"
-                : `${pluralize(docsPendingCount, "document")} need review`}
+                : `${pluralize(docsPendingCount, "student")} with missing documents`}
             </p>
           </article>
         </div>
@@ -1402,7 +1417,7 @@ export function StudentListPanel() {
                 <span className="sl-panel-desc">Filter by status · academic year · class · section · special needs</span>
               </div>
               <div className="sl-panel-tags">
-                {academicYear !== "all" && <span className="sl-atag p-blue">{academicYear}</span>}
+                {academicYear && <span className="sl-atag p-blue">{academicYears.find((y) => String(y.id) === academicYear)?.name}</span>}
                 {statusFilter !== "all" && <span className="sl-atag p-purple">{statusFilter}</span>}
                 {specialFilter && <span className="sl-atag p-amber">{specialFilter === "special" ? "special needs" : specialFilter === "allergy" ? "has allergy" : "on medication"}</span>}
                 {classFilter && <span className="sl-atag p-gray">{classMap.get(Number(classFilter)) || "Class"}</span>}
@@ -1445,10 +1460,8 @@ export function StudentListPanel() {
                         value={academicYear}
                         onChange={(e) => setAcademicYear(e.target.value)}
                       >
-                        <option value="all">All years</option>
-                        <option value="2026-27">2026 – 27</option>
-                        <option value="2025-26">2025 – 26</option>
-                        <option value="2024-25">2024 – 25</option>
+                        <option value="">All years</option>
+                        {academicYears.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}
                       </select>
                     </div>
                     <div className="sl-fg">
@@ -1497,6 +1510,7 @@ export function StudentListPanel() {
                           { v: "inactive", label: "Inactive", n: inactiveCount },
                           { v: "new", label: "New", n: newCount },
                           { v: "docs", label: "Docs pending", n: docsPendingCount },
+                          { v: "imported", label: "Imported, files needed", n: importedCount },
                           { v: "archived", label: "Archived", n: archivedCount },
                         ] as const).map((p) => (
                           <button
@@ -1548,7 +1562,13 @@ export function StudentListPanel() {
                     <button type="button" className="sl-ptag saved" onClick={() => { clearAllFilters(); setStatusFilter("active"); applyFilters(); }}>All active</button>
                     <button type="button" className="sl-ptag saved" onClick={() => { clearAllFilters(); setSpecialFilter("special"); applyFilters(); }}>Special needs</button>
                     <button type="button" className="sl-ptag saved" onClick={() => { clearAllFilters(); setStatusFilter("docs"); applyFilters(); }}>Docs pending</button>
-                    <button type="button" className="sl-ptag" onClick={() => setSuccess("Preset saved!")}>+ Save current</button>
+                    {presets.map((preset) => (
+                      <span key={preset.name} style={{ display: "inline-flex" }}>
+                        <button type="button" className="sl-ptag saved" onClick={() => openPreset(preset)}>{preset.name}</button>
+                        <button type="button" className="sl-ptag" aria-label={`Remove preset ${preset.name}`} onClick={() => keepPresets(presets.filter((p) => p !== preset))}>×</button>
+                      </span>
+                    ))}
+                    <button type="button" className="sl-ptag" onClick={savePreset}>+ Save current</button>
                     <button type="button" className="sl-reset-btn" onClick={clearAllFilters}>Reset all</button>
                     <button type="button" className="sl-apply-btn" onClick={applyFilters}>Apply</button>
                   </div>
@@ -1602,27 +1622,8 @@ export function StudentListPanel() {
                 ) : classes.length === 0 ? (
                   <div className="sl-empty">No classes configured.</div>
                 ) : (() => {
-                  // Predicate: does a student row match the currently-applied secondary filter?
-                  // (status / special). Class & section filters are already honoured by the
-                  // load query; here we narrow per-class visibility further.
-                  const matchesFilter = (r: StudentRow): boolean => {
-                    if (statusFilter === "active" && !(r.is_active && !r.is_disabled && !(r.is_deleted || r.status === "deleted"))) return false;
-                    if (statusFilter === "inactive" && !(!r.is_active && !(r.is_deleted || r.status === "deleted"))) return false;
-                    if (statusFilter === "archived" && !(r.is_deleted || r.status === "deleted")) return false;
-                    if (statusFilter === "docs" && !r.is_disabled) return false;
-                    if (statusFilter === "new") {
-                      const created = (r as { created_at?: string }).created_at;
-                      const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-                      if (!created || new Date(created).getTime() < cutoff) return false;
-                    }
-                    if (specialFilter === "special" && !(r as { has_special_needs?: boolean }).has_special_needs) return false;
-                    if (specialFilter === "allergy" && !(r as { has_allergy?: boolean }).has_allergy) return false;
-                    if (specialFilter === "meds" && !(r as { on_medication?: boolean }).on_medication) return false;
-                    return true;
-                  };
-
                   const baseClasses = classFilter ? classes.filter((c) => String(c.id) === classFilter) : classes;
-                  const hasStudentFilter = statusFilter !== "all" || specialFilter !== "";
+                  const hasStudentFilter = statusFilter !== "all" || specialFilter !== "" || (filterApplied && !!debouncedSearch);
                   const classesToRender = (!hasStudentFilter || showWholeSchool)
                     ? baseClasses
                     : baseClasses.filter((cls) => {
@@ -1645,7 +1646,7 @@ export function StudentListPanel() {
                         </div>
                       )}
                       {classesToRender.length === 0 ? (
-                        <div className="sl-empty">No classes have students matching the current filter.</div>
+                        <div className="sl-empty">{classSectionLoading.size > 0 ? "Loading students…" : "No students match this filter."}</div>
                       ) : classesToRender.map((cls) => {
                     const clsSections = classSectionsMap.get(cls.id) || [];
                     const isOpen = openClasses.has(cls.id);
@@ -1655,7 +1656,7 @@ export function StudentListPanel() {
                     const allClsStudents = clsSections.flatMap((s) => classSectionStudents.get(`${cls.id}-${s.id}`) || []);
                     const loadedStudentCount = allClsStudents.length;
                     const activeStudentCount = allClsStudents.filter((r) => r.is_active && !(r.is_deleted || r.status === "deleted")).length;
-                    const docsPendingClsCount = allClsStudents.filter((r) => r.is_disabled).length;
+                    const docsPendingClsCount = allClsStudents.filter(owesDocuments).length;
                     const specialNeedsClsCount = allClsStudents.filter((r) => (r as { has_special_needs?: boolean }).has_special_needs).length;
                     const hasLoadedAny = clsSections.some((s) => classSectionStudents.has(`${cls.id}-${s.id}`));
                     // Use API-supplied total_students before student rows are fetched
@@ -1707,7 +1708,7 @@ export function StudentListPanel() {
                                   {clsSections.map((sec) => {
                                     const secLabel = formatSectionLabel(String(sec.name || sec.section_name || ""), sec.id);
                                     const secKey = `${cls.id}-${sec.id}`;
-                                    const secCount = classSectionStudents.get(secKey)?.length;
+                                    const secCount = classSectionStudents.get(secKey)?.filter(matchesFilter).length;
                                     return (
                                       <button
                                         key={sec.id}
@@ -1729,10 +1730,7 @@ export function StudentListPanel() {
                                   if (activeSec !== sec.id) return null;
                                   const secKey = `${cls.id}-${sec.id}`;
                                   const isLoadingSec = classSectionLoading.has(secKey);
-                                  const rawSecStudents = classSectionStudents.get(secKey);
-                                  // Always show ALL students in the section (active + inactive + archived)
-                                  // so editing status doesn't make a row disappear from the list.
-                                  const secStudents = rawSecStudents;
+                                  const secStudents = classSectionStudents.get(secKey)?.filter(matchesFilter);
                                   const secLabel = formatSectionLabel(String(sec.name || sec.section_name || ""), sec.id);
                                   // ── Pagination (client-side) ────────────────────
                                   const secTotal = secStudents ? secStudents.length : 0;
@@ -1787,14 +1785,14 @@ export function StudentListPanel() {
                                                       )}
                                                     </span>
                                                   </label>
-                                                  <button
+                                                  {canExport && (<button
                                                     type="button"
                                                     className="sl-sec-export"
                                                     onClick={() => buildCsvAndDownload(secStudents, `${clsLabel}-${secLabel}`)}
                                                   >
                                                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" width="12" height="12"><path d="M8 3v7M5 7l3 3 3-3M3 13h10"/></svg>
                                                     Export
-                                                  </button>
+                                                  </button>)}
                                                 </div>
 
                                                 {/* Bulk actions bar — appears when at least one student in this section is selected */}
@@ -1817,10 +1815,10 @@ export function StudentListPanel() {
                                                     <strong>{selectedIds.length} selected</strong>
                                                     <div className="sl-sec-bulk-actions">
                                                       {statusFilter === "archived" ? (
-                                                        <button type="button" className="bulk-btn" title="Unarchive selected students" onClick={() => void handleBulkUnarchive()} disabled={bulkBusy}>Unarchive</button>
+                                                        canRestore ? <button type="button" className="bulk-btn" title="Unarchive selected students" onClick={() => void handleBulkUnarchive()} disabled={bulkBusy}>Unarchive</button> : null
                                                       ) : (
                                                         <>
-                                                          {anyInactive ? (
+                                                          {canEdit && anyInactive ? (
                                                             <button
                                                               type="button"
                                                               className="bulk-btn"
@@ -1840,7 +1838,7 @@ export function StudentListPanel() {
                                                               disabled={bulkBusy}
                                                             >Activate</button>
                                                           ) : null}
-                                                          {anyActive ? (
+                                                          {canEdit && anyActive ? (
                                                             <button
                                                               type="button"
                                                               className="bulk-btn"
@@ -1860,11 +1858,13 @@ export function StudentListPanel() {
                                                               disabled={bulkBusy}
                                                             >Deactivate</button>
                                                           ) : null}
+                                                          {canEdit && anyActive ? (
+                                                            <Link className="bulk-btn" title="Pass out, transfer or leave: settle fees, books and access step by step" href={`/students/leaving?students=${selectedIds.join(",")}`}>Leaving school</Link>
+                                                          ) : null}
                                                         </>
                                                       )}
-                                                      <button type="button" className="bulk-btn" title="Message selected guardians (coming soon)" disabled>Message parents</button>
-                                                      <button type="button" className="bulk-btn" title="Export selected students" onClick={handleExportSelected} disabled={bulkBusy || exportAllBusy}>{exportAllBusy ? "Exporting…" : "Export selected"}</button>
-                                                      {statusFilter !== "archived" ? (
+                                                      {canExport && (<button type="button" className="bulk-btn" title="Export selected students" onClick={handleExportSelected} disabled={bulkBusy || exportAllBusy}>{exportAllBusy ? "Exporting…" : "Export selected"}</button>)}
+                                                      {canArchive && statusFilter !== "archived" ? (
                                                         <button
                                                           type="button"
                                                           className="bulk-btn danger"
@@ -1913,10 +1913,10 @@ export function StudentListPanel() {
                                               <tbody>
                                                 {secVisibleStudents.map((row) => {
                                                   const isRowSelected = selectedIds.includes(row.id);
-                                                  const isArchived = row.is_deleted || row.status === "deleted";
-                                                  const rowCls = [isRowSelected ? "row-selected" : "", isArchived ? "row-archived" : ""].filter(Boolean).join(" ") || undefined;
+                                                  const archived = isArchived(row);
+                                                  const rowCls = [isRowSelected ? "row-selected" : "", archived ? "row-archived" : ""].filter(Boolean).join(" ") || undefined;
                                                   return (
-                                                  <tr key={row.id} onClick={() => openViewDrawer(row)} style={{ cursor: "pointer", borderLeft: row.is_disabled ? "3px solid #ef4444" : undefined }} className={rowCls}>
+                                                  <tr key={row.id} onClick={() => openViewDrawer(row)} style={{ cursor: "pointer", borderLeft: owesDocuments(row) ? "3px solid var(--warn)" : undefined }} className={rowCls}>
                                                     <td onClick={(e) => e.stopPropagation()} style={{ width: 36 }}>
                                                       <input
                                                         type="checkbox"
@@ -1949,24 +1949,28 @@ export function StudentListPanel() {
                                                     <td onClick={(e) => e.stopPropagation()}>
                                                       <button
                                                         type="button"
-                                                        className={row.is_deleted || row.status === "deleted" ? "status archived" : row.is_active && !row.is_disabled ? "status active" : row.is_disabled ? "status pending" : "status inactive"}
+                                                        className={statusOf(row).className}
+                                                        title={statusOf(row).title}
                                                         onClick={() => openViewDrawer(row)}
                                                       >
-                                                        {row.is_deleted || row.status === "deleted" ? "Archived" : row.is_active ? (row.is_disabled ? "Docs pending" : "Active") : "Inactive"}
+                                                        {statusOf(row).label}
                                                       </button>
+                                                      {awaitsFiles(row) && (
+                                                        <button type="button" className="status pending" style={{ marginTop: 4 }} onClick={() => openViewDrawer(row)}
+                                                          title={`Added by bulk import. Still to upload: ${filesNeeded(row).join(", ")}`}>
+                                                          Imported
+                                                        </button>
+                                                      )}
                                                     </td>
                                                     <td onClick={(e) => e.stopPropagation()}>
                                                       <div className="row-actions">
                                                         <button type="button" className="icon-action icon-view" title="View student profile" onClick={() => openViewDrawer(row)}>
                                                           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" width="14" height="14"><circle cx="8" cy="6" r="3"/><path d="M2 13c0-3.314 2.686-5 6-5s6 1.686 6 5"/></svg>
                                                         </button>
-                                                        <Link href={`/students/add?mode=edit&id=${row.id}`} className="icon-action icon-edit" title="Edit student">
+                                                        {canEdit && (<Link href={`/students/add?mode=edit&id=${row.id}`} className="icon-action icon-edit" title="Edit student">
                                                           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" width="14" height="14"><path d="M11 2l3 3-8 8H3v-3L11 2z"/></svg>
-                                                        </Link>
-                                                        <button type="button" className="icon-action icon-msg" title="Message parent" onClick={(e) => e.stopPropagation()} disabled>
-                                                          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" width="14" height="14"><path d="M14 3H2a1 1 0 00-1 1v7a1 1 0 001 1h5l2 2 2-2h3a1 1 0 001-1V4a1 1 0 00-1-1z"/></svg>
-                                                        </button>
-                                                        {!(row.is_deleted || row.status === "deleted") && (
+                                                        </Link>)}
+                                                        {canArchive && !(row.is_deleted || row.status === "deleted") && (
                                                           <button type="button" className="icon-action icon-archive" title="Archive student" onClick={(e) => {
                                                             e.stopPropagation();
                                                             openReasonModal({
@@ -2039,7 +2043,7 @@ export function StudentListPanel() {
                                                   >›</button>
                                                 </div>
                                               )}
-                                              <Link href="/students/add" className="sl-add-link">+ Add student</Link>
+                                              {canAdd && (<Link href="/students/add" className="sl-add-link">+ Add student</Link>)}
                                             </div>
                                           </div>
                                         </>
@@ -2068,7 +2072,11 @@ export function StudentListPanel() {
           <aside className="view-drawer" role="dialog" aria-modal="true" aria-label="Student profile preview" onClick={(event) => event.stopPropagation()}>
             <div className="drawer-head">
               <div className="drawer-id">
-                <span className="drawer-avatar">{viewStudent ? fullName(viewStudent).slice(0, 2).toUpperCase() : "ST"}</span>
+                {viewStudent?.photo ? (
+                  <AuthImage src={viewStudent.photo} alt={fullName(viewStudent)} className="drawer-avatar" style={{ objectFit: "cover" }} fallback={<span className="drawer-avatar">{initialsOf(viewStudent)}</span>} />
+                ) : (
+                  <span className="drawer-avatar">{viewStudent ? initialsOf(viewStudent) : "ST"}</span>
+                )}
                 <div>
                   <h3>{viewStudent ? fullName(viewStudent) : "Loading..."}</h3>
                   <p>{viewStudent?.admission_no || "-"} · {viewStudent?.current_class ? classMap.get(viewStudent.current_class) || viewStudent.current_class : "-"} · {viewStudent?.current_section ? sectionMap.get(viewStudent.current_section) || viewStudent.current_section : "-"}</p>
@@ -2080,9 +2088,9 @@ export function StudentListPanel() {
             <div className="drawer-tabs">
               <button type="button" className={drawerTab === "profile" ? "tab active" : "tab"} onClick={() => setDrawerTab("profile")}>Profile</button>
               <button type="button" className={drawerTab === "academic" ? "tab active" : "tab"} onClick={() => setDrawerTab("academic")}>Academic</button>
-              <button type="button" className={drawerTab === "attendance" ? "tab active" : "tab"} onClick={() => setDrawerTab("attendance")}>Attendance</button>
-              <button type="button" className={drawerTab === "fees" ? "tab active" : "tab"} onClick={() => setDrawerTab("fees")}>Fees</button>
-              <button type="button" className={drawerTab === "achievements" ? "tab active" : "tab"} onClick={() => setDrawerTab("achievements")}>Achievements</button>
+              <button type="button" className={drawerTab === "documents" ? "tab active" : "tab"} onClick={() => setDrawerTab("documents")}>Documents</button>
+              {canSeeAttendance && (<button type="button" className={drawerTab === "attendance" ? "tab active" : "tab"} onClick={() => setDrawerTab("attendance")}>Attendance</button>)}
+              {canSeeGroups && (<button type="button" className={drawerTab === "achievements" ? "tab active" : "tab"} onClick={() => setDrawerTab("achievements")}>Achievements</button>)}
             </div>
 
             <div className="drawer-body">
@@ -2103,23 +2111,38 @@ export function StudentListPanel() {
                     <div className="drawer-row"><span>Gender</span><strong>{viewStudent?.gender ? viewStudent.gender.charAt(0).toUpperCase() + viewStudent.gender.slice(1) : "-"}</strong></div>
                     <div className="drawer-row">
                       <span>Status</span>
-                      <span className={
-                        viewStudent?.is_deleted || viewStudent?.status === "deleted" ? "status archived" :
-                        viewStudent?.is_active && !viewStudent?.is_disabled ? "status active" :
-                        viewStudent?.is_disabled ? "status pending" : "status inactive"
-                      }>
-                        {viewStudent?.is_deleted || viewStudent?.status === "deleted" ? "Archived" :
-                         viewStudent?.is_active ? (viewStudent?.is_disabled ? "Docs pending" : "Active") : "Inactive"}
-                      </span>
+                      <span className={statusOf(viewStudent).className}>{statusOf(viewStudent).label}</span>
                     </div>
+                    {owesDocuments(viewStudent) && (
+                      <div className="drawer-row">
+                        <span>Still to hand in</span>
+                        <strong>{viewStudent.missing_documents!.map((d) => <span key={d.type} style={{ display: "block" }}>{d.label}{d.due ? `, promised by ${formatDate(d.due)}` : ""}</span>)}</strong>
+                      </div>
+                    )}
                   </div>
                   <div className="drawer-section">
-                    <p className="drawer-section-title">Contact</p>
-                    <div className="drawer-row"><span>Guardian</span><strong>{viewStudent ? resolveGuardianName(viewStudent) : "-"}</strong></div>
-                    <div className="drawer-row"><span>Phone</span><strong>{viewStudent ? resolveGuardianPhone(viewStudent) : "-"}</strong></div>
+                    <p className="drawer-section-title">Parents &amp; contact</p>
+                    {(viewStudent.guardians?.length ? viewStudent.guardians : [null]).map((g, i) => (
+                      <div className="drawer-row" key={g?.id ?? "none"}>
+                        <span>{g?.relation ? g.relation.charAt(0).toUpperCase() + g.relation.slice(1) : i ? "" : "Guardian"}</span>
+                        <strong>{g ? <>{g.full_name}{g.phone ? <><br /><a href={`tel:${g.phone}`}>{g.phone}</a></> : null}</> : resolveGuardianName(viewStudent)}</strong>
+                      </div>
+                    ))}
+                    <div className="drawer-row"><span>Student phone</span><strong>{viewStudent.phone || "-"}</strong></div>
                     <div className="drawer-row"><span>Email</span><strong>{viewStudent?.email || "-"}</strong></div>
                     <div className="drawer-row"><span>Address</span><strong>{[viewStudent?.address_line, viewStudent?.city, viewStudent?.district, viewStudent?.state, viewStudent?.pincode].filter(Boolean).join(", ") || "-"}</strong></div>
                   </div>
+                  {!!overview?.siblings.length && (
+                    <div className="drawer-section">
+                      <p className="drawer-section-title">Brothers &amp; sisters in this school</p>
+                      {overview.siblings.map((s) => (
+                        <div className="drawer-row" key={s.id}>
+                          <span>{[s.class_name, s.section_name].filter(Boolean).join(" - ") || "-"}</span>
+                          <strong>{s.name}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
 
@@ -2128,349 +2151,35 @@ export function StudentListPanel() {
                   <p className="drawer-section-title">Academic</p>
                   <div className="drawer-row"><span>Class &amp; Section</span><strong>{viewStudent?.current_class ? classMap.get(viewStudent.current_class) || viewStudent.current_class : "-"} / {viewStudent?.current_section ? sectionMap.get(viewStudent.current_section) || viewStudent.current_section : "-"}</strong></div>
                   <div className="drawer-row"><span>Roll no</span><strong>{viewStudent?.roll_no || "-"}</strong></div>
-                  <div className="drawer-row"><span>Academic year</span><strong>{viewStudent?.academic_year_name || "2026–27"}</strong></div>
-                  <div className="drawer-row"><span>Admission type</span><strong>{viewStudent?.admission_type || "New admission"}</strong></div>
+                  <div className="drawer-row"><span>Academic year</span><strong>{overview?.academic_year || "-"}</strong></div>
+                  <div className="drawer-row"><span>House</span><strong>{overview?.house || "-"}</strong></div>
+                  <div className="drawer-row"><span>Admission type</span><strong>{viewStudent.admission_type || "-"}</strong></div>
+                  <div className="drawer-section">
+                    <p className="drawer-section-title">Subjects</p>
+                    {overview?.subjects.length ? overview.subjects.map((s) => (
+                      <div className="drawer-row" key={s.name}><span>{s.category}</span><strong>{s.name}</strong></div>
+                    )) : <p className="drawer-note">No subjects are set for this class yet.</p>}
+                  </div>
+                  {overview?.marks && (
+                    <div className="drawer-section">
+                      <p className="drawer-section-title">Exam marks</p>
+                      {overview.marks.length ? overview.marks.map((m, i) => (
+                        <div className="drawer-row" key={i}>
+                          <span>{m.exam_name || "Exam"}</span>
+                          <strong>{m.subject || "-"}: {m.absent ? "Absent" : `${m.obtained} / ${m.full_marks}`}</strong>
+                        </div>
+                      )) : <p className="drawer-note">No marks entered yet.</p>}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {drawerTab === "attendance" && (() => {
-                const ATT_MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-                const attMap: Record<string, string> = {};
-                drawerAttendance.forEach(a => { attMap[a.attendance_date] = (a.status || '').toLowerCase(); });
-                const firstDay = new Date(attViewYear, attViewMonth, 1).getDay();
-                const daysInMonth = new Date(attViewYear, attViewMonth + 1, 0).getDate();
-                const startOffset = (firstDay + 6) % 7;
-                const monthPrefix = `${attViewYear}-${String(attViewMonth + 1).padStart(2, '0')}`;
-                const monthRecs = drawerAttendance.filter(a => a.attendance_date.startsWith(monthPrefix));
-                const mPresent = monthRecs.filter(a => (a.status || '').toLowerCase() === 'present').length;
-                const mAbsent = monthRecs.filter(a => (a.status || '').toLowerCase() === 'absent').length;
-                const mLate = monthRecs.filter(a => ['late', 'late_arrival'].includes((a.status || '').toLowerCase())).length;
-                const total = drawerAttendance.length;
-                const present = drawerAttendance.filter(a => (a.status || '').toLowerCase() === 'present').length;
-                const absent = drawerAttendance.filter(a => (a.status || '').toLowerCase() === 'absent').length;
-                const late = drawerAttendance.filter(a => ['late', 'late_arrival'].includes((a.status || '').toLowerCase())).length;
-                const pct = total > 0 ? Math.round((present / total) * 100) : 0;
-                const circumference = 2 * Math.PI * 24;
-                /* Build monthly data for ALL recorded months (not just last 6) */
-                const allMonthKeys = Array.from(new Set(drawerAttendance.map(a => a.attendance_date.slice(0, 7)))).sort();
-                const allMonthData = allMonthKeys.map(key => {
-                  const [y, m] = key.split('-').map(Number);
-                  const recs = drawerAttendance.filter(a => a.attendance_date.startsWith(key));
-                  const p = recs.filter(a => (a.status || '').toLowerCase() === 'present').length;
-                  return { label: ATT_MONTH_NAMES[m - 1], pct: recs.length > 0 ? Math.round((p / recs.length) * 100) : -1, key, year: y, monthIdx: m - 1, total: recs.length };
-                });
-                /* Full academic year for trend chart — Jun→May, driven by drawerAcYearStartYear */
-                const acYearStartYear = drawerAcYearStartYear;
-                const acYearEndYear = acYearStartYear + 1;
-                const acYearLabel = `${acYearStartYear}-${String(acYearEndYear).slice(-2)}`;
-                const acYearStart = `${acYearStartYear}-06`;
-                const acYearMonthData = Array.from({ length: 12 }, (_, i) => {
-                  // months: Jun(5)…May(4) of next year
-                  const mo = (5 + i) % 12; // 5=Jun,6=Jul,...,4=May
-                  const yr = mo >= 5 ? acYearStartYear : acYearEndYear;
-                  const prefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
-                  const recs = drawerAttendance.filter(a => a.attendance_date.startsWith(prefix));
-                  const p = recs.filter(a => (a.status || '').toLowerCase() === 'present').length;
-                  const isFuture = prefix > new Date().toISOString().slice(0, 7);
-                  return { label: ATT_MONTH_NAMES[mo], pct: recs.length > 0 ? Math.round((p / recs.length) * 100) : (isFuture ? -2 : -1), key: prefix, isFuture };
-                });
-                // Backwards-compat alias used below
-                const monthData = acYearMonthData;
-                const STATUS_STYLE: Record<string, { bg: string; color: string; dot: string }> = {
-                  present: { bg: '#f0fdf4', color: '#16a34a', dot: '#22c55e' },
-                  absent: { bg: '#fef2f2', color: '#dc2626', dot: '#ef4444' },
-                  late: { bg: '#fffbeb', color: '#d97706', dot: '#f59e0b' },
-                  late_arrival: { bg: '#fffbeb', color: '#d97706', dot: '#f59e0b' },
-                  early_pickup: { bg: '#f0f9ff', color: '#0284c7', dot: '#38bdf8' },
-                  early_departure: { bg: '#f0f9ff', color: '#0284c7', dot: '#38bdf8' },
-                  medical: { bg: '#fdf4ff', color: '#9333ea', dot: '#c084fc' },
-                  permission: { bg: '#f0f9ff', color: '#0369a1', dot: '#38bdf8' },
-                };
-                const INCIDENT_STATUS_SET = new Set(['absent', 'late', 'late_arrival', 'early_pickup', 'early_departure', 'medical', 'permission']);
-                const today = new Date().toISOString().split('T')[0];
-                const todayPrefix = today.slice(0, 7);
-                const canGoNext = new Date(attViewYear, attViewMonth + 1, 1) <= new Date();
-                /* All incident records grouped by month for the academic year, no future months */
-                const incidentMonths = allMonthData
-                  .filter(md => md.key >= acYearStart && md.key <= todayPrefix)
-                  .map(md => {
-                    const recs = drawerAttendance
-                      .filter(a => a.attendance_date.startsWith(md.key) && INCIDENT_STATUS_SET.has((a.status || '').toLowerCase()))
-                      .sort((a, b) => b.attendance_date.localeCompare(a.attendance_date));
-                    return { ...md, incidents: recs };
-                  })
-                  .filter(md => md.incidents.length > 0)
-                  .sort((a, b) => b.key.localeCompare(a.key));
+              {drawerTab === "documents" && viewStudentId && (
+                <StudentPapers studentId={viewStudentId} missing={owesDocuments(viewStudent) ? viewStudent.missing_documents ?? [] : []} />
+              )}
 
-                const AccordionHeader = ({ title, open, onToggle, badge }: { title: string; open: boolean; onToggle: () => void; badge?: string }) => (
-                  <button type="button" onClick={onToggle} style={{
-                    width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    background: open ? '#f5f3ff' : '#f8f9ff', border: '1px solid', borderColor: open ? '#c4b5fd' : '#eceef6',
-                    borderRadius: open ? '10px 10px 0 0' : 10, padding: '10px 14px', cursor: 'pointer',
-                    transition: 'background 0.2s', userSelect: 'none',
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 13, fontWeight: 700, color: open ? '#4f39f6' : '#374151' }}>{title}</span>
-                      {badge && <span style={{ fontSize: 10, background: open ? '#ede9fe' : '#e5e7eb', color: open ? '#5b21b6' : '#6b7280', borderRadius: 20, padding: '1px 7px', fontWeight: 700 }}>{badge}</span>}
-                    </div>
-                    <span style={{ fontSize: 14, color: open ? '#4f39f6' : '#9ca3af', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', lineHeight: 1 }}>▾</span>
-                  </button>
-                );
-
-                return (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {drawerAttendanceLoading ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}>
-                        <div style={{ height: 80, borderRadius: 12, background: 'linear-gradient(90deg,#e2e8f0 0%,#f1f5f9 40%,#e2e8f0 80%)', animation: 'inspireShimmer 1.4s linear infinite' }} />
-                        <div style={{ height: 60, borderRadius: 10, background: 'linear-gradient(90deg,#e2e8f0 0%,#f1f5f9 40%,#e2e8f0 80%)', animation: 'inspireShimmer 1.4s linear infinite' }} />
-                        <div style={{ height: 180, borderRadius: 10, background: 'linear-gradient(90deg,#e2e8f0 0%,#f1f5f9 40%,#e2e8f0 80%)', animation: 'inspireShimmer 1.4s linear infinite' }} />
-                        <p style={{ textAlign: 'center', fontSize: 12, color: '#9ca3af', margin: 0 }}>Loading attendance data…</p>
-                      </div>
-                    ) : drawerAttendanceError ? (
-                      <div style={{ textAlign: 'center', padding: '24px 12px' }}>
-                        <div style={{ fontSize: 32, marginBottom: 8 }}>⚠️</div>
-                        <p style={{ margin: 0, fontSize: 13, color: '#b91c1c', fontWeight: 600 }}>{drawerAttendanceError}</p>
-                        <p style={{ margin: '4px 0 0', fontSize: 12, color: '#9ca3af' }}>Check that the student has attendance records in the system.</p>
-                      </div>
-                    ) : (
-                      <>
-                        {/* ════ ACCORDION A: Overview & Trends ════ */}
-                        <div style={{ borderRadius: 10, overflow: 'hidden', boxShadow: attOpenOverall ? '0 2px 8px rgba(79,57,246,0.08)' : 'none' }}>
-                          {/* Academic year switcher row */}
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 2 }}>
-                            <button type="button" onClick={() => { setDrawerAcYearStartYear(y => y - 1); setDrawerAttendance([]); }}
-                              style={{ background: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 13, color: '#374151', lineHeight: 1.5 }}>‹</button>
-                            <span style={{ fontSize: 13, fontWeight: 700, color: '#374151', minWidth: 60, textAlign: 'center' }}>{acYearLabel}</span>
-                            <button type="button"
-                              onClick={() => {
-                                const currAcStart = new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1;
-                                if (drawerAcYearStartYear < currAcStart) { setDrawerAcYearStartYear(y => y + 1); setDrawerAttendance([]); }
-                              }}
-                              disabled={(new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1) <= drawerAcYearStartYear}
-                              style={{ background: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 13, color: '#374151', lineHeight: 1.5, opacity: (new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1) <= drawerAcYearStartYear ? 0.4 : 1 }}>›</button>
-                          </div>
-                          <AccordionHeader title="Overview & Trends" open={attOpenOverall} onToggle={() => { setAttOpenOverall(o => !o); setAttOpenCalendar(false); setAttOpenIncidents(false); }} badge={total > 0 ? `${pct}%` : undefined} />
-                          {attOpenOverall && (
-                            <div style={{ border: '1px solid #c4b5fd', borderTop: 'none', borderRadius: '0 0 10px 10px', background: '#fff', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                              {total > 0 ? (
-                                <>
-                                  {/* Professional attendance summary card */}
-                                  <div style={{ background: '#f8f9ff', border: '1px solid #e0e4f2', borderRadius: 12, padding: '14px 16px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-                                      <div>
-                                        <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#9ca3af', marginBottom: 2 }}>Overall Attendance</div>
-                                        <div style={{ fontSize: 22, fontWeight: 800, color: pct >= 90 ? '#16a34a' : pct >= 75 ? '#d97706' : '#dc2626', lineHeight: 1 }}>{pct}%</div>
-                                        <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 3 }}>{total} school days recorded</div>
-                                      </div>
-                                      <div style={{ position: 'relative', width: 54, height: 54, flexShrink: 0 }}>
-                                        <svg width="54" height="54" viewBox="0 0 54 54">
-                                          <circle cx="27" cy="27" r="22" fill="none" stroke="#e5e7eb" strokeWidth="5" />
-                                          <circle cx="27" cy="27" r="22" fill="none"
-                                            stroke={pct >= 90 ? '#22c55e' : pct >= 75 ? '#f59e0b' : '#ef4444'}
-                                            strokeWidth="5" strokeLinecap="round"
-                                            strokeDasharray={`${2 * Math.PI * 22}`}
-                                            strokeDashoffset={`${2 * Math.PI * 22 * (1 - pct / 100)}`}
-                                            transform="rotate(-90 27 27)" style={{ transition: 'stroke-dashoffset 0.6s ease' }} />
-                                        </svg>
-                                        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 11, color: pct >= 90 ? '#16a34a' : pct >= 75 ? '#d97706' : '#dc2626' }}>{pct}%</div>
-                                      </div>
-                                    </div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 6 }}>
-                                      {[
-                                        { label: 'Present', count: present, color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0' },
-                                        { label: 'Absent', count: absent, color: '#dc2626', bg: '#fef2f2', border: '#fecaca' },
-                                        { label: 'Late', count: late, color: '#d97706', bg: '#fffbeb', border: '#fde68a' },
-                                      ].map(s => (
-                                        <div key={s.label} style={{ background: s.bg, border: `1px solid ${s.border}`, borderRadius: 8, padding: '6px 8px', textAlign: 'center' }}>
-                                          <div style={{ fontWeight: 800, fontSize: 16, color: s.color, lineHeight: 1 }}>{s.count}</div>
-                                          <div style={{ fontSize: 10, color: s.color, fontWeight: 600, marginTop: 2, opacity: 0.85 }}>{s.label}</div>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                  {/* Academic year bar chart */}
-                                  {monthData.some(m => m.pct >= 0) && (
-                                    <div style={{ background: '#f8f9ff', border: '1px solid #eceef6', borderRadius: 10, padding: '10px 12px' }}>
-                                      <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#747896', marginBottom: 8 }}>Academic Year {acYearLabel} · click to navigate</div>
-                                      <div style={{ display: 'flex', gap: 2, alignItems: 'flex-end', height: 56 }}>
-                                        {monthData.map(md => {
-                                          const barH = md.pct >= 0 ? Math.max(4, md.pct * 0.42) : 4;
-                                          const barColor = md.isFuture ? '#f3f4f6' : md.pct < 0 ? '#e5e7eb' : md.pct >= 90 ? '#22c55e' : md.pct >= 75 ? '#f59e0b' : '#ef4444';
-                                          const isActive = md.key === `${attViewYear}-${String(attViewMonth + 1).padStart(2, '0')}`;
-                                          return (
-                                            <div key={md.key} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, cursor: md.isFuture ? 'default' : 'pointer' }}
-                                              onClick={() => { if (!md.isFuture) { const [y, mo] = md.key.split('-').map(Number); setAttViewYear(y); setAttViewMonth(mo - 1); setAttOpenCalendar(true); setAttOpenOverall(false); setAttOpenIncidents(false); } }}>
-                                              <div style={{ fontSize: 8, color: isActive ? '#4f39f6' : '#9ca3af', fontWeight: isActive ? 800 : 600, minHeight: 12 }}>{!md.isFuture && md.pct >= 0 ? `${md.pct}%` : ''}</div>
-                                              <div style={{ width: '100%', background: barColor, borderRadius: '3px 3px 0 0', height: md.isFuture ? 3 : barH, outline: isActive ? '2px solid #4f39f6' : 'none', transition: 'height 0.4s ease' }} />
-                                              <div style={{ fontSize: 8, color: isActive ? '#4f39f6' : '#9ca3af', fontWeight: isActive ? 700 : 400 }}>{md.label}</div>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                      <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-                                        {[{ color: '#22c55e', label: '≥90%' }, { color: '#f59e0b', label: '75–89%' }, { color: '#ef4444', label: '<75%' }, { color: '#e5e7eb', label: 'No data' }].map(l => (
-                                          <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                                            <div style={{ width: 8, height: 8, borderRadius: 2, background: l.color }} />
-                                            <span style={{ fontSize: 9, color: '#6b7280' }}>{l.label}</span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
-                                  {/* Per-month summary table */}
-                                  {allMonthData.length > 0 && (
-                                    <div style={{ background: '#f8f9ff', border: '1px solid #eceef6', borderRadius: 10, overflow: 'hidden' }}>
-                                      <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#747896', padding: '8px 12px', borderBottom: '1px solid #eceef6' }}>Month-wise Summary</div>
-                                      <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto auto', fontSize: 11, color: '#374151' }}>
-                                        {allMonthData.slice().reverse().map((md) => {
-                                          const pctColor = md.pct < 0 ? '#9ca3af' : md.pct >= 90 ? '#16a34a' : md.pct >= 75 ? '#d97706' : '#dc2626';
-                                          return (
-                                            <Fragment key={md.key}>
-                                              <div style={{ padding: '6px 12px', borderBottom: '1px solid #f1f5f9', fontWeight: 600, whiteSpace: 'nowrap' }}>{md.label} {md.year}</div>
-                                              <div style={{ padding: '6px 4px', borderBottom: '1px solid #f1f5f9' }}>
-                                                <div style={{ height: 6, borderRadius: 3, background: '#e5e7eb', overflow: 'hidden' }}>
-                                                  {md.pct >= 0 && <div style={{ height: '100%', width: `${md.pct}%`, background: pctColor, borderRadius: 3, transition: 'width 0.4s' }} />}
-                                                </div>
-                                              </div>
-                                              <div style={{ padding: '6px 8px', borderBottom: '1px solid #f1f5f9', fontWeight: 700, color: pctColor, textAlign: 'right', whiteSpace: 'nowrap' }}>{md.pct >= 0 ? `${md.pct}%` : '—'}</div>
-                                              <div style={{ padding: '6px 12px', borderBottom: '1px solid #f1f5f9', color: '#9ca3af', textAlign: 'right', fontSize: 10 }}>{md.total}d</div>
-                                            </Fragment>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
-                                </>
-                              ) : (
-                                <div style={{ textAlign: 'center', padding: '24px 12px', color: '#9ca3af' }}>
-                                  <div style={{ fontSize: 36, marginBottom: 8 }}>📅</div>
-                                  <p style={{ margin: 0, fontWeight: 600, color: '#6b7280', fontSize: 13 }}>No attendance records found</p>
-                                  <p style={{ margin: '4px 0 0', fontSize: 12 }}>Records will appear once attendance is marked in the system.</p>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* ════ ACCORDION B: Monthly Calendar ════ */}
-                        <div style={{ borderRadius: 10, overflow: 'hidden', boxShadow: attOpenCalendar ? '0 2px 8px rgba(79,57,246,0.08)' : 'none' }}>
-                          <AccordionHeader title="Monthly Calendar" open={attOpenCalendar} onToggle={() => { setAttOpenCalendar(o => !o); setAttOpenOverall(false); setAttOpenIncidents(false); }} badge={`${ATT_MONTH_NAMES[attViewMonth]} ${attViewYear}`} />
-                          {attOpenCalendar && (
-                            <div style={{ border: '1px solid #c4b5fd', borderTop: 'none', borderRadius: '0 0 10px 10px', background: '#fff', overflow: 'hidden' }}>
-                              {/* Nav header */}
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 14px', background: '#f8f9ff', borderBottom: '1px solid #eceef6' }}>
-                                <button type="button" onClick={() => { const d = new Date(attViewYear, attViewMonth - 1, 1); setAttViewYear(d.getFullYear()); setAttViewMonth(d.getMonth()); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4f39f6', fontSize: 18, lineHeight: 1, padding: '0 2px' }}>‹</button>
-                                <div style={{ fontWeight: 700, fontSize: 13, color: '#1a1d33' }}>{ATT_MONTH_NAMES[attViewMonth]} {attViewYear}</div>
-                                <button type="button" onClick={() => { const d = new Date(attViewYear, attViewMonth + 1, 1); setAttViewYear(d.getFullYear()); setAttViewMonth(d.getMonth()); }} disabled={!canGoNext} style={{ background: 'none', border: 'none', cursor: canGoNext ? 'pointer' : 'default', color: '#4f39f6', fontSize: 18, lineHeight: 1, padding: '0 2px', opacity: canGoNext ? 1 : 0.25 }}>›</button>
-                              </div>
-                              {/* Month mini-stats */}
-                              {monthRecs.length > 0 && (
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', borderBottom: '1px solid #eceef6' }}>
-                                  {[{ label: 'Present', count: mPresent, color: '#16a34a', bg: '#f0fdf4' }, { label: 'Absent', count: mAbsent, color: '#dc2626', bg: '#fef2f2' }, { label: 'Late', count: mLate, color: '#d97706', bg: '#fffbeb' }].map((s, idx) => (
-                                    <div key={s.label} style={{ textAlign: 'center', padding: '7px 4px', background: s.bg, borderRight: idx < 2 ? '1px solid #eceef6' : 'none' }}>
-                                      <div style={{ fontWeight: 800, fontSize: 15, color: s.color, lineHeight: 1 }}>{s.count}</div>
-                                      <div style={{ fontSize: 10, color: s.color, opacity: 0.8, fontWeight: 600, marginTop: 2 }}>{s.label}</div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                              {/* Calendar grid */}
-                              <div style={{ padding: '10px 8px 12px' }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2, marginBottom: 4 }}>
-                                  {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
-                                    <div key={i} style={{ textAlign: 'center', fontSize: 10, fontWeight: 700, color: i === 6 ? '#dc2626' : i === 5 ? '#9ca3af' : '#9ca3af', padding: '2px 0' }}>{d}</div>
-                                  ))}
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2 }}>
-                                  {Array(startOffset).fill(null).map((_, i) => <div key={`e${i}`} />)}
-                                  {Array(daysInMonth).fill(null).map((_, i) => {
-                                    const day = i + 1;
-                                    const dateStr = `${attViewYear}-${String(attViewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                                    const st = attMap[dateStr];
-                                    const sc = st ? (STATUS_STYLE[st] || null) : null;
-                                    const isToday = dateStr === today;
-                                    const isFuture = dateStr > today;
-                                    const colIdx = (startOffset + i) % 7;
-                                    const isSunday = colIdx === 6;
-                                    const isSaturday = colIdx === 5;
-                                    const isWeekend = isSaturday || isSunday;
-                                    return (
-                                      <div key={day} title={`${dateStr}${st ? ` — ${st}` : ''}`} style={{
-                                        aspectRatio: '1', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        borderRadius: 5, fontSize: 10, fontWeight: isToday ? 800 : 500,
-                                        background: isToday ? '#4f39f6' : sc ? sc.bg : isFuture ? 'transparent' : isWeekend ? '#fafafa' : '#f3f4f6',
-                                        color: isToday ? '#fff' : sc ? sc.color : isFuture ? '#d1d5db' : isSunday ? '#dc2626' : isSaturday ? '#9ca3af' : '#9ca3af',
-                                        border: isToday ? '2px solid #4f39f6' : sc ? `1px solid ${sc.dot}50` : isSunday && !isFuture ? '1px solid #fecaca' : '1px solid transparent',
-                                      }}>{day}</div>
-                                    );
-                                  })}
-                                </div>
-                                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                                  {[{ color: '#22c55e', bg: '#f0fdf4', label: 'Present' }, { color: '#ef4444', bg: '#fef2f2', label: 'Absent' }, { color: '#f59e0b', bg: '#fffbeb', label: 'Late' }, { color: '#9ca3af', bg: '#f3f4f6', label: 'No data' }].map(l => (
-                                    <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                                      <div style={{ width: 10, height: 10, borderRadius: 3, background: l.bg, border: `1px solid ${l.color}60` }} />
-                                      <span style={{ fontSize: 9, color: '#6b7280' }}>{l.label}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* ════ ACCORDION C: Leave & Incident Log ════ */}
-                        <div style={{ borderRadius: 10, overflow: 'hidden', boxShadow: attOpenIncidents ? '0 2px 8px rgba(79,57,246,0.08)' : 'none' }}>
-                          <AccordionHeader title="Leave & Incident Log" open={attOpenIncidents} onToggle={() => { setAttOpenIncidents(o => !o); setAttOpenOverall(false); setAttOpenCalendar(false); }} badge={incidentMonths.reduce((s, m) => s + m.incidents.length, 0) > 0 ? String(incidentMonths.reduce((s, m) => s + m.incidents.length, 0)) : undefined} />
-                          {attOpenIncidents && (
-                            <div style={{ border: '1px solid #c4b5fd', borderTop: 'none', borderRadius: '0 0 10px 10px', background: '#fff', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                              <p style={{ margin: 0, fontSize: 11, color: '#6b7280' }}>Absences, late arrivals, early pick-ups, medical & permission records for the current academic year.</p>
-                              {incidentMonths.length === 0 ? (
-                                <div style={{ textAlign: 'center', padding: '20px 12px' }}>
-                                  <div style={{ fontSize: 30, marginBottom: 6 }}>🌟</div>
-                                  <p style={{ margin: 0, fontWeight: 600, color: '#16a34a', fontSize: 13 }}>Perfect record this year!</p>
-                                  <p style={{ margin: '4px 0 0', fontSize: 12, color: '#9ca3af' }}>No absences or incidents recorded for the academic year.</p>
-                                </div>
-                              ) : incidentMonths.map(md => (
-                                <div key={md.key}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                                    <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
-                                    <span style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>{md.label} {md.year} · {md.incidents.length} record{md.incidents.length !== 1 ? 's' : ''}</span>
-                                    <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                    {md.incidents.map(rec => {
-                                      const st = (rec.status || '').toLowerCase();
-                                      const c = STATUS_STYLE[st] || { bg: '#f3f4f6', color: '#6b7280', dot: '#9ca3af' };
-                                      const icon = st === 'absent' ? '❌' : st.includes('early') ? '🔔' : st === 'medical' ? '🏥' : st === 'permission' ? '📋' : '⏰';
-                                      const label = (rec.status || '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                                      return (
-                                        <div key={rec.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, background: c.bg, border: `1px solid ${c.dot}35`, borderRadius: 8, padding: '7px 10px' }}>
-                                          <span style={{ fontSize: 13, flexShrink: 0, marginTop: 1 }}>{icon}</span>
-                                          <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ fontSize: 12, fontWeight: 700, color: c.color }}>{label}</div>
-                                            {rec.remarks && <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2, lineHeight: 1.4 }}>{rec.remarks}</div>}
-                                          </div>
-                                          <div style={{ fontSize: 11, color: '#9ca3af', whiteSpace: 'nowrap', flexShrink: 0, paddingTop: 1 }}>{formatDate(rec.attendance_date)}</div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {drawerTab === "fees" && (
-                <div className="drawer-section">
-                  <p className="drawer-section-title">Fees</p>
-                  <p className="drawer-note">Fee module integration is coming soon.</p>
-                </div>
+              {drawerTab === "attendance" && viewStudentId && (
+                <AttendanceHistory key={viewStudentId} who="student" load={loadStudentAttendance(viewStudentId)} />
               )}
 
               {drawerTab === "achievements" && (() => {
@@ -2550,10 +2259,10 @@ export function StudentListPanel() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                         <span style={{ fontSize: 16 }}>🏛️</span>
                         <span style={{ fontSize: 12, fontWeight: 700, color: '#5b21b6' }}>Club Memberships</span>
-                        <button type="button" onClick={() => { setClubAddOpen(v => !v); setClubAddTarget(''); }}
+                        {canChangeClubs && (<button type="button" onClick={() => { setClubAddOpen(v => !v); setClubAddTarget(''); }}
                           style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 6, padding: '3px 10px', cursor: 'pointer' }}>
                           + Add Club
-                        </button>
+                        </button>)}
                       </div>
                       {clubAddOpen && (
                         <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center' }}>
@@ -2607,7 +2316,7 @@ export function StudentListPanel() {
                               {m.role && m.role !== 'member' && (
                                 <span style={{ fontSize: 10, color: m.color, background: `${m.color}20`, borderRadius: 8, padding: '1px 5px', fontWeight: 700 }}>{m.role}</span>
                               )}
-                              <button type="button" title="Leave club"
+                              {canChangeClubs && (<button type="button" title="Leave club"
                                 onClick={async () => {
                                   if (!viewStudentId) return;
                                   setClubSaving(true);
@@ -2623,7 +2332,7 @@ export function StudentListPanel() {
                                   } catch { /* silent */ }
                                   finally { setClubSaving(false); }
                                 }}
-                                style={{ fontSize: 10, color: '#9ca3af', background: 'none', border: 'none', cursor: 'pointer', padding: '0 0 0 2px', lineHeight: 1 }}>✕</button>
+                                style={{ fontSize: 10, color: '#9ca3af', background: 'none', border: 'none', cursor: 'pointer', padding: '0 0 0 2px', lineHeight: 1 }}>✕</button>)}
                             </div>
                           ))}
                         </div>
@@ -2755,25 +2464,14 @@ export function StudentListPanel() {
             </div>
 
             <div className="drawer-footer">
-              <button type="button" className="outline-btn drawer-msg-btn" disabled title="Message parent (coming soon)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" width="13" height="13" style={{marginRight:5}}><path d="M14 3H2a1 1 0 00-1 1v7a1 1 0 001 1h5l2 2 2-2h3a1 1 0 001-1V4a1 1 0 00-1-1z"/></svg>
-                Message parent
-              </button>
-              <button
+              {canEdit && (<button
                 type="button"
                 className={viewStudent?.is_active ? "outline-btn" : "solid-btn"}
                 onClick={() => {
                   if (!viewStudent) return;
                   const willDeactivate = viewStudent.is_active;
                   if (willDeactivate) {
-                    openReasonModal({
-                      title: `Deactivate ${fullName(viewStudent)}`,
-                      message: "Pick a reason for deactivating this student. They can be reactivated later.",
-                      presets: DEACTIVATE_REASONS,
-                      confirmLabel: "Deactivate",
-                      variant: "danger",
-                      execute: async (reason) => { await toggleStudentStatus(reason); },
-                    });
+                    setLeavingFor(viewStudent);
                   } else {
                     setPendingConfirm({
                       title: "Confirm Activation",
@@ -2789,8 +2487,8 @@ export function StudentListPanel() {
                 title={viewStudent?.is_active ? "Deactivate this student" : "Activate this student"}
               >
                 {viewTogglingStatus ? "Updating..." : viewStudent?.is_active ? "Deactivate" : "Activate"}
-              </button>
-              <Link
+              </button>)}
+              {canEdit && (<Link
                 href={viewStudentId ? `/students/add?mode=edit&id=${viewStudentId}` : "/students/add"}
                 className="solid-btn drawer-edit-btn"
                 style={{
@@ -2813,7 +2511,7 @@ export function StudentListPanel() {
               >
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13"><path d="M11 2l3 3-8 8H3v-3L11 2z"/></svg>
                 Edit profile
-              </Link>
+              </Link>)}
             </div>
           </aside>
         </div>
@@ -2830,6 +2528,26 @@ export function StudentListPanel() {
         onConfirm={() => void runPendingConfirm()}
         onCancel={() => { if (!confirming) setPendingConfirm(null); }}
       />
+
+      {leavingFor && (
+        <LeavingSteps
+          studentId={leavingFor.id}
+          studentName={fullName(leavingFor)}
+          onClose={() => setLeavingFor(null)}
+          onChanged={(text) => { setLeavingFor(null); closeViewDrawer(); setSuccess(text); setError(""); setClassSectionStudents(new Map()); refreshList(); }}
+          onPause={() => {
+            setLeavingFor(null);
+            openReasonModal({
+              title: `Pause ${fullName(leavingFor)}`,
+              message: "The student stays on the school's records but no longer counts as active, and the parent cannot see this child until you activate them again. Pick a reason.",
+              presets: DEACTIVATE_REASONS,
+              confirmLabel: "Pause",
+              variant: "danger",
+              execute: async (reason) => { await toggleStudentStatus(reason); },
+            });
+          }}
+        />
+      )}
 
       {pendingReason !== null && (
         <div className="reason-overlay" role="dialog" aria-modal="true" onClick={() => { if (!reasonBusy) setPendingReason(null); }}>
@@ -3815,7 +3533,7 @@ export function StudentListPanel() {
         .drawer-tabs {
           padding: 10px 18px;
           display: grid;
-          grid-template-columns: repeat(5, minmax(0, 1fr));
+          grid-template-columns: repeat(4, minmax(0, 1fr));
           gap: 6px;
           border-bottom: 1px solid #eceef6;
         }

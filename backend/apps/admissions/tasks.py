@@ -69,6 +69,8 @@ def process_bulk_job(self, job_id: int) -> dict:
 
         try:
             if job.action == "send_whatsapp":
+                if adapter.is_stub:
+                    raise ValueError("WhatsApp is not set up for this school, so nothing was sent.")
                 result = adapter.send_whatsapp(
                     to=inquiry.phone,
                     body=job.payload.get("text", ""),
@@ -88,13 +90,15 @@ def process_bulk_job(self, job_id: int) -> dict:
                 inquiry.save(update_fields=["last_contacted_at"])
 
             elif job.action == "send_sms":
-                result = adapter.send_sms(to=inquiry.phone, body=job.payload.get("text", ""))
+                from apps.communication.sms import send_sms
+                outcome, _, error = send_sms(inquiry.phone, job.payload.get("text", ""), school=job.school)
+                if outcome != "sent":
+                    raise ValueError(f"SMS not sent. {error}")
                 ContactLog.objects.create(
                     inquiry=inquiry,
                     channel="sms",
                     direction="outbound",
-                    status="delivered",
-                    provider_message_id=result.get("message_id", ""),
+                    status="sent",
                     body=job.payload.get("text", ""),
                     performed_by=job.created_by,
                 )
@@ -102,19 +106,16 @@ def process_bulk_job(self, job_id: int) -> dict:
                 inquiry.save(update_fields=["last_contacted_at"])
 
             elif job.action == "send_email":
-                from django.core.mail import send_mail
-                send_mail(
-                    subject=job.payload.get("subject", ""),
-                    message=job.payload.get("body", ""),
-                    from_email=None,  # uses DEFAULT_FROM_EMAIL
-                    recipient_list=[inquiry.email],
-                    fail_silently=False,
-                )
+                from apps.communication.school_mail import mail_address
+                if not inquiry.email:
+                    raise ValueError("This enquiry has no email address.")
+                mail_address(job.school, inquiry.email, job.payload.get("subject") or "Message from the school",
+                             job.payload.get("body", ""), event="admission_enquiry", created_by=job.created_by)
                 ContactLog.objects.create(
                     inquiry=inquiry,
                     channel="email",
                     direction="outbound",
-                    status="delivered",
+                    status="sent",
                     subject=job.payload.get("subject", ""),
                     body=job.payload.get("body", ""),
                     performed_by=job.created_by,
@@ -176,7 +177,10 @@ def send_followup_reminders() -> dict:
     Can also be triggered manually:
         python manage.py send_followup_reminders
     """
+    from django.contrib.auth import get_user_model
+
     from apps.admissions.models import AdmissionInquiry, ContactLog
+    from apps.communication.events import ring_many
 
     today = timezone.localdate()
     due = AdmissionInquiry.objects.filter(
@@ -186,6 +190,7 @@ def send_followup_reminders() -> dict:
 
     created = 0
     skipped = 0
+    by_school: dict = {}
 
     for inquiry in due:
         try:
@@ -212,8 +217,13 @@ def send_followup_reminders() -> dict:
                 body=body,
             )
             created += 1
+            by_school.setdefault(inquiry.school, []).append(inquiry.full_name)
         except Exception as exc:
             logger.warning("send_followup_reminders: failed for inquiry %s: %s", inquiry.id, exc)
+
+    for school, names in by_school.items():
+        admins = get_user_model().objects.filter(school=school, is_school_admin=True, is_active=True)
+        ring_many(school, admins, f"{len(names)} admission follow-up(s) due today", ", ".join(names)[:500], link_url="/admissions/command-center")
 
     logger.info(
         "send_followup_reminders: created=%s skipped(already_done)=%s",

@@ -1,5 +1,6 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen, Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardList,
@@ -492,7 +493,7 @@ function ChapterTopicsAndPlans({
   const { topics, loading, refetch } = useLessonTopics(lesson.id);
   const { plans, refetch: refetchPlans } = useLessonPlanners({ classId: lesson.school_class, sectionId: lesson.section, subjectId: lesson.subject });
   const lessonPlans = plans.filter((p) => p.lesson_id === lesson.id);
-  const blankForm = { sub_topic: "", lesson_date: new Date().toISOString().slice(0, 10), general_objectives: "", teaching_method: "Explanation", topic_ids: [] as number[] };
+  const blankForm = { sub_topic: "", lesson_date: toLocalISODate(), general_objectives: "", teaching_method: "Explanation", topic_ids: [] as number[] };
   const [showForm, setShowForm] = useState(false);
   const [editingPlanId, setEditingPlanId] = useState<number | null>(null);
   const [deletingPlan, setDeletingPlan] = useState<LessonPlanner | null>(null);
@@ -839,17 +840,17 @@ function LessonPlanRow({ plan, topicNames, onSubmit, onEdit, onDelete }: { plan:
 function HomeworkPanel({ classId, sectionId, subjectId, showToast }: { classId: number; sectionId: number | null; subjectId: number; showToast: (m: string, t?: "success" | "error") => void }) {
   const { homeworks, refetch } = useHomeworkList(classId, sectionId, subjectId);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ description: "", submission_date: new Date().toISOString().slice(0, 10), marks: 10 });
+  const [form, setForm] = useState({ description: "", submission_date: toLocalISODate(), marks: 10 });
   const [openId, setOpenId] = useState<number | null>(null);
 
   const add = async () => {
     try {
       await createHomework({
         class_id: classId, section_id: sectionId, subject_id: subjectId,
-        homework_date: new Date().toISOString().slice(0, 10),
+        homework_date: toLocalISODate(),
         submission_date: form.submission_date, description: form.description, marks: form.marks,
       });
-      setShowForm(false); setForm({ description: "", submission_date: new Date().toISOString().slice(0, 10), marks: 10 });
+      setShowForm(false); setForm({ description: "", submission_date: toLocalISODate(), marks: 10 });
       void refetch(); showToast("Homework assigned.");
     } catch { showToast("Could not add homework.", "error"); }
   };
@@ -922,7 +923,7 @@ function UploadContentButton({ classId, sectionId, showToast, defaultType = "sy"
       fd.append("content_type", contentType);
       fd.append("class_id", String(classId));
       if (sectionId) fd.append("section_id", String(sectionId));
-      fd.append("upload_date", new Date().toISOString().slice(0, 10));
+      fd.append("upload_date", toLocalISODate());
       fd.append("file_upload", file);
       await uploadContent(fd);
       setOpen(false); setTitle(""); setFile(null);

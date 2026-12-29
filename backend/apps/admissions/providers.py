@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────────────────────────────────────
 
 class AbstractSMSAdapter(ABC):
+    is_stub = False
+
     @abstractmethod
     def send_sms(self, to: str, body: str) -> dict[str, Any]:
         """Send SMS. Returns dict with at least `message_id` and `status`."""
@@ -91,7 +93,12 @@ class TwilioAdapter(AbstractSMSAdapter):
 # ──────────────────────────────────────────────────────────────────────────────
 
 class StubAdapter(AbstractSMSAdapter):
-    """No-op adapter that logs instead of sending real messages. Use in dev/test."""
+    """No-op adapter that logs instead of sending real messages. Use in dev/test.
+
+    Never report its answer to a person as "sent": check `is_stub` first.
+    """
+
+    is_stub = True
 
     def send_sms(self, to: str, body: str) -> dict[str, Any]:
         logger.info("[STUB] SMS to=%s body=%s", to, body[:60])

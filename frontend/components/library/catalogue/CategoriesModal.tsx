@@ -157,7 +157,7 @@ export function CategoriesModal({ categories, can, onChanged, onClose, notify }:
               <Field
                 label="Prefix code"
                 error={errors.code}
-                hint={codeLocked ? "Locked: this category has titles." : "Leave blank to derive it from the name."}
+                hint={codeLocked ? "Locked: this category has titles." : form.id ? "Leave blank to keep the current code." : "Leave blank to derive it from the name."}
               >
                 <input
                   style={{ ...inputStyle, fontFamily: "var(--font-mono)", textTransform: "uppercase" }}

@@ -3,8 +3,9 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import s from "./StudentMultiClassPanel.module.css";
 import { API_BASE_URL } from "@/lib/api";
+import { apiRequestWithRefresh } from "@/lib/api-auth";
 
-interface EnrolledStudent { name:string; admissionNo:string; rollNo:string; className:string; sectionName:string; academicYear:string; }
+interface EnrolledStudent { id?:number; classId?:number; name:string; admissionNo:string; rollNo:string; className:string; sectionName:string; academicYear:string; }
 interface AISuggestion { lang2:string; lang3:string; sport:string; art:string; }
 interface MockStudent { id:number; name:string; admNo:string; rollNo:string; status:"done"|"partial"|"empty"; optionalSubjects?:string[]; optionalByCategory?:Record<string,string[]>; }
 interface MockSection {
@@ -17,7 +18,7 @@ interface MockSection {
 }
 interface MockClass { id:number; label:string; sections:MockSection[]; }
 interface KpiStats { enrolled:number; assigned:number; partial:number; pending:number; }
-type Tab = "assign"|"filter"|"browse";
+type Tab = "assign"|"browse";
 
 /* Subject categories now come from what the school admin configured in
    Academics ▸ Foundation ▸ Subjects (ClassSubjectEntry.subject_type), fetched
@@ -64,6 +65,19 @@ function useCategoryConfig(classId:number|null) {
   return {catConfig:data, catLoading:loading};
 }
 
+/** Save the optional subjects chosen for one student. Throws with the server's reason when they are not saved. */
+async function saveChosenSubjects(studentId:number,selections:Record<string,string|string[]>) {
+  const assignments=CATEGORY_ORDER.flatMap(category=>{
+    const v=selections[category];
+    return (Array.isArray(v)?v:v?[v]:[]).map(subject_name=>({category,subject_name}));
+  });
+  await apiRequestWithRefresh("/api/v1/students/subject-assignments/upsert-optional/",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({student_id:studentId,assignments}),
+  });
+}
+
 function buildCardDefs(catConfig:CategoryConfig|null) {
   if(!catConfig) return [] as {id:CategoryKey;title:string;options:string[]}[];
   return CATEGORY_ORDER
@@ -86,7 +100,6 @@ const EditPenIcon = ({size=13}:{size?:number}) => (<svg width={size} height={siz
 const SparkleIcon = ({size=14,color="#fff"}:{size?:number;color?:string}) => (<svg width={size} height={size} viewBox="0 0 16 16" fill="none"><path d="M8 1L9.3 5.7L14 7L9.3 8.3L8 13L6.7 8.3L2 7L6.7 5.7L8 1Z" fill={color} stroke={color} strokeWidth="0.5"/></svg>);
 const LangIcon = () => (<svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="1.3"/><path d="M4.2 6.5C4.2 9.2 5.2 11 6.5 11s2.3-1.8 2.3-4.5S7.8 2 6.5 2 4.2 3.8 4.2 6.5Z" stroke="currentColor" strokeWidth="1.3"/><path d="M1.5 6.5h10" stroke="currentColor" strokeWidth="1.3"/></svg>);
 const LockIcon = () => (<svg width="13" height="13" viewBox="0 0 13 13" fill="none"><rect x="2" y="6" width="9" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.4"/><path d="M4 6V4.5A2.5 2.5 0 0 1 9 4.5V6" stroke="currentColor" strokeWidth="1.4"/></svg>);
-const FunnelIcon = () => (<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 3h12l-4.5 5V14L6.5 13V8L2 3Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/></svg>);
 const TrophyIcon = () => (<svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M4 2h5v5a2.5 2.5 0 0 1-5 0V2Z" stroke="currentColor" strokeWidth="1.3"/><path d="M6.5 9v2M4.5 11h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/><path d="M4 3.5H2.5A1 1 0 0 0 2 4.5C2 5.8 2.8 6.5 4 6.8M9 3.5h1.5a1 1 0 0 1 .5 1 2.2 2.2 0 0 1-2 2.3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>);
 const PaletteIcon = () => (<svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1.5A5 5 0 1 0 10 9.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/><circle cx="4" cy="5" r="0.8" fill="currentColor"/><circle cx="6.5" cy="3.5" r="0.8" fill="currentColor"/><circle cx="9" cy="5" r="0.8" fill="currentColor"/><path d="M10 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z" stroke="currentColor" strokeWidth="1.3"/></svg>);
 const UsersIcon = () => (<svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><circle cx="3.5" cy="3.5" r="1.5"/><path d="M0 8a3.5 3.5 0 0 1 7 0H0Z"/><circle cx="7" cy="3" r="1.3"/><path d="M5.5 8h4a2.8 2.8 0 0 0-4-2.5"/></svg>);
@@ -602,21 +615,7 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
     if(!student||!cls)return;
     setSaving(true);setSaveErr("");
     try{
-      const token=typeof window!=="undefined"?localStorage.getItem("school_erp_access_token")??"":"";
-      const assignments:{category:string;subject_name:string}[]=[];
-      for(const key of CATEGORY_ORDER){
-        const v=selections[key];
-        if(Array.isArray(v)) v.forEach(name=>assignments.push({category:key,subject_name:name}));
-        else if(v) assignments.push({category:key,subject_name:v});
-      }
-      const res=await fetch(`${API_BASE_URL}/api/v1/students/subject-assignments/upsert-optional/`,{
-        method:"POST",
-        headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({student_id:student.id,assignments}),
-      });
-      let json:{success?:boolean;message?:string}={};
-      try{json=await res.json();}catch{}
-      if(!res.ok){setSaveErr(json.message||`Save failed (${res.status})`);return;}
+      await saveChosenSubjects(student.id,selections);
       const byCategory:Record<string,string[]>={};
       for(const key of CATEGORY_ORDER){
         const v=selections[key];
@@ -630,7 +629,7 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
         cardDefs.length===0||filledCount>=cardDefs.length?"done":filledCount>0?"partial":"empty";
       onSave(student.id, byCategory, newStatus);
       onClose();
-    }catch(e){setSaveErr("Network error. Please try again.");}
+    }catch(e){setSaveErr(e instanceof Error&&e.message?e.message:"Could not save. Please try again.");}
     finally{setSaving(false);}
   };
 
@@ -708,7 +707,6 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
 export function StudentMultiClassPanel() {
   const router=useRouter();
   const [enrolled,setEnrolled]=useState<EnrolledStudent>({name:"",admissionNo:"",rollNo:"",className:"",sectionName:"",academicYear:""});
-  const autoOpenedForEnrolledRef=useRef(false);
   useEffect(()=>{
     try{const raw=typeof window!=="undefined"&&localStorage.getItem("eskoolia_last_enrolled_student");if(raw)setEnrolled(JSON.parse(raw));}catch{}
   },[]);
@@ -758,18 +756,15 @@ export function StudentMultiClassPanel() {
   const hasEnrolledContext=!!(enrolled.name||enrolled.admissionNo);
   const [assignOpen,setAssignOpen]=useState(false);
   useEffect(()=>{ if(hasEnrolledContext) setAssignOpen(true); },[hasEnrolledContext]);
-  const [filterOpen,setFilterOpen]=useState(false);
   const assignSecRef=useRef<HTMLDivElement|null>(null);
-  const filterSecRef=useRef<HTMLDivElement|null>(null);
   const browseSecRef=useRef<HTMLDivElement|null>(null);
   const scrollToTab=(id:Tab)=>{
-    const el=id==="assign"?assignSecRef.current:id==="filter"?filterSecRef.current:browseSecRef.current;
+    const el=id==="assign"?assignSecRef.current:browseSecRef.current;
     if(el)el.scrollIntoView({behavior:"smooth",block:"start"});
   };
-  const [filterChips,setFilterChips]=useState<string[]>([]);
   const [selections,setSelections]=useState<Record<string,string|string[]>>({});
 
-  const enrolledClassId=classList.find(c=>c.label===enrolled.className)?.id ?? null;
+  const enrolledClassId=enrolled.classId ?? classList.find(c=>c.label===enrolled.className)?.id ?? null;
   const {catConfig}=useCategoryConfig(enrolledClassId);
   const mandatory=catConfig?.mandatory??[];
   const [cardDefs,setCardDefs]=useState<{id:CategoryKey;title:string;options:string[]}[]>([]);
@@ -787,42 +782,24 @@ export function StudentMultiClassPanel() {
     });
   };
   const resetSelections=()=>setSelections({});
+  const [savingEnrolled,setSavingEnrolled]=useState(false);
+  const [enrolledErr,setEnrolledErr]=useState("");
+  const saveEnrolled=async()=>{
+    if(!enrolled.id){setEnrolledErr("Choose the student under Browse & edit below, then assign the subjects there.");return;}
+    setSavingEnrolled(true);setEnrolledErr("");
+    try{
+      await saveChosenSubjects(enrolled.id,selections);
+      localStorage.removeItem("eskoolia_last_enrolled_student");
+      window.sessionStorage.setItem("students:list:flash",`Subjects saved for ${enrolled.name}.`);
+      router.push("/students/list");
+    }catch(e){
+      setEnrolledErr(e instanceof Error&&e.message?e.message:"Could not save. Please try again.");
+      setSavingEnrolled(false);
+    }
+  };
   const [aiSug,setAiSug]=useState<AISuggestion|null>(null);const[aiLoading,setAiLoading]=useState(false);
   const [editStudent,setEditStudent]=useState<MockStudent|null>(null);
   const [editClass,setEditClass]=useState<MockClass|null>(null);
-
-  useEffect(()=>{
-    if(autoOpenedForEnrolledRef.current||classListLoading||classList.length===0)return;
-    if(!enrolled.admissionNo&&!enrolled.name)return;
-
-    const norm=(value:string)=>String(value||"").trim().toLowerCase();
-    const admission=norm(enrolled.admissionNo);
-    const roll=norm(enrolled.rollNo);
-    const name=norm(enrolled.name);
-
-    const classCandidates=enrolled.className
-      ?classList.filter((cl)=>norm(cl.label)===norm(enrolled.className))
-      :classList;
-
-    for(const cls of classCandidates){
-      for(const sec of cls.sections){
-        const matched=sec.students.find((st)=>{
-          const admNo=norm(st.admNo);
-          const rollNo=norm(st.rollNo);
-          const studentName=norm(st.name);
-          if(admission&&admNo===admission)return true;
-          if(roll&&rollNo===roll)return true;
-          return !!name&&studentName===name;
-        });
-        if(matched){
-          setEditClass(cls);
-          setEditStudent(matched);
-          autoOpenedForEnrolledRef.current=true;
-          return;
-        }
-      }
-    }
-  },[classListLoading,classList,enrolled]);
 
   const enrolledIdx=classList.findIndex(c=>c.label===enrolled.className);
 
@@ -834,7 +811,6 @@ export function StudentMultiClassPanel() {
 
   useEffect(()=>{if(enrolled.className&&enrolled.sectionName)fetchAI(enrolled.className,enrolled.sectionName);},[enrolled.className,enrolled.sectionName,fetchAI]);
 
-  const allStudents=classList.flatMap(cl=>cl.sections.flatMap(sec=>sec.students));
 
   // School-wide activity ticker: every sport/club/co_curricular/optional subject configured in
   // Academics ▸ Foundation ▸ Subjects, with its real assigned-student count (0 if none yet).
@@ -865,10 +841,6 @@ export function StudentMultiClassPanel() {
   }).filter(row=>row.items.length>0);
 
   // Subject names configured per category, for the (display-only) Smart Filter dropdowns
-  const filterOptionsFor=(key:CategoryKey)=>{
-    if(tickerData && key in tickerData) return tickerData[key].map(it=>it.name);
-    return Array.from(new Set(allStudents.flatMap(st=>st.optionalByCategory?.[key]??[])));
-  };
 
   return (
     <div className={s.root}>
@@ -924,9 +896,9 @@ export function StudentMultiClassPanel() {
       <div className={s.pageBody}>
         {/* Action Nav */}
         <div className={s.actionNav}>
-          {([{id:"assign" as Tab,step:"01",label:"Assign subjects",icon:<PlusIcon/>},{id:"filter" as Tab,step:"02",label:"Smart filter",icon:<FunnelIcon/>},{id:"browse" as Tab,step:"03",label:"Browse & edit",icon:<DocIcon/>}]).map(t=>(
+          {([{id:"assign" as Tab,step:"01",label:"Assign subjects",icon:<PlusIcon/>},{id:"browse" as Tab,step:"02",label:"Browse & edit",icon:<DocIcon/>}]).map(t=>(
             <button key={t.id} className={`${s.navTab} ${activeTab===t.id?s.navTabActive:""}`}
-              onClick={()=>{setActiveTab(t.id);if(t.id==="filter")setFilterOpen(true);if(t.id==="assign")setAssignOpen(true);scrollToTab(t.id);}}>
+              onClick={()=>{setActiveTab(t.id);if(t.id==="assign")setAssignOpen(true);scrollToTab(t.id);}}>
               <span className={s.navTabStep}>{t.step}</span>{t.icon} {t.label}
             </button>
           ))}
@@ -1003,51 +975,17 @@ export function StudentMultiClassPanel() {
             <PreviewBadges mandatoryCount={mandatory.length} selections={selections}/>
             <div className={s.saveButtons}>
               <button className={s.btnReset} onClick={resetSelections}>Reset</button>
-              <button className={s.btnSave} onClick={()=>{if(typeof window!=="undefined")localStorage.removeItem("eskoolia_last_enrolled_student");router.push("/students/list");}}><CheckIcon/> Save &amp; assign to student</button>
+              {enrolledErr&&<div className={s.saveErrMsg} role="alert">{enrolledErr}</div>}
+              <button className={s.btnSave} onClick={()=>void saveEnrolled()} disabled={savingEnrolled}><CheckIcon/> {savingEnrolled?"Saving…":<>Save &amp; assign to student</>}</button>
             </div>
           </div>
           </>}
         </div>
 
-        {/* Section 02 Smart Filter */}
-        <div className={s.filterCard} ref={filterSecRef}>
-          <div className={`${s.filterTrigger} ${filterOpen?s.filterTriggerOpen:""}`} onClick={()=>setFilterOpen(v=>!v)}>
-            <span className={s.stepBadge}>02</span>
-            <span className={s.filterIconBox}><FunnelIcon/></span>
-            <div><div className={s.filterTitle}>Smart filters</div><div className={s.filterSub}>Find students across any combination of class &middot; section &middot; language &middot; sport &middot; art.</div></div>
-            <div className={s.triggerRight}>
-              {filterChips.map(c=><span key={c} className={s.darkChip}>{c} <span className={s.darkChipX} onClick={e=>{e.stopPropagation();setFilterChips(fc=>fc.filter(x=>x!==c));}}>&#215;</span></span>)}
-              {filterChips.length>0&&<button className={s.btnGhost} style={{fontSize:11,padding:"4px 8px"}} onClick={e=>{e.stopPropagation();setFilterChips([]);}}>Clear</button>}
-              <ChevronIcon open={filterOpen}/>
-            </div>
-          </div>
-          {filterOpen&&(
-            <div className={s.filterBody}>
-              <div className={s.filterGrid8}>
-                <label className={s.fLbl}><span>Search</span><input className={s.filterInput} placeholder="Search students..."/></label>
-                <label className={s.fLbl}><span>Class</span><select className={s.filterInput}>{["Nursery","LKG","UKG",...Array.from({length:10},(_,i)=>`Grade ${i+1}`)].map(o=><option key={o}>{o}</option>)}</select></label>
-                <label className={s.fLbl}><span>Section</span><select className={s.filterInput}><option>All sections</option><option>A</option><option>B</option><option>C</option></select></label>
-                {(["first_language","second_language","third_language","sport","club","co_curricular","optional"] as CategoryKey[]).map(key=>(
-                  <label key={key} className={s.fLbl}><span>{CATEGORY_META[key].title}</span>
-                    <select className={s.filterInput}>
-                      <option>{`Any ${CATEGORY_META[key].title.toLowerCase()}`}</option>
-                      {filterOptionsFor(key).map(name=><option key={name}>{name}</option>)}
-                    </select>
-                  </label>
-                ))}
-              </div>
-              <div className={s.filterBottom}>
-                <div style={{display:"flex",gap:6}}>{filterChips.map(c=><span key={c} className={s.darkChip}>{c} <span className={s.darkChipX} onClick={()=>setFilterChips(fc=>fc.filter(x=>x!==c))}>&#215;</span></span>)}</div>
-                <div style={{display:"flex",gap:8}}><button className={s.btnGhost}>Save preset</button><button className={s.btnPrimary} onClick={()=>setFilterOpen(false)}>Apply</button></div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Section 03 Browse */}
+        {/* Section 02 Browse */}
         <div className={s.browseSection} ref={browseSecRef}>
           <div className={s.sectionHeading}>
-            <span className={s.stepBadge}>03</span>
+            <span className={s.stepBadge}>02</span>
             <span className={s.sectionTitle}>Browse &amp; edit by class</span>
             <span className={s.sectionSub}>&mdash; click any class, then a section to expand.</span>
           </div>

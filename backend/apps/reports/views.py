@@ -1,15 +1,14 @@
 from decimal import Decimal
-import hashlib
-import json
 
-from django.core.cache import cache
-from django.core.paginator import EmptyPage, Paginator
+from django.core.paginator import Paginator
+from django.db.models import Sum
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.access_control.permission_classes import IsSchoolAdminOrSuperuser
+from apps.access_control.permission_classes import CodeByMethod
 
 from .export_utils import build_export_response
 from .serializers import (
@@ -53,119 +52,82 @@ def _full_name(first_name: str | None, last_name: str | None) -> str:
     return f"{first_name or ''} {last_name or ''}".strip()
 
 
+MONEY = {"amount_paid", "amount", "fine_amount", "fare", "unit_cost", "unit_price"}
+PDF_ROW_LIMIT = 3000  # about 100 pages; more than that belongs in a spreadsheet
+
+
 class BaseReportAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsSchoolAdminOrSuperuser]
+    """School admins see every report; other staff need one of the report's `read_code`s.
+
+    `export_columns` is the one description of a report: the screen, the CSV, the Excel sheet
+    and the PDF all show these columns, under these names.
+    """
+
+    permission_classes = [IsAuthenticated, CodeByMethod]
+    read_code = ()
     filter_serializer_class = None
     row_serializer_class = None
     service_method = ""
     export_filename = "report"
     export_title = "Report"
     export_columns = ()
-    cache_timeout_seconds = 120
-
-    def get_school_id(self, request):
-        if request.user.school_id:
-            return request.user.school_id
-        school = getattr(request, "school", None)
-        if school:
-            return school.id
-        return None
+    total_field = ""  # a money column added up over every row found, not only the page shown
 
     def map_row(self, item):
         raise NotImplementedError
 
-    def get_queryset(self, school_id, filters):
-        service = getattr(ReportQueryService, self.service_method)
-        return service(school_id, filters)
-
-    def _build_cache_key(self, request, school_id, filters):
-        payload = {
-            "path": request.path,
-            "query": request.query_params.dict(),
-            "school_id": school_id,
-            "user_id": request.user.id,
-            "filters": filters,
-            "service": self.service_method,
-        }
-        encoded = json.dumps(payload, sort_keys=True, default=str)
-        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-        return f"reports:v1:{self.service_method}:{digest}"
-
     def get(self, request, *args, **kwargs):
-        school_id = self.get_school_id(request)
-        if not school_id:
+        school = request.user.school
+        if not school:
             return Response({"detail": "School context is required."}, status=status.HTTP_400_BAD_REQUEST)
 
         filter_serializer = self.filter_serializer_class(data=request.query_params)
         filter_serializer.is_valid(raise_exception=True)
         filters = filter_serializer.validated_data
+        queryset = getattr(ReportQueryService, self.service_method)(school.pk, filters)
+        total = None
+        if self.total_field:
+            total = queryset.aggregate(total=Sum(self.total_field))["total"] or 0
+            total = Decimal(total).quantize(Decimal("0.01"))
 
         export_format = filters.get("export")
-        cache_key = None
-        if not export_format:
-            cache_key = self._build_cache_key(request, school_id, filters)
-            try:
-                cached_payload = cache.get(cache_key)
-            except Exception:
-                # Cache is a performance optimization, not a correctness
-                # requirement — an unreachable cache backend must not break
-                # report responses.
-                cached_payload = None
-            if cached_payload is not None:
-                return Response(cached_payload, status=status.HTTP_200_OK)
-
-        queryset = self.get_queryset(school_id, filters)
-
         if export_format:
-            rows = [self.map_row(item) for item in queryset]
-            data = self.row_serializer_class(rows, many=True).data
+            if export_format == "pdf" and len(queryset[:PDF_ROW_LIMIT + 1]) > PDF_ROW_LIMIT:
+                raise ValidationError({"detail": f"A PDF holds up to {PDF_ROW_LIMIT:,} rows. Choose a class or dates, or use Excel."})
             return build_export_response(
                 export_format=export_format,
-                rows=data,
+                rows=[self.map_row(item) for item in queryset],
                 columns=self.export_columns,
                 filename=self.export_filename,
                 title=self.export_title,
+                school=school,
+                total=(self.total_field, total) if self.total_field else None,
             )
 
-        page = filters.get("page", 1)
-        page_size = filters.get("page_size", 20)
-        paginator = Paginator(queryset, page_size)
-        try:
-            current_page = paginator.page(page)
-        except EmptyPage:
-            current_page = []
-
-        rows = [self.map_row(item) for item in current_page]
-        serialized_rows = self.row_serializer_class(rows, many=True)
-
-        payload = {
+        paginator = Paginator(queryset, filters["page_size"])
+        # Rows can go while someone is reading: show the last page there is, not an empty one.
+        page = min(filters["page"], paginator.num_pages)
+        rows = [self.map_row(item) for item in paginator.page(page)]
+        return Response({
             "count": paginator.count,
             "page": page,
-            "page_size": page_size,
+            "page_size": filters["page_size"],
             "total_pages": paginator.num_pages,
-            "results": serialized_rows.data,
-        }
-
-        if cache_key:
-            try:
-                cache.set(cache_key, payload, self.cache_timeout_seconds)
-            except Exception:
-                pass
-
-        return Response(
-            payload,
-            status=status.HTTP_200_OK,
-        )
+            "columns": [{"key": key, "label": label, "money": key in MONEY} for label, key in self.export_columns],
+            "total": None if total is None else str(total),
+            "results": self.row_serializer_class(rows, many=True).data,
+        })
 
 
 class AccountsFeeCollectionReportView(BaseReportAPIView):
+    read_code = ("fees.fees_collection.view", "accounts.ledger_entries.view")
     filter_serializer_class = AccountsFeeCollectionFilterSerializer
     row_serializer_class = AccountsFeeCollectionRowSerializer
     service_method = "accounts_fee_collection"
     export_filename = "accounts_fee_collection_report"
-    export_title = "Accounts Fee Collection Report"
+    export_title = "Fee Collection Report"
+    total_field = "amount_paid"
     export_columns = (
-        ("Payment ID", "payment_id"),
         ("Paid At", "paid_at"),
         ("Admission No", "admission_no"),
         ("Student", "student_name"),
@@ -174,7 +136,7 @@ class AccountsFeeCollectionReportView(BaseReportAPIView):
         ("Fees Type", "fees_type"),
         ("Amount Paid", "amount_paid"),
         ("Method", "method"),
-        ("Status", "assignment_status"),
+        ("Status", "payment_status"),
         ("Reference", "transaction_reference"),
     )
 
@@ -188,20 +150,21 @@ class AccountsFeeCollectionReportView(BaseReportAPIView):
             "section_name": getattr(getattr(item.student, "current_section", None), "name", ""),
             "fees_type": getattr(getattr(item.assignment, "fees_type", None), "name", ""),
             "amount_paid": _safe_decimal(item.amount_paid),
-            "method": item.method or "",
-            "assignment_status": item.status or "",
+            "method": item.get_method_display() if item.method else "",
+            "payment_status": item.get_status_display() if item.status else "",
             "transaction_reference": item.transaction_reference or "",
         }
 
 
 class AccountsExpenseReportView(BaseReportAPIView):
+    read_code = "accounts.ledger_entries.view"
     filter_serializer_class = AccountsExpenseFilterSerializer
     row_serializer_class = AccountsExpenseRowSerializer
     service_method = "accounts_expense"
     export_filename = "accounts_expense_report"
-    export_title = "Accounts Expense Report"
+    export_title = "Expense Report"
+    total_field = "amount"
     export_columns = (
-        ("Ledger ID", "ledger_id"),
         ("Entry Date", "entry_date"),
         ("Account Code", "account_code"),
         ("Account Name", "account_name"),
@@ -228,13 +191,13 @@ class AccountsExpenseReportView(BaseReportAPIView):
 
 
 class StudentListReportView(BaseReportAPIView):
+    read_code = "student_info.student_list.view"
     filter_serializer_class = StudentListFilterSerializer
     row_serializer_class = StudentListRowSerializer
     service_method = "student_list"
     export_filename = "student_list_report"
     export_title = "Student List Report"
     export_columns = (
-        ("Student ID", "student_id"),
         ("Admission No", "admission_no"),
         ("Roll No", "roll_no"),
         ("Student", "student_name"),
@@ -243,7 +206,7 @@ class StudentListReportView(BaseReportAPIView):
         ("Guardian", "guardian_name"),
         ("Phone", "phone"),
         ("Gender", "gender"),
-        ("Disabled", "is_disabled"),
+        ("Status", "status"),
     )
 
     def map_row(self, item):
@@ -260,21 +223,21 @@ class StudentListReportView(BaseReportAPIView):
             "section_name": getattr(item.current_section, "name", "") if item.current_section else "",
             "guardian_name": getattr(item.guardian, "full_name", "") if item.guardian else "",
             "phone": guardian_phone,
-            "gender": item.gender or "",
-            "is_disabled": item.is_disabled,
+            "gender": item.get_gender_display() if item.gender else "",
+            "status": item.get_status_display(),
         }
 
 
 class StudentAttendanceReportView(BaseReportAPIView):
+    read_code = "student_info.student_attendance.view"
     filter_serializer_class = StudentAttendanceFilterSerializer
     row_serializer_class = StudentAttendanceRowSerializer
     service_method = "student_attendance"
     export_filename = "student_attendance_report"
     export_title = "Student Attendance Report"
     export_columns = (
-        ("Attendance ID", "attendance_id"),
         ("Date", "attendance_date"),
-        ("Type", "attendance_type"),
+        ("Attendance", "attendance_type"),
         ("Admission No", "admission_no"),
         ("Student", "student_name"),
         ("Class", "class_name"),
@@ -286,7 +249,7 @@ class StudentAttendanceReportView(BaseReportAPIView):
         return {
             "attendance_id": item.id,
             "attendance_date": item.attendance_date,
-            "attendance_type": item.attendance_type or "",
+            "attendance_type": item.get_attendance_type_display() if item.attendance_type else "",
             "admission_no": item.student.admission_no if item.student else "",
             "student_name": _full_name(
                 getattr(item.student, "first_name", "") if item.student else "",
@@ -299,13 +262,13 @@ class StudentAttendanceReportView(BaseReportAPIView):
 
 
 class ExamMarksReportView(BaseReportAPIView):
+    read_code = "examination.marks_register.view"
     filter_serializer_class = ExamMarksFilterSerializer
     row_serializer_class = ExamMarksRowSerializer
     service_method = "exam_marks"
     export_filename = "exam_marks_report"
     export_title = "Exam Marks Report"
     export_columns = (
-        ("Register ID", "register_id"),
         ("Exam Term", "exam_term"),
         ("Class", "class_name"),
         ("Section", "section_name"),
@@ -332,12 +295,13 @@ class ExamMarksReportView(BaseReportAPIView):
             ),
             "total_marks": _safe_decimal(getattr(item, "total_marks", None)),
             "gpa": _safe_decimal(getattr(item, "total_gpa_point", None), default="0.00"),
-            "grade": getattr(item, "total_grade", "") or "",
+            "grade": item.total_gpa_grade,
             "is_absent": bool(getattr(item, "is_absent", False)),
         }
 
 
 class ExamResultSummaryReportView(BaseReportAPIView):
+    read_code = ("examination.result_publish.view", "examination.merit_list.view")
     filter_serializer_class = ExamResultSummaryFilterSerializer
     row_serializer_class = ExamResultSummaryRowSerializer
     service_method = "exam_result_summary"
@@ -374,13 +338,14 @@ class ExamResultSummaryReportView(BaseReportAPIView):
 
 
 class LibraryIssueReturnReportView(BaseReportAPIView):
+    read_code = "library.reports.view"
     filter_serializer_class = LibraryIssueReturnFilterSerializer
     row_serializer_class = LibraryIssueReturnRowSerializer
     service_method = "library_issue_return"
     export_filename = "library_issue_return_report"
-    export_title = "Library Issue Return Report"
+    export_title = "Library Issue and Return Report"
+    total_field = "fine_amount"
     export_columns = (
-        ("Issue ID", "issue_id"),
         ("Issue Date", "issue_date"),
         ("Due Date", "due_date"),
         ("Return Date", "return_date"),
@@ -392,7 +357,7 @@ class LibraryIssueReturnReportView(BaseReportAPIView):
     )
 
     def map_row(self, item):
-        member_type = getattr(item.member, "member_type", "") if item.member else ""
+        member_type = item.member.get_member_type_display() if item.member else ""
         member_name = ""
         if item.member:
             if item.member.student:
@@ -405,7 +370,7 @@ class LibraryIssueReturnReportView(BaseReportAPIView):
             "issue_date": item.issue_date,
             "due_date": item.due_date,
             "return_date": item.return_date,
-            "status": item.status or "",
+            "status": item.get_status_display() if item.status else "",
             "book_title": getattr(item.book, "title", "") if item.book else "",
             "member_type": member_type,
             "member_name": member_name,
@@ -414,6 +379,7 @@ class LibraryIssueReturnReportView(BaseReportAPIView):
 
 
 class AcademicClassPerformanceReportView(BaseReportAPIView):
+    read_code = "examination.result_publish.view"
     filter_serializer_class = AcademicClassPerformanceFilterSerializer
     row_serializer_class = AcademicClassPerformanceRowSerializer
     service_method = "academic_class_performance"
@@ -440,15 +406,15 @@ class AcademicClassPerformanceReportView(BaseReportAPIView):
 
 
 class HrStaffAttendanceReportView(BaseReportAPIView):
+    read_code = "human_resource.staff_attendance.view"
     filter_serializer_class = HrStaffAttendanceFilterSerializer
     row_serializer_class = HrStaffAttendanceRowSerializer
     service_method = "hr_staff_attendance"
     export_filename = "hr_staff_attendance_report"
     export_title = "HR Staff Attendance Report"
     export_columns = (
-        ("Attendance ID", "attendance_id"),
         ("Date", "attendance_date"),
-        ("Type", "attendance_type"),
+        ("Attendance", "attendance_type"),
         ("Staff No", "staff_no"),
         ("Staff", "staff_name"),
         ("Department", "department"),
@@ -460,7 +426,7 @@ class HrStaffAttendanceReportView(BaseReportAPIView):
         return {
             "attendance_id": item.id,
             "attendance_date": item.attendance_date,
-            "attendance_type": item.attendance_type or "",
+            "attendance_type": item.get_attendance_type_display() if item.attendance_type else "",
             "staff_no": getattr(item.staff, "staff_no", "") if item.staff else "",
             "staff_name": _full_name(
                 getattr(item.staff, "first_name", "") if item.staff else "",
@@ -473,13 +439,13 @@ class HrStaffAttendanceReportView(BaseReportAPIView):
 
 
 class TransportStudentReportView(BaseReportAPIView):
+    read_code = ("transport.student_report.view", "transport.report.view")
     filter_serializer_class = TransportStudentFilterSerializer
     row_serializer_class = TransportStudentRowSerializer
     service_method = "transport_student"
     export_filename = "transport_student_report"
     export_title = "Transport Student Report"
     export_columns = (
-        ("Student ID", "student_id"),
         ("Admission No", "admission_no"),
         ("Student", "student_name"),
         ("Class", "class_name"),
@@ -505,13 +471,13 @@ class TransportStudentReportView(BaseReportAPIView):
 
 
 class InventoryStockReportView(BaseReportAPIView):
+    read_code = "inventory.item.view"
     filter_serializer_class = InventoryStockFilterSerializer
     row_serializer_class = InventoryStockRowSerializer
     service_method = "inventory_stock"
     export_filename = "inventory_stock_report"
     export_title = "Inventory Stock Report"
     export_columns = (
-        ("Item ID", "item_id"),
         ("Item Code", "item_code"),
         ("Item", "item_name"),
         ("Category", "category"),
@@ -541,13 +507,13 @@ class InventoryStockReportView(BaseReportAPIView):
 
 
 class BehaviourIncidentsReportView(BaseReportAPIView):
+    read_code = "behaviour.assigned_incident.view"
     filter_serializer_class = BehaviourIncidentFilterSerializer
     row_serializer_class = BehaviourIncidentRowSerializer
     service_method = "behaviour_incidents"
     export_filename = "behaviour_incidents_report"
     export_title = "Behaviour Incidents Report"
     export_columns = (
-        ("Assignment ID", "assignment_id"),
         ("Assigned At", "assigned_at"),
         ("Incident", "incident"),
         ("Point", "point"),
@@ -587,106 +553,3 @@ class BehaviourIncidentsReportView(BaseReportAPIView):
             "section_name": section_name,
             "assigned_by": assigned_by,
         }
-
-
-class GuardianReportView(StudentListReportView):
-    service_method = "guardian_report"
-    export_filename = "guardian_report"
-    export_title = "Guardian Report"
-
-
-class BalanceFeesReportView(AccountsFeeCollectionReportView):
-    export_filename = "balance_fees_report"
-    export_title = "Balance Fees Report"
-
-
-class CollectionReportView(AccountsFeeCollectionReportView):
-    export_filename = "collection_report"
-    export_title = "Collection Report"
-
-
-class StudentFineReportView(AccountsFeeCollectionReportView):
-    export_filename = "student_fine_report"
-    export_title = "Student Fine Report"
-
-
-class ClassReportView(AcademicClassPerformanceReportView):
-    export_filename = "class_report"
-    export_title = "Class Report"
-
-
-class ClassRoutineReportView(AcademicClassPerformanceReportView):
-    export_filename = "class_routine_report"
-    export_title = "Class Routine Report"
-
-
-class ExamRoutineReportView(ExamResultSummaryReportView):
-    export_filename = "exam_routine_report"
-    export_title = "Exam Routine Report"
-
-
-class TeacherClassRoutineReportView(ExamResultSummaryReportView):
-    export_filename = "teacher_class_routine_report"
-    export_title = "Teacher Class Routine Report"
-
-
-class MeritListReportView(ExamMarksReportView):
-    export_filename = "merit_list_report"
-    export_title = "Merit List Report"
-
-
-class OnlineExamReportView(ExamResultSummaryReportView):
-    export_filename = "online_exam_report"
-    export_title = "Online Exam Report"
-
-
-class MarkSheetReportStudentView(ExamMarksReportView):
-    export_filename = "mark_sheet_report_student"
-    export_title = "Mark Sheet Report Student"
-
-
-class TabulationSheetReportView(ExamResultSummaryReportView):
-    export_filename = "tabulation_sheet_report"
-    export_title = "Tabulation Sheet Report"
-
-
-class ProgressCardReportView(ExamMarksReportView):
-    export_filename = "progress_card_report"
-    export_title = "Progress Card Report"
-
-
-class PayrollReportView(HrStaffAttendanceReportView):
-    export_filename = "payroll_report"
-    export_title = "Payroll Report"
-
-
-class StudentDormitoryReportView(StudentListReportView):
-    service_method = "student_dormitory"
-    export_filename = "student_dormitory_report"
-    export_title = "Student Dormitory Report"
-
-
-class StudentTransportReportView(TransportStudentReportView):
-    export_filename = "student_transport_report"
-    export_title = "Student Transport Report"
-
-
-# Legacy aliases to preserve existing frontend routes while migration is in progress.
-class StudentReportView(StudentListReportView):
-    pass
-
-
-class ExamReportView(ExamMarksReportView):
-    pass
-
-
-class StaffReportView(HrStaffAttendanceReportView):
-    pass
-
-
-class FeesReportView(AccountsFeeCollectionReportView):
-    pass
-
-
-class AccountsReportView(AccountsExpenseReportView):
-    pass

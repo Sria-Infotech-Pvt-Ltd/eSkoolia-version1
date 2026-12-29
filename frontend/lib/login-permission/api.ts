@@ -11,6 +11,7 @@ import type {
 import { genTempPassword } from './utils';
 import { MOCK_STUDENTS, MOCK_TEACHERS, MOCK_PARENTS, MOCK_META } from './mock-data';
 import { API_BASE_URL } from '@/lib/api';
+import { downloadCsv } from '@/lib/csv';
 
 // ── Mock mode ─────────────────────────────────────────────────────────────────
 const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === 'true';
@@ -97,6 +98,14 @@ function getAuthHeaders(): Record<string, string> {
 const API_BASE = `${API_BASE_URL}/api/v1/access-control`;
 
 // ── Public API ────────────────────────────────────────────────────────────────
+export interface LoginSlip { name: string; username: string; password: string }
+
+async function bulkAnswer<T>(res: Response): Promise<T> {
+  const data = (await res.json().catch(() => ({}))) as T & { detail?: string; message?: string };
+  if (!res.ok) throw new Error(data.detail || data.message || 'This did not work. Please try again.');
+  return data;
+}
+
 export const loginPermissionApi = {
   // 0. Fetch roles, classes, sections for filter dropdowns
   async fetchMeta(): Promise<MetaResult> {
@@ -184,17 +193,23 @@ export const loginPermissionApi = {
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({ id }),
     });
-    if (!res.ok) {
-      return {
-        ok: false,
-        passwordBackup: genTempPassword(),
-        message: `Error: ${res.status}`,
-      };
-    }
+    if (!res.ok) throw new Error(`Failed to reset the password (${res.status})`);
     return res.json() as Promise<CredentialResult>;
   },
 
-  // 3b. Set initial password (default 123456 or manual) — only for users who never logged in
+  // 3a. Email a parent how to open their dashboard
+  async shareDashboard(id: string): Promise<string> {
+    const res = await fetch(`${API_BASE}/login-permission/share/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json().catch(() => ({})) as { message?: string; detail?: string };
+    if (!res.ok) throw new Error(data.detail || `Could not send the email (${res.status})`);
+    return data.message || 'Sign-in details are on their way.';
+  },
+
+  // 3b. Set initial password (made by the server, or typed in) — only for users who never logged in
   async setInitialPassword(
     id: string,
     mode: 'default' | 'manual',
@@ -246,20 +261,19 @@ export const loginPermissionApi = {
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`Bulk access failed (${res.status})`);
-    return res.json();
+    return bulkAnswer(res);
   },
 
   // 5. Bulk password reset
   async bulkReset(
     payload: Omit<BulkPayload, 'login_access'>
-  ): Promise<{ affected: number; csvUrl?: string }> {
+  ): Promise<{ affected: number; passwords: LoginSlip[] }> {
     if (USE_MOCK) {
       const dataset = applyOverrides(getDataset(payload.role));
       const count = payload.allMatching
         ? dataset.length
         : (payload.ids?.length ?? 0);
-      return Promise.resolve({ affected: count });
+      return Promise.resolve({ affected: count, passwords: [] });
     }
 
     const res = await fetch(`${API_BASE}/login-permission/bulk-reset/`, {
@@ -267,51 +281,38 @@ export const loginPermissionApi = {
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`Bulk reset failed (${res.status})`);
-    return res.json();
+    return bulkAnswer(res);
   },
 
-  // 6. Export CSV — client-side from current page data
-  async exportUsers(
-    role: string,
-    search?: string,
-    status?: string,
-    pageData?: LPUser[]
-  ): Promise<void> {
-    if (pageData && pageData.length > 0) {
-      const rows = [
-        'Staff ID,Name,Email,Role,Login Access,Last Login',
-        ...pageData.map(
-          (u) =>
-            `${u.staffId},"${u.name}",${u.email},"${u.role}",${u.loginAccess},${
-              u.lastLogin ?? 'Never'
-            }`
-        ),
-      ].join('\n');
-      const blob = new Blob([rows], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `login-permission-${role}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      return;
-    }
-
-    // Fallback: fetch up to 200 records and export
-    try {
-      const result = await loginPermissionApi.listUsers({
-        role: role as import('./types').Role,
-        page: 1,
-        pageSize: 200,
-        search,
-        status: status as StatusFilter,
+  // 5b. Email many parents how to open their dashboard. The server does a few per request.
+  async bulkShare(payload: Omit<BulkPayload, 'login_access'>): Promise<{ sent: number; leftOut: Array<{ name: string; problem: string }> }> {
+    const sum = { sent: 0, leftOut: [] as Array<{ name: string; problem: string }> };
+    for (let after: number | null = 0; after !== null;) {
+      const res = await fetch(`${API_BASE}/login-permission/bulk-share/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({ ...payload, after }),
       });
-      await loginPermissionApi.exportUsers(role, search, status, result.results);
-    } catch {
-      // Silent — no download
+      const part: { sent: number; left_out: Array<{ name: string; problem: string }>; next: number | null } = await bulkAnswer(res);
+      sum.sent += part.sent;
+      sum.leftOut.push(...part.left_out);
+      after = part.next;
     }
+    return sum;
+  },
+
+  // 6. Export: everyone the filters find, page by page.
+  async exportUsers(role: string, search?: string, status?: string): Promise<void> {
+    const users: LPUser[] = [];
+    for (let page = 1; ; page += 1) {
+      const found = await loginPermissionApi.listUsers({ role: role as import('./types').Role, page, pageSize: 200, search, status: status as StatusFilter });
+      users.push(...found.results);
+      if (found.results.length === 0 || page >= found.totalPages) break;
+    }
+    downloadCsv(`login-permission-${role}.csv`, [
+      { header: 'ID', value: (u) => u.staffId }, { header: 'Name', value: (u) => u.name }, { header: 'Email', value: (u) => u.email },
+      { header: 'Role', value: (u) => u.role }, { header: 'Login', value: (u) => (u.loginAccess ? 'On' : 'Off') },
+      { header: 'Last sign-in', value: (u) => (u.lastLogin ? new Date(u.lastLogin).toLocaleString('en-IN') : 'Never') },
+    ], users);
   },
 };

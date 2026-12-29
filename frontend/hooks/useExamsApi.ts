@@ -160,6 +160,11 @@ export function useExamGradeScaleBands(groupId: number | null) {
   );
 }
 
+/** Replaces the whole table in one step: it is saved completely or left as it was. */
+export async function saveGradeBands(groupId: number, bands: Array<Omit<Partial<ExamGradeScale>, "id" | "group">>) {
+  return postJson<ExamGradeScale[]>(`/grade-scale-groups/${groupId}/bands/`, { bands }, "PUT");
+}
+
 export async function createGradeScaleBand(body: Partial<ExamGradeScale>) {
   return postJson<ExamGradeScale>("/grade-scales/", body);
 }
@@ -418,7 +423,7 @@ export async function searchExamMarksReport(payload: { exam: number; subject: nu
 }
 
 export async function searchExamMarksCreate(payload: { exam: number; subject: number; class_id: number; section?: number }) {
-  return postJson<{ students: ExamMarksCreateStudentRow[]; marks_entry_form: ExamMarksEntryComponent[]; search_info: Record<string, string> }>(
+  return postJson<{ students: ExamMarksCreateStudentRow[]; is_locked: boolean; marks_entry_form: ExamMarksEntryComponent[]; search_info: Record<string, string> }>(
     "/exam-marks/create-search/",
     { exam: payload.exam, subject: payload.subject, class_id: payload.class_id, section: payload.section },
   );
@@ -436,7 +441,12 @@ export interface ExamMarksStoreRow {
 export async function storeExamMarks(payload: {
   exam_id: number; class_id: number; section_id?: number | null; subject_id: number; markStore: Record<string, ExamMarksStoreRow>;
 }) {
-  return postJson<{ message: string }>("/exam-marks/store/", payload);
+  return postJson<{ message: string; saved: number; not_entered: number; partly_entered: number }>("/exam-marks/store/", payload);
+}
+
+/** Lets the teacher change a handed-in marks sheet again. */
+export async function unlockExamMarks(payload: { exam: number; subject: number; class_id: number; section?: number }) {
+  return postJson<{ unlocked: number }>("/exam-marks/unlock/", payload);
 }
 
 // ─── Results & Reports ─────────────────────────────────────────────────────────

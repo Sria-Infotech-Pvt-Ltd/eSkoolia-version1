@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState, useRef } from "react";
+import { ExportButton } from "@/components/common/ExportButton";
+import { toLocalISODate } from "@/lib/local-date";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { ToastContainer, toast } from "react-toastify";
 import s from "./VisitorBookPanel.module.css";
@@ -38,6 +40,7 @@ type ComplaintRow = {
   date?: string;
   action_taken?: string;
   assigned_to?: number | null;
+  assigned_to_name?: string;
   description?: string;
   file_url?: string;
 };
@@ -112,6 +115,7 @@ export function ComplaintPanel() {
   const [date, setDate] = useState("");
   const [actionTaken, setActionTaken] = useState("");
   const [assigned, setAssigned] = useState("");
+  const [staffOptions, setStaffOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [description, setDescription] = useState("");
   const [fileUrl, setFileUrl] = useState("");
   const [fileUpload, setFileUpload] = useState<File | null>(null);
@@ -145,7 +149,7 @@ export function ComplaintPanel() {
   const phoneRef = useRef<HTMLInputElement | null>(null);
   const dateRef = useRef<HTMLInputElement | null>(null);
   const actionTakenRef = useRef<HTMLInputElement | null>(null);
-  const assignedRef = useRef<HTMLInputElement | null>(null);
+  const assignedRef = useRef<HTMLSelectElement | null>(null);
   const descriptionRef = useRef<HTMLInputElement | null>(null);
   const attachmentRef = useRef<HTMLInputElement | null>(null);
 
@@ -179,16 +183,17 @@ export function ComplaintPanel() {
     }
   };
 
-  const todayDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayDate = useMemo(() => toLocalISODate(), []);
 
   const load = async () => {
     try {
       setLoading(true);
       setError("");
-      const [complaintData, typeData, sourceData] = await Promise.all([
+      const [complaintData, typeData, sourceData, staffData] = await Promise.all([
         apiGet<ApiList<ComplaintRow>>(`/api/v1/admissions/complaints/?page_size=1000`),
         apiGet<ApiList<{ id: number; name: string }>>("/api/v1/admissions/complaint-types/?page_size=1000"),
         apiGet<ApiList<{ id: number; name: string }>>("/api/v1/admissions/complaint-sources/?page_size=1000"),
+        apiGet<Array<{ id: number; name: string }>>("/api/v1/admissions/complaints/assignees/"),
       ]);
       const rows = listData(complaintData);
       const count = getTotalCount(complaintData);
@@ -198,6 +203,7 @@ export function ComplaintPanel() {
       
       const types = listData(typeData);
       const sources = listData(sourceData);
+      setStaffOptions(staffData.map((person) => ({ value: String(person.id), label: person.name })));
       setTypeOptions(types.map((row) => ({ value: String(row.id), label: String(row.name || "").trim() })));
       setSourceOptions(sources.map((row) => ({ value: String(row.id), label: String(row.name || "").trim() })));
     } catch (err: unknown) {
@@ -264,7 +270,12 @@ export function ComplaintPanel() {
     setPhone((row.phone || "").replace(/\D/g, "").slice(0, 10));
     setDate(row.date || todayDate);
     setActionTaken(stripHtml(row.action_taken || ""));
-    setAssigned(stripHtml(row.assigned_to ? String(row.assigned_to) : ""));
+    setAssigned(row.assigned_to ? String(row.assigned_to) : "");
+    // someone who has left the school is no longer in the list, but stays on the old complaint
+    if (row.assigned_to) {
+      const current = { value: String(row.assigned_to), label: row.assigned_to_name || `Staff ${row.assigned_to}` };
+      setStaffOptions((list) => (list.some((person) => person.value === current.value) ? list : [...list, current]));
+    }
     setDescription(stripHtml(row.description || ""));
     setFileUrl(row.file_url || "");
     setFieldErrors({});
@@ -337,6 +348,7 @@ export function ComplaintPanel() {
       date: date || "",
       action_taken: actionTaken.trim() || "",
       description: description.trim() || "",
+      assigned_to: assigned ? Number(assigned) : null,
     };
 
     try {
@@ -357,6 +369,7 @@ export function ComplaintPanel() {
         if (payload.date) formData.append("date", payload.date);
         formData.append("action_taken", payload.action_taken);
         formData.append("description", payload.description);
+        formData.append("assigned_to", assigned);
         formData.append("file_upload", fileUpload);
         
         if (editingId) {
@@ -387,9 +400,16 @@ export function ComplaintPanel() {
         try {
           const response = JSON.parse(err.message);
           if (response.field_errors && typeof response.field_errors === 'object') {
-            setFieldErrors(response.field_errors);
+            // the server names fields like complaint_by, this form like complaintBy
+            const named = Object.fromEntries(
+              Object.entries(response.field_errors as Record<string, string | string[]>).map(([key, value]) => [
+                key === "file_upload" ? "attachment" : key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+                Array.isArray(value) ? value.join(" ") : String(value),
+              ]),
+            );
+            setFieldErrors(named);
             setFormBanner("Please fix the validation errors below.");
-            scrollToFirstError(response.field_errors);
+            scrollToFirstError(named);
           } else {
             const message = response.message || err.message;
             setError(message);
@@ -571,7 +591,10 @@ export function ComplaintPanel() {
                 
                 <div className={s.roField}>
                   <label>Assigned To</label>
-                  <input ref={assignedRef} type="text" maxLength={100} value={assigned} onChange={(e) => { setAssigned(e.target.value); if (fieldErrors.assignedTo) setFieldErrors(p => ({ ...p, assignedTo: "" })); }} className={fieldErrors.assignedTo ? s.roInputError : s.roInput} placeholder="e.g. Mr. Sharma" />
+                  <select ref={assignedRef} value={assigned} onChange={(e) => { setAssigned(e.target.value); if (fieldErrors.assignedTo) setFieldErrors(p => ({ ...p, assignedTo: "" })); }} className={fieldErrors.assignedTo ? s.roInputError : s.roInput}>
+                    <option value="">Nobody yet</option>
+                    {staffOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
                   {fieldErrors.assignedTo && <span className={s.fieldError}>{fieldErrors.assignedTo}</span>}
                 </div>
 
@@ -692,6 +715,18 @@ export function ComplaintPanel() {
               <span className={s.stepBadge}>03</span>
               <span className={s.sectionTitle}>Browse Complaints</span>
               <span className={s.sectionSub}>&mdash; view, edit, or delete existing records.</span>
+              <span style={{ marginLeft: "auto" }}>
+                <ExportButton name="complaints" load={() => filteredSorted} columns={[
+                  { header: "Date", value: (r) => r.date },
+                  { header: "Complaint by", value: (r) => r.complaint_by },
+                  { header: "Phone", value: (r) => r.phone },
+                  { header: "Type", value: (r) => r.complaint_type_name },
+                  { header: "Source", value: (r) => r.complaint_source_name },
+                  { header: "Details", value: (r) => r.description },
+                  { header: "Assigned to", value: (r) => r.assigned_to_name },
+                  { header: "Action taken", value: (r) => r.action_taken },
+                ]} />
+              </span>
             </div>
 
             <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: "12px", overflow: "hidden" }}>
@@ -715,6 +750,7 @@ export function ComplaintPanel() {
                     <span style={{ fontSize: 11, color: "var(--ink-mute)" }}>{(page - 1) * pageSize + index + 1}</span>
                     <div className={s.studentCell}>
                       <span className={s.studentName}>{row.complaint_by}</span>
+                      {row.assigned_to_name && <span className={s.admNo}>Assigned to {row.assigned_to_name}</span>}
                     </div>
                     <span className={s.admNo}>{displayValue(row.phone)}</span>
                     <span className={s.admNo}>{displayValue(row.complaint_type_name)}</span>

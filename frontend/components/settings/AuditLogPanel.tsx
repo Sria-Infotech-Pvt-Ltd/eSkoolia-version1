@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
+import { ExportButton } from "@/components/common/ExportButton";
 import { PaginationControls } from "@/components/common/PaginationControls";
+import { fetchAllRows } from "@/lib/csv";
 
 interface AuditLogEntry {
   id: number;
@@ -15,6 +17,8 @@ interface AuditLogEntry {
   created_at: string;
 }
 
+const NO_FILTERS = { module: "", action: "", actor: "", date_from: "", date_to: "" };
+
 export function AuditLogPanel() {
   const [entries, setEntries] = useState<AuditLogEntry[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -23,23 +27,14 @@ export function AuditLogPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [moduleFilter, setModuleFilter] = useState("");
-  const [actionFilter, setActionFilter] = useState("");
-  const [actorFilter, setActorFilter] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const change = (part: Partial<typeof NO_FILTERS>) => setFilters((now) => ({ ...now, ...part }));
 
-  const load = async (targetPage = page) => {
+  const load = async (targetPage: number, wanted = filters) => {
     setLoading(true);
     setError(null);
     try {
-      const query = buildPaginationQuery(targetPage, pageSize, {
-        module: moduleFilter,
-        action: actionFilter,
-        actor: actorFilter,
-        date_from: dateFrom,
-        date_to: dateTo,
-      });
+      const query = buildPaginationQuery(targetPage, pageSize, wanted);
       const data = await apiRequestWithRefresh<ListApiResponse<AuditLogEntry>>(`/api/v1/settings/audit-log/?${query}`);
       setEntries(extractListData(data));
       setTotalCount(extractPaginationMeta(data)?.count ?? extractListData(data).length);
@@ -69,20 +64,29 @@ export function AuditLogPanel() {
       </p>
 
       <div style={{ marginTop: 20, display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <input placeholder="Module (e.g. LeaveType)" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
-        <input placeholder="Action contains…" value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
-        <input placeholder="Actor username" value={actorFilter} onChange={(e) => setActorFilter(e.target.value)} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
+        <input placeholder="Module (e.g. LeaveType)" value={filters.module} onChange={(e) => change({ module: e.target.value })} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
+        <input placeholder="Action contains…" value={filters.action} onChange={(e) => change({ action: e.target.value })} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
+        <input placeholder="Actor username" value={filters.actor} onChange={(e) => change({ actor: e.target.value })} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
+        <input type="date" aria-label="From date" value={filters.date_from} onChange={(e) => change({ date_from: e.target.value })} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
+        <input type="date" aria-label="To date" value={filters.date_to} onChange={(e) => change({ date_to: e.target.value })} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />
         <button onClick={() => void load(1)} style={{ background: "var(--pu)", color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
           Filter
         </button>
         <button
-          onClick={() => { setModuleFilter(""); setActionFilter(""); setActorFilter(""); setDateFrom(""); setDateTo(""); void load(1); }}
+          onClick={() => { setFilters(NO_FILTERS); void load(1, NO_FILTERS); }}
           style={{ background: "transparent", border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 16px", fontSize: 13, cursor: "pointer", color: "var(--ink-2)" }}
         >
           Clear
         </button>
+        <ExportButton
+          name="audit-log"
+          load={() => fetchAllRows<AuditLogEntry>(`/api/v1/settings/audit-log/?${new URLSearchParams(Object.entries(filters).filter(([, v]) => v))}`)}
+          columns={[
+            { header: "When", value: (r) => new Date(r.created_at).toLocaleString("en-IN") }, { header: "Actor", value: (r) => r.actor_name },
+            { header: "Action", value: (r) => r.action }, { header: "Object", value: (r) => `${r.object_type} ${r.object_id}`.trim() },
+            { header: "IP", value: (r) => r.ip_address },
+          ]}
+        />
       </div>
 
       {error && <div style={{ marginTop: 16, color: "var(--err)", fontSize: 13 }}>{error}</div>}

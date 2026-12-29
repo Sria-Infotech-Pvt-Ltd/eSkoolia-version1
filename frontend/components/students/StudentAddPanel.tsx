@@ -1,13 +1,23 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
-import { StudentDocumentsUpload, getMissingRequiredDocuments, type DocumentType as DocumentTypeKey, type CustomDocMeta, type MarksheetMeta, type DocumentPendingMap } from "./StudentDocumentsUpload";
+import { StudentDocumentsUpload, getMissingRequiredDocuments, type DocumentState, type DocumentType as DocumentTypeKey, type DocumentPendingMap } from "./StudentDocumentsUpload";
 import { ConsentForm } from "./ConsentForm";
+import { ShareAdmissionForm } from "./ShareAdmissionForm";
+import { ShareParentDialog, hasParentNews, type EnrolmentLogins } from "./ShareParentDialog";
+import { escapeHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
+import { StudentExtraPapers, isExtraPaper, type StudentPaper } from "./StudentExtraPapers";
 import { ScanFillModal, STUDENT_FIELD_GROUPS } from "./ScanFillModal";
+import { ageOutsideClass } from "@/lib/class-age";
+import { withClearedFields } from "@/lib/student-cleared-fields";
+import { ACCOMMODATIONS, DISABILITY_TYPES, toEnrolmentAnswers, type ParentAnswers } from "@/lib/admission-form";
+import { PAPERS } from "@/lib/admission-form-layout";
+import { fitForUpload } from "@/lib/fit-for-upload";
 import {
   StudentGuardiansStep,
   makeEmptyGuardianDraft,
@@ -44,6 +54,7 @@ type SchoolClass = {
 type AcademicYear = {
   id: number;
   name: string;
+  start_date?: string | null;
   is_current?: boolean;
 };
 
@@ -126,6 +137,7 @@ type StudentCreatePayload = {
   hair_colour?: string;
   complexion?: string;
   build?: string;
+  documents_due?: Record<string, string>;
 };
 
 type StudentCreateResponse = {
@@ -136,7 +148,10 @@ type StudentCreateResponse = {
   roll_no?: string;
   data?: {
     id?: number;
+    admission_no?: string;
+    roll_no?: string;
   };
+  credentials?: EnrolmentLogins;
 };
 
 type StudentDetail = {
@@ -182,6 +197,7 @@ type StudentDetail = {
     original_name?: string;
     uploaded_at?: string;
   }>;
+  documents_due?: Record<string, string>;
   landmark?: string;
   transport_modes?: string[];
   transport_custom?: string;
@@ -385,23 +401,6 @@ const COMMON_VACCINATIONS = [
 
 type NavItemId = 'identity' | 'academic' | 'contact' | 'guardians' | 'apaar' | 'documents' | 'medical' | 'speciallyAbled' | 'identityMarks' | 'fees' | 'review';
 
-const CLASS_AGE_RULES_STRICT: Record<string, { min: number; max: number }> = {
-  LKG: { min: 3.5, max: 5.5 },
-  UKG: { min: 4.5, max: 6.5 },
-  "1": { min: 5.5, max: 7.5 },
-  "2": { min: 6.5, max: 8.5 },
-  "3": { min: 7.5, max: 9.5 },
-  "4": { min: 8.5, max: 10.5 },
-  "5": { min: 9.5, max: 11.5 },
-  "6": { min: 10.5, max: 12.5 },
-  "7": { min: 11.5, max: 13.5 },
-  "8": { min: 12.5, max: 14.5 },
-  "9": { min: 13.5, max: 15.5 },
-  "10": { min: 14.5, max: 16.5 },
-  "11": { min: 15.5, max: 18 },
-  "12": { min: 16.5, max: 19 },
-};
-
 function toTitleCase(value: string): string {
   return value
     .trim()
@@ -602,7 +601,7 @@ function getErrorStatus(error: unknown): number | null {
 function parseEnrollmentSaveError(error: unknown): string {
   const fieldMessages = parseFieldErrors(error);
   if (fieldMessages.length > 0) {
-    return fieldMessages[0];
+    return fieldMessages[0].replace(/^guardians:\s*/i, "");
   }
 
   const directMessage = parseError(error);
@@ -831,6 +830,27 @@ async function compressImage(file: File, maxWidth = 1200, quality = 0.8): Promis
   return new File([blob], file.name.replace(/\s+/g, "_"), { type: outputType });
 }
 
+/** The parents named on a form, put into the guardian cards: into the card of that parent, else an unused one, else a new one. */
+function withParents(cards: GuardianDraft[], parents: ParentAnswers[]): GuardianDraft[] {
+  const next = [...cards];
+  const used = new Set<string>();
+  let main = "";
+  for (const { main: isMain, ...given } of parents) {
+    const free = next.filter((card) => !used.has(card.clientId));
+    const card = free.find((c) => given.relation && c.relation === given.relation)
+      ?? free.find((c) => !c.fullName.trim() && !c.phone.trim() && c.linkedExistingId == null)
+      ?? (cards.length === 1 && parents.length === 1 ? free[0] : undefined)
+      ?? makeEmptyGuardianDraft(false);
+    if (!next.includes(card)) next.push(card);
+    const filled = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined));
+    next[next.indexOf(card)] = { ...card, ...filled };
+    used.add(card.clientId);
+    if (isMain) main = card.clientId;
+  }
+  // The one to call first leads; there is always exactly one.
+  return next.map((card) => ({ ...card, isPrimary: card.clientId === main })).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+}
+
 export function StudentAddPanel() {
   // Only users who can open Academics → Foundation get the "set up classes" link.
   const { can: canPermission } = usePermissions();
@@ -949,7 +969,6 @@ export function StudentAddPanel() {
   const [isPwD, setIsPwD] = useState(false);
   const [streamId, setStreamId] = useState("");
   const [apaarRaw, setApaarRaw] = useState("");
-  const [apaarStatus, setApaarStatus] = useState<"idle" | "verifying" | "verified" | "notfound">("idle");
   const [apaarBannerDismissed, setApaarBannerDismissed] = useState(false);
   const [autoFilledFields, setAutoFilledFields] = useState<Set<string>>(new Set());
   const [emergencyName, setEmergencyName] = useState("");
@@ -971,9 +990,11 @@ export function StudentAddPanel() {
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
   const [draftsOpen, setDraftsOpen] = useState(false);
-  const [consentOpenWithSettings, setConsentOpenWithSettings] = useState(false);
-  const [consentInitialAction, setConsentInitialAction] = useState<'upload-signed' | 'blank-form' | 'blank-form-digital' | 'blank-form-email' | 'blank-form-whatsapp' | 'print-pdf' | null>(null);
-  const [blankFormMenuOpen, setBlankFormMenuOpen] = useState(false);
+  const [consentInitialAction, setConsentInitialAction] = useState<'upload-signed' | 'print-pdf' | null>(null);
+  const [shareFormOpen, setShareFormOpen] = useState(false);
+  /** The filled admission form as it came in; it joins the student's papers as soon as there is a record. */
+  const [formFiles, setFormFiles] = useState<File[]>([]);
+  const [papersTicked, setPapersTicked] = useState<string[]>([]);
   // Standalone "upload signed copy" flow — does NOT open the full ConsentForm modal first
   const signedUploadInputRef = useRef<HTMLInputElement | null>(null);
   const [signedUploadFile, setSignedUploadFile] = useState<File | null>(null);
@@ -1008,6 +1029,8 @@ export function StudentAddPanel() {
   const [sectionLoadError, setSectionLoadError] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  // After saving: ask whether to share the parent dashboard, then go on to `next`.
+  const [sharePrompt, setSharePrompt] = useState<{ studentId: number; childName: string; logins: EnrolmentLogins; next: string } | null>(null);
   const [toastMessage, setToastMessage] = useState("");
   const [toastType, setToastType] = useState<"success" | "error">("success");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -1023,10 +1046,8 @@ export function StudentAddPanel() {
   const [lastPinLookup, setLastPinLookup] = useState("");
   const [pendingSectionId, setPendingSectionId] = useState("");
   const [activeNavSection, setActiveNavSection] = useState<NavItemId>("identity");
-  const [bannerDismissed, setBannerDismissed] = useState(() => {
-    if (typeof window !== 'undefined') return sessionStorage.getItem('enrollScanBannerDismissed') === 'true';
-    return false;
-  });
+  const [scanBannerHidden, setScanBannerHidden] = useState(true);
+  useEffect(() => setScanBannerHidden(sessionStorage.getItem("enrollScanBannerDismissed") === "true"), []);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [draftLabel, setDraftLabel] = useState("Draft saved");
   const [draftSaveStatus, setDraftSaveStatus] = useState<'unsaved'|'saving'|'saved'>('saved');
@@ -1050,6 +1071,7 @@ export function StudentAddPanel() {
   const [rteCertificateNo, setRteCertificateNo] = useState("");
   const [consentChecked, setConsentChecked] = useState(false);
   const [documentPending, setDocumentPending] = useState<DocumentPendingMap>({});
+  const [papersLoadedFor, setPapersLoadedFor] = useState(0);
   const [medicalNotes, setMedicalNotes] = useState("");
   const [docBirthCertificate, setDocBirthCertificate] = useState(false);
   const [docAadhaar, setDocAadhaar] = useState(false);
@@ -1107,16 +1129,6 @@ export function StudentAddPanel() {
   const [existingFeeAssignments, setExistingFeeAssignments] = useState<FeesAssignment[] | undefined>(undefined);
 
   // Consolidated document upload state with proper status management
-  type DocumentStatus = "idle" | "validating" | "uploading" | "success" | "error";
-  
-  interface DocumentState {
-    status: DocumentStatus;
-    fileName: string;
-    url: string | null;
-    error: string | null;
-    uploadedAt: string | null;
-  }
-
   const [documents, setDocuments] = useState<{
     birth_certificate: DocumentState;
     aadhaar_card: DocumentState;
@@ -1133,18 +1145,18 @@ export function StudentAddPanel() {
     udid_card: { status: "idle", fileName: "", url: null, error: null, uploadedAt: null },
   });
 
-  const [customDocsMeta, setCustomDocsMeta] = useState<CustomDocMeta[]>([]);
-  const [marksheetMeta, setMarksheetMeta] = useState<MarksheetMeta[]>([]);
+  /** Marksheets and other papers already saved for this student. */
+  const [extraPapers, setExtraPapers] = useState<StudentPaper[]>([]);
 
   // Track last error toast ID to avoid duplicates
   const [lastErrorToastId, setLastErrorToastId] = useState<string | null>(null);
 
   const pinIsValid = /^\d{6}$/.test(pincode.trim());
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayIso = useMemo(() => toLocalISODate(), []);
   const maxDobIso = useMemo(() => {
     const d = new Date();
     d.setFullYear(d.getFullYear() - 2);
-    return d.toISOString().slice(0, 10);
+    return toLocalISODate(d);
   }, []);
 
   const validAcademicYears = useMemo(() => {
@@ -1171,14 +1183,15 @@ export function StudentAddPanel() {
       categories.filter((item) => {
         const name = String(item.name || "").trim();
         const lowered = name.toLowerCase();
-        if (!name || name.length < 3) return false;
+        // Two letters is a real category: SC, ST, BC.
+        if (name.length < 2) return false;
         if (["abc", "asdf", "gk", "test", "demo"].includes(lowered)) return false;
         if (/^(.)\1+$/i.test(name)) return false;
         // Reject names where > 60% of characters are the same (e.g. "weeeeeeeeeee")
         const charFreq = name.split('').reduce((acc, c) => { acc[c.toLowerCase()] = (acc[c.toLowerCase()]||0)+1; return acc; }, {} as Record<string,number>);
         const maxFreq = Math.max(...Object.values(charFreq));
         if (maxFreq / name.length > 0.6) return false;
-        return /^[A-Za-z0-9][A-Za-z0-9 ]{1,99}$/.test(name);
+        return /^[A-Za-z0-9][A-Za-z0-9 ()/&.-]{1,99}$/.test(name);
       }),
     [categories],
   );
@@ -1361,7 +1374,8 @@ export function StudentAddPanel() {
     return "U";
   }, [currentUser]);
 
-  const canSubmit = !loading && !saving && !photoUploading && !sectionLoading && !classId ? false : !loading && !saving && !photoUploading && !sectionLoading && (activeNavSection !== 'review' || reviewConfirmed);
+  // With no class the button stays usable, so saving can say what is missing.
+  const canSubmit = !loading && !saving && !photoUploading && !sectionLoading && (activeNavSection !== 'review' || reviewConfirmed);
 
   const progressFields = [
     firstName,
@@ -1406,7 +1420,7 @@ export function StudentAddPanel() {
       case 'academic': return !!(academicYearId && classId && (sectionId || sectionLater));
       case 'contact': return !!(phone.trim() && addressLine.trim() && stateName && city && pincode.trim());
       case 'guardians': return !!(guardianDrafts[0]?.fullName?.trim() && guardianDrafts[0]?.phone?.trim());
-      case 'documents': return consentChecked && !requiredDocumentsError();
+      case 'documents': return (isEditMode || consentChecked) && !requiredDocumentsError();
       case 'fees': return !!feePlan.feeGroupId;
       default: return false;
     }
@@ -1508,8 +1522,6 @@ export function StudentAddPanel() {
       docBirthCertificate,
       docAadhaar,
       guardianDrafts: guardianDrafts.map(g => ({ ...g })),
-      customDocsMeta,
-      marksheetMeta,
     };
     // Backward-compat: still write single-draft key for auto-restore on reload
     window.localStorage.setItem(STUDENT_DRAFT_STORAGE_KEY, JSON.stringify(payload));
@@ -1560,6 +1572,7 @@ export function StudentAddPanel() {
       setDistrict(String(draft.district || ""));
       setStateName(String(draft.stateName || ""));
       setPincode(String(draft.pincode || ""));
+      keepSavedAddress(draft.pincode, [draft.stateName, draft.district, draft.city]);
       setPhoto(String(draft.photo || ""));
       setPhotoName(String(draft.photoName || ""));
       setStatusValue((String(draft.statusValue || "active") as "active" | "inactive" | "transferred" | "dropped"));
@@ -1587,9 +1600,7 @@ export function StudentAddPanel() {
       if (Array.isArray(draft.guardianDrafts) && draft.guardianDrafts.length > 0) {
         setGuardianDrafts(draft.guardianDrafts as GuardianDraft[]);
       }
-      if (Array.isArray(draft.customDocsMeta)) setCustomDocsMeta(draft.customDocsMeta as CustomDocMeta[]);
-      if (Array.isArray(draft.marksheetMeta)) setMarksheetMeta(draft.marksheetMeta as MarksheetMeta[]);
-      setDraftSavedAt(typeof draft.savedAt === "number" ? draft.savedAt : Date.now());
+          setDraftSavedAt(typeof draft.savedAt === "number" ? draft.savedAt : Date.now());
       // Restore navigation state so admin can freely jump between completed steps
       const savedMaxIdx = typeof draft.maxReachedIdx === 'number' ? draft.maxReachedIdx : NAV_ITEMS.length - 2;
       setMaxReachedIdx(savedMaxIdx);
@@ -1624,6 +1635,7 @@ export function StudentAddPanel() {
     setDistrict(String(draft.district || ""));
     setStateName(String(draft.stateName || ""));
     setPincode(String(draft.pincode || ""));
+    keepSavedAddress(draft.pincode, [draft.stateName, draft.district, draft.city]);
     setPhoto(String(draft.photo || ""));
     setPhotoName(String(draft.photoName || ""));
     setStatusValue((String(draft.statusValue || "active") as "active" | "inactive" | "transferred" | "dropped"));
@@ -1651,8 +1663,6 @@ export function StudentAddPanel() {
     if (Array.isArray(draft.guardianDrafts) && draft.guardianDrafts.length > 0) {
       setGuardianDrafts(draft.guardianDrafts as GuardianDraft[]);
     }
-    if (Array.isArray(draft.customDocsMeta)) setCustomDocsMeta(draft.customDocsMeta as CustomDocMeta[]);
-    if (Array.isArray(draft.marksheetMeta)) setMarksheetMeta(draft.marksheetMeta as MarksheetMeta[]);
     setDraftSavedAt(typeof draft.savedAt === "number" ? draft.savedAt : Date.now());
     // Restore navigation state so admin can freely jump between completed steps
     const savedMaxIdx = typeof draft.maxReachedIdx === 'number' ? draft.maxReachedIdx : NAV_ITEMS.length - 2;
@@ -1729,6 +1739,7 @@ export function StudentAddPanel() {
     setDistrict(String(data.district || ""));
     setStateName(String(data.state || ""));
     setPincode(String(data.pincode || ""));
+    keepSavedAddress(data.pincode, [data.state, data.district, data.city]);
     setPhoto(String(data.photo || ""));
     setPhotoName(data.photo ? "Uploaded photo" : "");
     setPhotoCleared(false);
@@ -1817,19 +1828,24 @@ export function StudentAddPanel() {
     setHairColour(String(data.hair_colour || ""));
     setComplexion(String(data.complexion || ""));
     setBuild(String(data.build || ""));
+    setDocumentPending(Object.fromEntries(Object.entries(data.documents_due ?? {}).map(([type, dueDate]) => [type, { enabled: true, dueDate }])));
+    setPapersLoadedFor(targetStudentId);
 
     // Documents step never re-fetched existing uploads — it only ever showed
     // "not uploaded" on edit even when the file is already on record. The
     // files themselves were always saved server-side (StudentDocument); only
     // the Documents step's local status/preview state was never hydrated.
     if (Array.isArray(data.documents) && data.documents.length > 0) {
-      const byType = new Map(data.documents.map((d) => [d.document_type, d]));
+      // Newest first from the server; the last one put in a Map wins, so go oldest to newest.
+      setExtraPapers(data.documents.filter(isExtraPaper));
+      const byType = new Map([...data.documents].reverse().map((d) => [d.document_type, d]));
       setDocuments((prev) => {
         const next = { ...prev };
-        (["birth_certificate", "aadhaar_card", "medical_information", "caste_certificate"] as const).forEach((key) => {
+        (["birth_certificate", "aadhaar_card", "medical_information", "caste_certificate", "transfer_certificate", "udid_card"] as const).forEach((key) => {
           const doc = byType.get(key);
           if (doc) {
             next[key] = {
+              id: doc.id,
               status: "success",
               fileName: doc.original_name || "Uploaded document",
               url: doc.file_url || null,
@@ -1851,7 +1867,7 @@ export function StudentAddPanel() {
       });
       setExistingFeeAssignments(listData<FeesAssignment>(assignmentsData));
     } catch {
-      setExistingFeeAssignments([]);
+      // Left as "not known", so saving the student does not touch the fees.
     }
   };
 
@@ -1885,6 +1901,11 @@ export function StudentAddPanel() {
     } finally {
       setCityLoading(false);
     }
+  };
+
+  /** A complete address is kept as it was written: only typing another pincode looks one up. */
+  const keepSavedAddress = (pin: unknown, parts: unknown[]) => {
+    if (parts.every((part) => String(part || "").trim())) setLastPinLookup(String(pin || "").trim());
   };
 
   const lookupAddressByPincode = async (pinCode: string) => {
@@ -2045,13 +2066,6 @@ export function StudentAddPanel() {
   }, [isExistingStudentMode, studentId]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const flag = sessionStorage.getItem('enrollScanBannerDismissed') === 'true';
-      setBannerDismissed(flag);
-    }
-  }, []);
-
-  useEffect(() => {
     const update = () => {
       if (autoSaving) {
         setDraftLabel('Saving…');
@@ -2164,19 +2178,10 @@ export function StudentAddPanel() {
     }
     const selectedClass = orderedClasses.find((item) => String(item.id) === classId);
     const className = String(selectedClass?.name || "").trim();
-    const rule = CLASS_AGE_RULES_STRICT[className];
-    if (!rule) {
-      setClassAgeWarning("");
-      return;
-    }
-    const dobDate = new Date(`${dateOfBirth}T00:00:00`);
-    if (Number.isNaN(dobDate.getTime())) return;
-    const yearName = String(validAcademicYears.find((item) => String(item.id) === academicYearId)?.name || "");
-    const refYear = /^\d{4}/.test(yearName) ? Number(yearName.slice(0, 4)) : new Date().getFullYear();
-    const refDate = new Date(`${refYear}-06-01T00:00:00`);
-    const age = (refDate.getTime() - dobDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
-    if (age < rule.min || age > rule.max) {
-      setClassAgeWarning(`Age-class mismatch: expected ${rule.min}-${rule.max} years for this grade.`);
+    const year = validAcademicYears.find((item) => String(item.id) === academicYearId);
+    const expected = ageOutsideClass(dateOfBirth, className, year?.start_date);
+    if (expected) {
+      setClassAgeWarning(`This date of birth does not fit ${className}: expected age ${expected} years. Choose another class or check the date, or the student cannot be saved.`);
       return;
     }
     setClassAgeWarning("");
@@ -2313,34 +2318,6 @@ export function StudentAddPanel() {
       setEmergencyCopiedFromGuardian(true);
     }
   }, [guardianDrafts, emergencyName, emergencyPhone]);
-
-  // Phase C — runInferences: derive helpful defaults from class number
-  useEffect(() => {
-    if (!classId) return;
-    const cls = orderedClasses.find((c) => String(c.id) === classId);
-    const m = String(cls?.name || "").match(/\d+/);
-    const n = m ? Number(m[0]) : null;
-    if (n != null) {
-      const suggested: string[] = [];
-      if (n <= 5) suggested.push("bcg", "opv", "dpt", "mmr");
-      if (n >= 5 && n <= 8) suggested.push("tdap");
-      if (n >= 6) suggested.push("hpv");
-      setCheckedVaccinations((prev) => Array.from(new Set([...prev, ...suggested])));
-    }
-  }, [classId, orderedClasses]);
-
-  // Phase D — APAAR formatting and mock verification
-  useEffect(() => {
-    if (apaarRaw.length !== 12) {
-      setApaarStatus("idle");
-      return;
-    }
-    setApaarStatus("verifying");
-    const timer = window.setTimeout(() => {
-      setApaarStatus("verified");
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [apaarRaw]);
 
   useEffect(() => {
     if (!success) return;
@@ -2533,11 +2510,6 @@ export function StudentAddPanel() {
     jumpToSection("identity");
   };
 
-  const dismissScanBanner = () => {
-    setBannerDismissed(true);
-    if (typeof window !== 'undefined') sessionStorage.setItem('enrollScanBannerDismissed', 'true');
-  };
-
   // ---- Dirty form detection & navigation guard ----
   const bypassUnloadGuardRef = useRef(false);
   const isFormDirty = useMemo(() => {
@@ -2713,7 +2685,7 @@ export function StudentAddPanel() {
           setActiveNavSection(currentId as NavItemId);
           return false;
         }
-        if (!consentChecked) {
+        if (!isEditMode && !consentChecked) {
           setSingleFieldError('consent', 'Parent/guardian consent is required to proceed.');
           setActiveNavSection(currentId as NavItemId);
           return false;
@@ -2816,6 +2788,8 @@ export function StudentAddPanel() {
     build: "identityMarks",
     emergency_name: "medical",
     emergency_phone: "medical",
+    height: "medical",
+    weight: "medical",
     consent: "documents",
     documents: "documents",
     review_confirm: "review",
@@ -2917,10 +2891,15 @@ export function StudentAddPanel() {
         }
         break;
       case 'documents': {
-        if (!consentChecked) errors.consent = 'Parent/guardian consent is required to proceed.';
+        if (!isEditMode && !consentChecked) errors.consent = 'Parent/guardian consent is required to proceed.';
         const docsError = requiredDocumentsError();
         if (docsError) errors.documents = docsError;
         break;
+      }
+      case 'fees': {
+        const feeProblem = feesStepRef.current?.problem();
+        if (feeProblem) { showToast(feeProblem, "error"); return false; }
+        return true;
       }
       default:
         return true;
@@ -2938,6 +2917,66 @@ export function StudentAddPanel() {
     setDobDisplay(masked);
     const iso = parseDobMaskedToISO(masked);
     setDateOfBirth(iso);
+  };
+
+  /** Puts the answers read from an uploaded admission form into this form. Only answers that were given replace what is here. */
+  const applyScannedForm = (results: Record<string, string>, from: { papers: string[]; files: File[] }) => {
+    const { answers: a, unusable } = toEnrolmentAnswers(results, {
+      classes: orderedClasses,
+      categories: validCategories,
+      motherTongues: MOTHER_TONGUES,
+      states: INDIAN_STATE_OPTIONS.map((row) => row.name),
+    });
+    const put = <T,>(value: T | undefined, set: (value: T) => void) => { if (value !== undefined) set(value); };
+    put(a.firstName, setFirstName);
+    put(a.lastName, setLastName);
+    put(a.dateOfBirth, setDateOfBirth);
+    put(a.gender, setGender);
+    put(a.bloodGroup, setBloodGroup);
+    put(a.religion, setReligion);
+    put(a.nationality, setNationality);
+    put(a.otherNationality, setOtherNationality);
+    put(a.motherTongue, setMotherTongue);
+    put(a.otherMotherTongue, setOtherMotherTongue);
+    put(a.categoryId, setCategoryId);
+    put(a.aadhaarNo, setAadhaarNo);
+    put(a.phone, setPhone);
+    put(a.email, setEmail);
+    put(a.addressLine, setAddressLine);
+    keepSavedAddress(a.pincode, [a.stateName, a.district, a.city]);
+    put(a.pincode, setPincode);
+    put(a.stateName, setStateName);
+    put(a.district, setDistrict);
+    put(a.city, setCity);
+    if (a.classId && a.classId !== classId) {
+      setClassId(a.classId);
+      setSectionId("");
+    }
+    if (a.guardians) setGuardianDrafts((prev) => withParents(prev, a.guardians ?? []));
+    put(a.previousSchool, setPreviousSchoolName);
+    put(a.pen, setPen);
+    put(a.abcId, setAbcId);
+    put(a.medicalConditions, setMedicalConditions);
+    put(a.allergies, setAllergies);
+    put(a.currentMedications, setCurrentMedications);
+    put(a.doctorName, setTreatingDoctor);
+    if (a.emergencyContactName || a.emergencyContactMobile) setEmergencyCopiedFromGuardian(false);
+    put(a.emergencyContactName, setEmergencyName);
+    put(a.emergencyContactMobile, setEmergencyPhone);
+    put(a.heightCm, setHeightCm);
+    put(a.weightKg, setWeightKg);
+    put(a.identityMarks, setIdentityMarks);
+    if (a.disabilityTypes) setIsPwD(true);
+    put(a.disabilityTypes, setDisabilityTypes);
+    put(a.otherDisabilityText, setOtherDisabilityText);
+    put(a.udidNumber, setUdid);
+    put(a.accommodations, setAccommodations);
+    put(a.accommodationNotes, setAdditionalNotes);
+    setFieldErrors({});
+    setPapersTicked(from.papers);
+    setFormFiles(from.files);
+    if (unusable.length > 0) showToast(`Filled from the form. Please type these yourself, they could not be used: ${unusable.join(", ")}.`, "error", 20000);
+    else showToast(a.classId ? "Filled from the form. Check each step, then choose the section." : "Filled from the form. Check each step, then choose the class and section.", "success", 6000);
   };
 
   const runAdmissionAvailabilityCheck = async (valueOverride?: string): Promise<boolean> => {
@@ -3022,7 +3061,7 @@ export function StudentAddPanel() {
       } else {
         const age = (now.getTime() - dobDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
         if (age < 2) nextErrors.dob = "Student must be at least 2 years old";
-        // Age-class mismatch is advisory only (shown as classAgeWarning inline, not a blocker)
+        // Age-class mismatch is shown inline as classAgeWarning; the server refuses it when the date or class changed.
       }
     }
 
@@ -3077,9 +3116,20 @@ export function StudentAddPanel() {
 
     if (!admissionType) nextErrors.admission_type = "Admission type is required";
 
-    if (aadhaarNo.trim() && !isValidAadhaar(aadhaarNo)) nextErrors.aadhaar = "Aadhaar must be exactly 12 digits (no repeated digits)";
+    if (aadhaarNo.trim() && !isValidAadhaar(aadhaarNo)) nextErrors.aadhaar_no = "Aadhaar must be exactly 12 digits (no repeated digits)";
+    if (pen.trim() && !isValidPEN(pen)) nextErrors.pen = "PEN/UDISE+ must be exactly 11 digits";
+    if (digiMobile.trim() && !isValidPhone(digiMobile)) nextErrors.digi_mobile = phoneInvalidReason(digiMobile);
+    if (abcId.trim() && !isValidABCId(abcId)) nextErrors.abc_id = "ABC ID must be exactly 12 alphanumeric characters";
 
-    if (!consentChecked) {
+    const outside = (value: string, min: number, max: number) => value.trim() !== "" && !(Number(value) >= min && Number(value) <= max);
+    if (outside(heightCm, 30, 250)) nextErrors.height = "Height must be between 30 and 250 cm.";
+    if (outside(weightKg, 1, 200)) nextErrors.weight = "Weight must be between 1 and 200 kg.";
+    if (!emergencyName.trim()) nextErrors.emergency_name = "Emergency contact name is required.";
+    else if (emergencyName.trim().length < 3) nextErrors.emergency_name = "Name must be at least 3 characters";
+    if (!emergencyPhone.trim()) nextErrors.emergency_phone = "Emergency contact phone is required.";
+    else if (!isValidPhone(emergencyPhone)) nextErrors.emergency_phone = phoneInvalidReason(emergencyPhone);
+
+    if (!isEditMode && !consentChecked) {
       nextErrors.consent = "Guardian consent confirmation is required.";
     }
 
@@ -3108,6 +3158,7 @@ export function StudentAddPanel() {
       phone: 'contact', address_line: 'contact', state: 'contact', district: 'contact', city: 'contact', pincode: 'contact', email: 'contact',
       guardian: 'guardians', guardians: 'guardians',
       aadhaar_no: 'apaar', aadhaar: 'apaar', pen: 'apaar', abc_id: 'apaar', digi_mobile: 'apaar',
+      height: 'medical', weight: 'medical', emergency_name: 'medical', emergency_phone: 'medical',
       consent: 'documents', documents: 'documents',
     };
     setValidationErrorList(
@@ -3119,6 +3170,12 @@ export function StudentAddPanel() {
     );
 
     return nextErrors;
+  };
+
+  /** Server field name → the name this form shows its message under. */
+  const API_FIELD_NAMES: Record<string, string> = {
+    date_of_birth: "dob", current_class: "class", current_section: "section", digilocker_mobile: "digi_mobile",
+    height_cm: "height", weight_kg: "weight", emergency_contact_name: "emergency_name", emergency_contact_phone: "emergency_phone",
   };
 
   const syncApiFieldErrors = (apiError: ApiError) => {
@@ -3139,7 +3196,7 @@ export function StudentAddPanel() {
 
     const mapped: Record<string, string> = {};
     for (const [field, value] of Object.entries(source)) {
-      const mappedField = field === "date_of_birth" ? "dob" : field === "current_class" ? "class" : field === "current_section" ? "section" : field;
+      const mappedField = API_FIELD_NAMES[field] ?? field;
       mapped[mappedField] = Array.isArray(value) ? String(value[0] || "") : String(value || "");
     }
     setFieldErrors(mapped);
@@ -3581,220 +3638,77 @@ export function StudentAddPanel() {
     return { valid: missingFields.length === 0, missingFields, academicIncomplete };
   };
 
-  // Document Upload Handler - Completely rewritten with proper state management
-  const uploadDocumentFile = async (
-    file: File,
-    documentType: string
-  ) => {
-    // ============================================================
-    // STEP 1: FILE VALIDATION
-    // ============================================================
-    const allowedTypes = [".pdf", ".jpg", ".jpeg", ".png"];
-    const fileName = file.name.toLowerCase();
-    if (!allowedTypes.some((ext) => fileName.endsWith(ext))) {
-      const errorMsg = "Only PDF, JPG, JPEG, and PNG files are allowed.";
-      console.error("📋 File type validation failed:", errorMsg);
-      setDocuments((prev) => ({
-        ...prev,
-        [documentType]: { ...prev[documentType as keyof typeof prev], status: "error" as DocumentStatus, error: errorMsg },
-      }));
-      return;
+  /** The saved record papers belong to; an unfinished enrolment is first saved as a draft. Throws with the reason when it cannot be. */
+  const recordForPapers = async (): Promise<number> => {
+    const known = studentId || newlyCreatedStudentId;
+    if (known) return known;
+    const { valid, missingFields, academicIncomplete } = validateIdentityFields();
+    if (!valid) {
+      throw new Error(academicIncomplete ? "Choose the academic year, class and section first." : `Fill in these first: ${missingFields.join(", ")}.`);
     }
+    const saved = await autoSaveStudentDraft(); // says itself what went wrong
+    if (!saved) throw new Error("The student could not be saved yet, so the document was not uploaded.");
+    return saved;
+  };
 
-    if (file.size > 5242880) {
-      const errorMsg = "File size must be less than 5MB.";
-      console.error("📋 File size validation failed:", errorMsg);
-      setDocuments((prev) => ({
-        ...prev,
-        [documentType]: { ...prev[documentType as keyof typeof prev], status: "error" as DocumentStatus, error: errorMsg },
-      }));
-      return;
-    }
+  const savePaper = async (type: string, file: File, title = "", record?: number): Promise<StudentPaper> => {
+    if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) throw new Error("Only PDF, JPG and PNG files are allowed.");
+    if (file.size > 5 * 1024 * 1024) throw new Error("The file must be 5 MB or less.");
+    const formData = new FormData();
+    formData.append("student_id", String(record ?? (await recordForPapers())));
+    formData.append("document_type", type);
+    if (title) formData.append("title", title);
+    formData.append("file", file);
+    return apiRequestWithRefresh<StudentPaper>("/api/v1/students/documents/upload_document/", { method: "POST", body: formData });
+  };
 
-    // ============================================================
-    // STEP 2: UPDATE STATE - SET UPLOADING
-    // ============================================================
-    setDocuments((prev) => ({
-      ...prev,
-      [documentType]: {
-        ...prev[documentType as keyof typeof prev],
-        status: "uploading" as DocumentStatus,
-        error: null,
-      },
-    }));
-
+  /** Puts the original admission form with the student's papers. The enrolment itself never fails because of it. */
+  const keepFormFiles = async (record: number, files: File[]) => {
+    if (files.length === 0) return;
+    setFormFiles([]);
     try {
-      // ============================================================
-      // STEP 3: CHECK STUDENT ID & VALIDATE IDENTITY FIELDS
-      // ============================================================
-      let effectiveStudentId = studentId || newlyCreatedStudentId;
-
-      if (!effectiveStudentId) {
-        // No student ID - must validate identity fields first
-        const { valid, missingFields, academicIncomplete } = validateIdentityFields();
-
-        if (!valid) {
-          const errorMsg = academicIncomplete
-            ? "Please complete Academic section and select Class before uploading documents."
-            : `Please complete required Identity fields first: ${missingFields.join(", ")}`;
-          console.warn("❌ Identity fields incomplete:", missingFields);
-          
-          // Keep document cards stable and show a toast-driven validation message.
-          setDocuments((prev) => ({
-            ...prev,
-            [documentType]: {
-              ...prev[documentType as keyof typeof prev],
-              status: "idle" as DocumentStatus,
-              error: null,
-            },
-          }));
-
-          showToast(`⚠️ ${errorMsg}`, "error");
-          return;
-        }
-
-        // Identity fields are complete - attempt auto-save
-        try {
-          effectiveStudentId = await autoSaveStudentDraft();
-
-          if (!effectiveStudentId) {
-            // autoSaveStudentDraft has already surfaced the precise reason
-            // (missing field, duplicate admission no, server error, etc.)
-            // via showToast. Bail out silently so we don't overwrite that
-            // helpful message with a generic "no student ID" warning.
-            setDocuments((prev) => ({
-              ...prev,
-              [documentType]: {
-                ...prev[documentType as keyof typeof prev],
-                status: "idle" as DocumentStatus,
-                error: null,
-              },
-            }));
-            return;
-          }
-
-          setNewlyCreatedStudentId(effectiveStudentId);
-        } catch (saveErr) {
-          const fieldErrors = parseFieldErrors(saveErr);
-          const errorMsg = fieldErrors.length > 0
-            ? `Unable to save student record. ${fieldErrors[0]}`
-            : (parseError(saveErr) || "Unable to prepare student draft before upload.");
-          console.error("❌ Auto-save failed:", saveErr);
-
-          setDocuments((prev) => ({
-            ...prev,
-            [documentType]: {
-              ...prev[documentType as keyof typeof prev],
-              status: "idle" as DocumentStatus,
-              error: null,
-            },
-          }));
-
-          showToast(`⚠️ ${errorMsg}`, "error");
-          return;
-        }
+      for (const [index, file] of files.entries()) {
+        const title = files.length > 1 ? `Admission form, page ${index + 1}` : "Admission form";
+        const saved = await savePaper("other", await fitForUpload(file), title, record);
+        setExtraPapers((prev) => [...prev, saved]);
       }
-
-      // ============================================================
-      // STEP 4: UPLOAD DOCUMENT
-      // ============================================================
-      const formData = new FormData();
-      formData.append("student_id", String(effectiveStudentId));
-      formData.append("student_draft_id", String(effectiveStudentId));
-      formData.append("document_type", documentType);
-      formData.append("file", file);
-
-      const response = await apiRequestWithRefresh("/api/v1/students/documents/upload_document/", {
-        method: "POST",
-        body: formData,
-      }) as { id?: unknown; file?: string; file_url?: string; original_name?: string; uploaded_at?: string } | null;
-
-      // ============================================================
-      // STEP 5: VALIDATE RESPONSE
-      // ============================================================
-      const isSuccess = response && (
-        response.id || 
-        response.file || 
-        response.original_name || 
-        response.uploaded_at
-      );
-
-      if (!isSuccess) {
-        throw new Error("Invalid response from server - missing required fields");
-      }
-
-      // ============================================================
-      // STEP 6: UPDATE STATE - SUCCESS
-      // ============================================================
-      const displayFileName = response.original_name || file.name;
-      const fileUrl = response.file_url || response.file || null;
-
-      setDocuments((prev) => ({
-        ...prev,
-        [documentType]: {
-          status: "success" as DocumentStatus,
-          fileName: displayFileName,
-          url: fileUrl,
-          error: null,
-          uploadedAt: response.uploaded_at || new Date().toISOString(),
-        },
-      }));
-
-      // Clear any previous error toast
-      setLastErrorToastId(null);
-
-      // Show success toast
-      showToast(`✅ ${documentType.replace(/_/g, " ").toUpperCase()} uploaded successfully!`, "success");
-
     } catch (err) {
-      // ============================================================
-      // STEP 7: HANDLE ERROR
-      // ============================================================
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      console.error("❌ Document upload failed:", {
-        documentType,
-        error: errorMessage,
-        fullError: err,
-      });
+      showToast(`The filled admission form was not saved with the papers: ${parseError(err) || "it could not be uploaded"} Add it on the Documents step.`, "error", 15000);
+    }
+  };
+  // Saving a draft or a document makes the record; from then on the form is safe on the server.
+  useEffect(() => {
+    const record = Number(studentId || newlyCreatedStudentId);
+    if (record) void keepFormFiles(record, formFiles);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId, newlyCreatedStudentId, formFiles]);
 
-      // Update state to error with inline message
-      const displayError = errorMessage.startsWith("❌") || errorMessage.startsWith("⚠️")
-        ? errorMessage.replace(/^[❌⚠️]\s*/, "")
-        : errorMessage;
+  const setDocument = (type: DocumentTypeKey, change: Partial<DocumentState>) =>
+    setDocuments((prev) => ({ ...prev, [type]: { ...prev[type], ...change } }));
 
-      setDocuments((prev) => {
-        const current = prev[documentType as keyof typeof prev];
-        if (current.status === "success") {
-          return prev;
-        }
-        return {
-          ...prev,
-          [documentType]: {
-            ...current,
-            status: "error" as DocumentStatus,
-            error: displayError,
-          },
-        };
-      });
-
-      // Also show toast for visibility
-      showToast(`❌ ${displayError}`, "error");
+  const handleDocumentPick = async (type: DocumentTypeKey, file: File) => {
+    const before = documents[type];
+    setDocument(type, { status: "uploading", error: null });
+    try {
+      const saved = await savePaper(type, file);
+      setDocument(type, { id: saved.id, status: "success", fileName: saved.original_name || file.name, url: saved.file_url || null, error: null, uploadedAt: saved.uploaded_at || null });
+      showToast("Document saved.", "success");
+    } catch (err) {
+      const reason = parseError(err) || "The document could not be uploaded.";
+      // A copy that is already on file stays on file.
+      setDocument(type, before.status === "success" ? before : { status: "error", error: reason });
+      showToast(reason, "error");
     }
   };
 
-  const handleDocumentPick = async (documentType: DocumentTypeKey, file: File) => {
+  const handleDocumentDelete = async (type: DocumentTypeKey) => {
+    const { id } = documents[type];
     try {
-      await uploadDocumentFile(file, documentType);
+      if (id) await apiRequestWithRefresh(`/api/v1/students/documents/${id}/`, { method: "DELETE" });
+      setDocument(type, { id: undefined, status: "idle", fileName: "", url: null, error: null, uploadedAt: null });
     } catch (err) {
-      console.error("Unexpected error in handleDocumentPick:", err);
+      showToast(parseError(err) || "The document could not be removed.", "error");
     }
-  };
-
-  const handleDocumentDelete = (documentType: DocumentTypeKey) => {
-    setDocuments((prev) => ({
-      ...prev,
-      [documentType]: { status: "idle", fileName: "", url: null, error: null, uploadedAt: null },
-    }));
   };
 
   useEffect(() => {
@@ -3940,6 +3854,15 @@ export function StudentAddPanel() {
       return;
     }
 
+    const feeProblem = feesStepRef.current?.problem();
+    if (feeProblem) {
+      setError(feeProblem);
+      showToast(feeProblem, "error");
+      jumpToSection("fees");
+      isSubmittingRef.current = false;
+      return;
+    }
+
     if (!admissionChecked) {
       const ok = await runAdmissionAvailabilityCheck();
       if (!ok) {
@@ -3975,23 +3898,30 @@ export function StudentAddPanel() {
     // Non-fatal: the student record is already saved by this point, so a fee
     // assignment hiccup surfaces as a toast rather than blocking enrollment.
     const persistFeePlan = async (studentIdForFees: number) => {
+      if (isEditMode && existingFeeAssignments === undefined) return;
       const lines = feesStepRef.current?.getAssignmentPayloads() ?? [];
       if (lines.length === 0) return;
       let failed = 0;
-      for (const line of lines) {
+      let reason = "";
+      for (const old of feesStepRef.current?.feesToRemove() ?? []) {
         try {
-          await feesApi.createAssignment({
-            academic_year: Number(academicYearId),
-            student: studentIdForFees,
-            ...line,
-          });
+          await feesApi.deleteAssignment(old.id, "Fee group changed.");
+        } catch (feeErr) {
+          console.error("Old fee kept", old, feeErr);
+        }
+      }
+      for (const { id, ...line } of lines) {
+        try {
+          if (id) await feesApi.updateAssignment(id, line);
+          else await feesApi.createAssignment({ academic_year: Number(academicYearId), student: studentIdForFees, by_schedule: true, ...line });
         } catch (feeErr) {
           failed += 1;
+          reason = feeErr instanceof Error ? feeErr.message : "";
           console.error("Fee assignment failed", line, feeErr);
         }
       }
       if (failed > 0) {
-        showToast(`Student saved, but ${failed} of ${lines.length} fee line(s) could not be assigned. Finish this from Fees → Assignment.`, "error", 6000);
+        showToast(`Student saved, but ${failed} of ${lines.length} fee line(s) could not be saved${reason ? ` (${reason})` : ""}. Finish this from Fees → Assignment.`, "error", 8000);
       }
     };
 
@@ -4069,6 +3999,10 @@ export function StudentAddPanel() {
         hair_colour: hairColour || undefined,
         complexion: complexion || undefined,
         build: build || undefined,
+        documents_due: Object.fromEntries((["birth_certificate", "caste_certificate", "udid_card"] as const).flatMap((type) => {
+          const promise = documentPending[type];
+          return promise?.enabled && promise.dueDate && documents[type].status !== "success" ? [[type, promise.dueDate]] : [];
+        })),
       };
 
       // Success handler — stay on /students/add, reset the form, fetch a
@@ -4089,6 +4023,11 @@ export function StudentAddPanel() {
           caste_certificate: { status: "idle", fileName: "", url: null, error: null, uploadedAt: null },
           udid_card: { status: "idle", fileName: "", url: null, error: null, uploadedAt: null },
         });
+        setExtraPapers([]);
+        setPapersTicked([]);
+        setFormFiles([]);
+        setDocumentPending({});
+        setPapersLoadedFor((n) => n - 1); // a fresh Documents step
         setNewlyCreatedStudentId(null);
         setError("");
         showToast(toastMessage, "success", 5000);
@@ -4105,66 +4044,46 @@ export function StudentAddPanel() {
         }, 0);
       };
 
+      const childName = `${firstName.trim()} ${lastName.trim()}`.trim();
+      const goOn = (savedId: number, logins: EnrolmentLogins | undefined, next: string, delayMs: number) => {
+        if (logins && hasParentNews(logins)) {
+          setSharePrompt({ studentId: savedId, childName, logins, next });
+          return;
+        }
+        setTimeout(() => { window.location.href = next; }, delayMs);
+      };
+
       if (isEditMode && studentId) {
-        await apiPutJson<{ message?: string }>(`/api/v1/students/students/${studentId}/`, payload);
+        const response = await apiPutJson<StudentCreateResponse>(`/api/v1/students/students/${studentId}/`, withClearedFields(payload));
         await persistFeePlan(studentId);
         setSuccess("Student updated successfully.");
-        if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("students:list:flash", "Student updated successfully.");
-        }
-        setTimeout(() => {
-          if (typeof window !== "undefined") {
-            window.location.href = "/students/list";
-          }
-        }, 800);
-      } else if (newlyCreatedStudentId) {
-        // Auto-save (triggered by document upload) already created a DRAFT
-        // student row with this admission_no. POSTing again would collide on
-        // the uniqueness check. Finalize that draft via PUT and flip
-        // is_draft → false so it becomes a real enrolled student.
-        const finalizePayload: StudentCreatePayload = { ...payload, is_draft: false };
-        await apiPutJson<{ message?: string }>(
-          `/api/v1/students/students/${newlyCreatedStudentId}/`,
-          finalizePayload,
-        );
-        await persistFeePlan(newlyCreatedStudentId);
-        finishSuccessAsEnrollment("Student enrolled successfully");
+        window.sessionStorage.setItem("students:list:flash", "Student updated successfully.");
+        goOn(Number(studentId), response?.credentials, "/students/list", 800);
       } else {
-        // Fresh POST — no auto-save happened (user submitted without
-        // uploading any documents first). Create the student, then reset
-        // the form for the next enrollment.
-        const response = await apiPostJson<StudentCreateResponse>("/api/v1/students/students/", payload);
-        const createdStudentId = Number(response?.id ?? response?.data?.id);
-        if (Number.isFinite(createdStudentId) && createdStudentId > 0) {
-          await persistFeePlan(createdStudentId);
+        // Uploading a document already saved a DRAFT row with this admission
+        // number: finish that one (a second POST would collide). Otherwise create.
+        const response = newlyCreatedStudentId
+          ? await apiPutJson<StudentCreateResponse>(`/api/v1/students/students/${newlyCreatedStudentId}/`, { ...payload, is_draft: false })
+          : await apiPostJson<StudentCreateResponse>("/api/v1/students/students/", payload);
+        const savedId = Number(newlyCreatedStudentId ?? response?.id ?? response?.data?.id);
+        if (Number.isFinite(savedId) && savedId > 0) {
+          await persistFeePlan(savedId);
+          await keepFormFiles(savedId, formFiles);
         }
-        const toastMsg = response?.warning
-          ? `Student enrolled successfully. ${response.warning}`
-          : "Student enrolled successfully";
-        finishSuccessAsEnrollment(toastMsg);
-        
-        // Write enrollment data so multi-subject page can auto-populate
-        if (typeof window !== "undefined") {
-          const enrolledClass = orderedClasses.find((item) => String(item.id) === classId);
-          const enrolledSection = sections.find((item) => String(item.id) === sectionId);
-          const enrolledAcYear = academicYears.find((item) => String(item.id) === academicYearId);
-          const enrollmentPayload = {
-            name: `${firstName.trim()} ${lastName.trim()}`.trim(),
-            admissionNo: String(response?.admission_no || admissionNo).trim(),
-            rollNo: String(response?.roll_no || rollNo).trim(),
-            className: String(enrolledClass?.name || ""),
-            sectionName: String(enrolledSection?.name || ""),
-            academicYear: String(enrolledAcYear?.name || ""),
-          };
-          window.localStorage.setItem("eskoolia_last_enrolled_student", JSON.stringify(enrollmentPayload));
-        }
+        finishSuccessAsEnrollment(response?.warning ? `Student enrolled successfully. ${response.warning}` : "Student enrolled successfully");
 
-        // Navigate to multi-subject assignment after short delay
-        setTimeout(() => {
-          if (typeof window !== "undefined") {
-            window.location.href = "/students/multi-class";
-          }
-        }, 900);
+        // The Multi Subject Assignment page opens with this student.
+        window.localStorage.setItem("eskoolia_last_enrolled_student", JSON.stringify({
+          id: savedId,
+          classId: Number(classId),
+          name: childName,
+          admissionNo: String(response?.data?.admission_no || admissionNo).trim(),
+          rollNo: String(response?.data?.roll_no || rollNo).trim(),
+          className: String(orderedClasses.find((item) => String(item.id) === classId)?.name || ""),
+          sectionName: String(sections.find((item) => String(item.id) === sectionId)?.name || ""),
+          academicYear: String(academicYears.find((item) => String(item.id) === academicYearId)?.name || ""),
+        }));
+        goOn(savedId, response?.credentials, "/students/multi-class", 900);
       }
     } catch (submitError) {
       const mappedErrors = syncApiFieldErrors(submitError as ApiError);
@@ -4251,7 +4170,7 @@ export function StudentAddPanel() {
               <button
                 type="button"
                 className="hero-action-btn hero-action-pdf"
-                onClick={() => { setConsentOpenWithSettings(false); setConsentOpen(true); }}
+                onClick={() => { setConsentOpen(true); }}
                 title="Preview & customize the consent PDF"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -4281,18 +4200,19 @@ export function StudentAddPanel() {
           </div>
         </div>
 
-        {!bannerDismissed ? (
+        {!scanBannerHidden && !isEditMode ? (
           <div className="scan-banner">
             <div className="scan-left">
               <div className="scan-icon-wrap">QR</div>
               <div>
                 <p className="scan-title">Scan to pre-fill <span className="badge-new">NEW</span></p>
-                <p className="scan-copy">Got their Aadhaar QR, previous school ID, or pre-admission slip? Scan it once and we&apos;ll fill the form automatically.</p>
+                <p className="scan-copy">Got their Aadhaar card or a filled admission form? Scan it once and we&apos;ll fill in what it says.</p>
               </div>
             </div>
             <div className="scan-actions">
-              <button type="button" className="scan-now">Scan now</button>
-              <button type="button" className="scan-dismiss" onClick={dismissScanBanner}>X</button>
+              <button type="button" className="scan-now" onClick={() => setScanFillOpen(true)}>Scan now</button>
+              <button type="button" className="scan-dismiss" aria-label="Hide this"
+                onClick={() => { setScanBannerHidden(true); sessionStorage.setItem("enrollScanBannerDismissed", "true"); }}>X</button>
             </div>
           </div>
         ) : null}
@@ -4307,7 +4227,7 @@ export function StudentAddPanel() {
                   return NAV_ITEMS.map((item, idx) => {
                     const prevItem = idx > 0 ? NAV_ITEMS[idx - 1] : null;
                     const isFirstInGroup = item.group === 'health-identity' && (!prevItem || prevItem.group !== 'health-identity');
-                    const isLocked = idx > maxReachedIdx + 1;
+                    const isLocked = !isExistingStudentMode && idx > maxReachedIdx + 1;  // an enrolled student's steps are all filled in: open any of them
                     return (
                       <Fragment key={item.id}>
                         {isFirstInGroup && (
@@ -4481,7 +4401,7 @@ export function StudentAddPanel() {
               </div>
 
               <div className="grid-3 mt-20">
-                <div className="field-wrapper"><label className="field-label">Date of birth <span className="req">*</span></label><div style={{display:'flex',gap:6,alignItems:'center'}}><input type="text" placeholder="DD / MM / YYYY" maxLength={14} aria-describedby="dob-error" className={fieldErrors.dob ? "field-input error" : "field-input"} style={{letterSpacing:1,flex:1}} value={dobDisplay} onChange={(e) => { const raw = e.target.value.replace(/[^0-9]/g,''); const masked = toDobMask(raw); setDobDisplay(masked); const iso = parseDobMaskedToISO(masked); if (iso) { setDateOfBirth(iso); setSingleFieldError("dob",""); } }} onBlur={() => { if (dateOfBirth) { const dob = new Date(dateOfBirth); const now = new Date(); const ageyrs = (now.getTime()-dob.getTime())/(365.25*24*60*60*1000); if (ageyrs < 2) setSingleFieldError('dob','Student must be at least 2 years old'); else if (ageyrs > 25) setSingleFieldError('dob','Date of birth seems too old — please verify'); else setSingleFieldError('dob',''); } }} /><input type="date" title="Pick date" tabIndex={-1} style={{width:32,padding:0,border:'none',background:'transparent',cursor:'pointer',opacity:0.7}} value={dateOfBirth} min={(() => { const d=new Date(); d.setFullYear(d.getFullYear()-25); return d.toISOString().slice(0,10); })()} max={maxDobIso} onChange={(e) => { setDateOfBirth(e.target.value); setSingleFieldError("dob",""); }} /></div>{fieldErrors.dob ? <span id="dob-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.dob}</span> : null}</div>
+                <div className="field-wrapper"><label className="field-label">Date of birth <span className="req">*</span></label><div style={{display:'flex',gap:6,alignItems:'center'}}><input type="text" placeholder="DD / MM / YYYY" maxLength={14} aria-describedby="dob-error" className={fieldErrors.dob ? "field-input error" : "field-input"} style={{letterSpacing:1,flex:1}} value={dobDisplay} onChange={(e) => { const raw = e.target.value.replace(/[^0-9]/g,''); const masked = toDobMask(raw); setDobDisplay(masked); const iso = parseDobMaskedToISO(masked); if (iso) { setDateOfBirth(iso); setSingleFieldError("dob",""); } }} onBlur={() => { if (dateOfBirth) { const dob = new Date(dateOfBirth); const now = new Date(); const ageyrs = (now.getTime()-dob.getTime())/(365.25*24*60*60*1000); if (ageyrs < 2) setSingleFieldError('dob','Student must be at least 2 years old'); else if (ageyrs > 25) setSingleFieldError('dob','Date of birth seems too old — please verify'); else setSingleFieldError('dob',''); } }} /><input type="date" title="Pick date" tabIndex={-1} style={{width:32,padding:0,border:'none',background:'transparent',cursor:'pointer',opacity:0.7}} value={dateOfBirth} min={(() => { const d=new Date(); d.setFullYear(d.getFullYear()-25); return toLocalISODate(d); })()} max={maxDobIso} onChange={(e) => { setDateOfBirth(e.target.value); setSingleFieldError("dob",""); }} /></div>{fieldErrors.dob ? <span id="dob-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.dob}</span> : null}</div>
                 <div className="field-wrapper"><label className="field-label">Gender <span className="req">*</span></label><select aria-describedby="gender-error" className={fieldErrors.gender ? "field-select error" : "field-select"} title="Gender" value={gender} onChange={(e) => { setGender(e.target.value); setSingleFieldError('gender', ''); }} onBlur={() => { if (!gender) setSingleFieldError('gender','Gender is required'); }}><option value="">Select</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select>{fieldErrors.gender ? <span id="gender-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.gender}</span> : null}</div>
                 <div className="field-wrapper"><label className="field-label">Blood group <span className="badge badge-optional">OPTIONAL</span></label><select className="field-select" title="Blood group" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)}><option value="">Select</option>{"A+,A-,B+,B-,AB+,AB-,O+,O-".split(",").map((bg) => <option key={bg} value={bg}>{bg}</option>)}</select></div>
               </div>
@@ -4527,7 +4447,7 @@ export function StudentAddPanel() {
                   {fieldErrors.admission_type ? <p className="error-msg">{fieldErrors.admission_type}</p> : null}
                 </div>
               </div>
-              {admissionType === "Transfer" ? <div className="field-wrapper mt-20"><label className="field-label">Previous school name</label><input className="field-input" title="Previous school name" value={previousSchoolName} onChange={(e) => setPreviousSchoolName(e.target.value.replace(/[^A-Za-z0-9\s.,&'-]/g, '').slice(0, 100))} onBlur={(e) => setPreviousSchoolName(toTitleCase(e.target.value))} /></div> : null}
+              {admissionType === "Transfer" || previousSchoolName ? <div className="field-wrapper mt-20"><label className="field-label">Previous school name</label><input className="field-input" title="Previous school name" value={previousSchoolName} onChange={(e) => setPreviousSchoolName(e.target.value.replace(/[^A-Za-z0-9\s.,&'-]/g, '').slice(0, 100))} onBlur={(e) => setPreviousSchoolName(toTitleCase(e.target.value))} /></div> : null}
               {admissionType === "RTE Quota" ? <div className="field-wrapper mt-20"><label className="field-label">RTE certificate number <span className="req">*</span></label><input className={fieldErrors.rte_certificate ? "field-input error" : "field-input"} title="RTE certificate number" value={rteCertificateNo} onChange={(e) => { setRteCertificateNo(e.target.value.replace(/[^A-Z0-9-]/g, '').slice(0, 30).toUpperCase()); setSingleFieldError('rte_certificate', ''); }} />{fieldErrors.rte_certificate ? <p className="error-msg">{fieldErrors.rte_certificate}</p> : null}</div> : null}
               {(() => {
                 const cls = orderedClasses.find((c) => String(c.id) === classId);
@@ -4738,7 +4658,6 @@ export function StudentAddPanel() {
                 </div>
                 <span className="section-counter">{getSectionCounter('apaar')}</span>
               </div>
-              <div className="apaar-tip">📋 Entering a valid APAAR ID auto-fills all matching fields across the form. Try <code>1234 5678 9012</code> to see it in action.</div>
               <div className="grid-2 mt-20">
                 <div className="field-wrapper">
                   <label className="field-label">APAAR ID <span className="badge badge-optional">OPTIONAL</span></label>
@@ -4754,36 +4673,8 @@ export function StudentAddPanel() {
                     placeholder="1234 5678 9012"
                     maxLength={14}
                   />
-                  {apaarStatus === "verifying" ? <p className="status-info">Verifying APAAR…</p> : null}
-                  {apaarStatus === "verified" ? <p className="status-info" style={{ color: "#047857" }}>✓ APAAR verified.</p> : null}
+                  <p className="help-text">12 digits. Saved as typed; it is not checked with the APAAR service.</p>
                   {fieldErrors.apaar_id ? <p className="error-msg">{fieldErrors.apaar_id}</p> : null}
-                </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-                  <button
-                    type="button"
-                    className="btn-upload-file"
-                    style={{ marginBottom: 0 }}
-                    disabled={apaarStatus === 'verifying' || !apaarRaw.trim()}
-                    onClick={() => {
-                      if (!apaarRaw.trim()) {
-                        setSingleFieldError('apaar_id', 'Please enter an APAAR ID before verifying.');
-                        return;
-                      }
-                      setApaarStatus('verifying');
-                      window.setTimeout(() => {
-                        try {
-                          setApaarStatus('verified');
-                          setSingleFieldError('apaar_id', '');
-                        } catch {
-                          setApaarStatus('idle');
-                          setSingleFieldError('apaar_id', 'Could not verify. Please try again.');
-                        }
-                      }, 700);
-                    }}
-                  >
-                    {apaarStatus === 'verifying' ? '⟳ Verifying…' : '✓ Verify & Fetch'}
-                  </button>
-                  <button type="button" className="btn-upload-file" style={{ marginBottom: 0 }}>Generate new</button>
                 </div>
               </div>
               <div className="form-divider"><span>OTHER GOVERNMENT IDS</span></div>
@@ -4811,7 +4702,7 @@ export function StudentAddPanel() {
                       {aadhaarVisible ? '🙈 Hide' : '👁 Show'}
                     </button>
                   </div>
-                  <p className="help-text">Stored encrypted — used for APAAR KYC only</p>
+                  <p className="help-text">Used for APAAR KYC only</p>
                   <p className="help-text" style={{ color: '#6b7280', fontStyle: 'italic' }}>Aadhaar is only required if performing APAAR KYC verification.</p>
                   {fieldErrors.aadhaar_no ? <span id="aadhaar-error" role="alert" aria-live="polite" className="error-msg">{fieldErrors.aadhaar_no}</span> : null}
                 </div>
@@ -4834,7 +4725,7 @@ export function StudentAddPanel() {
                 </div>
               </div>
               <div className="encryption-disclosure">
-                🔒 Aadhaar and biometric data are stored AES-256 encrypted and are never shared with third parties. Access is restricted to authorised school administrators only, in compliance with the DPDPA 2023.
+                🔒 Only staff who may open student records can see the Aadhaar number. It is not shared with anyone outside the school.
               </div>
               {renderSectionNavButtons('apaar')}
             </section>
@@ -4849,13 +4740,13 @@ export function StudentAddPanel() {
               consentError={fieldErrors.consent}
               onPendingChange={setDocumentPending}
               requiredDocsError={fieldErrors.documents}
+              note={papersTicked.length > 0 ? <>On the admission form the parent ticked: <strong>{PAPERS.filter(([type]) => papersTicked.includes(type)).map(([, name]) => name.replace(/\s*\(.*\)$/, "")).join(", ")}</strong>. Check each one against the original.</> : null}
               sectionCounter={getSectionCounter("documents")}
               categoryName={validCategories.find((c) => String(c.id) === categoryId)?.name}
               isPwD={isPwD}
-              initialCustomDocs={customDocsMeta}
-              initialMarksheets={marksheetMeta}
-              onCustomDocsMetaChange={setCustomDocsMeta}
-              onMarksheetMetaChange={setMarksheetMeta}
+              key={papersLoadedFor}
+              initialPending={documentPending}
+              extraPapers={<StudentExtraPapers papers={extraPapers} onChange={setExtraPapers} onUpload={savePaper} />}
               navButtonsSlot={renderSectionNavButtons("documents")}
             />
             </div>
@@ -4997,7 +4888,7 @@ export function StudentAddPanel() {
                   <div className="mt-20">
                     <p className="field-label">Disability type (select all that apply)</p>
                     <div className="pill-btn-row" style={{ marginTop: 8 }}>
-                      {['Visual Impairment','Hearing Impairment','Locomotor Disability','Intellectual Disability','Autism Spectrum','Learning Disability','Speech & Language','Mental Illness','Multiple Disabilities','Other / not listed'].map(dt => (
+                      {DISABILITY_TYPES.map(dt => (
                         <button key={dt} type="button"
                           className={`pill-btn ${disabilityTypes.includes(dt) ? 'pill-btn-active' : ''}`}
                           onClick={() => setDisabilityTypes(prev => prev.includes(dt) ? prev.filter(x => x !== dt) : [...prev, dt])}>
@@ -5021,7 +4912,7 @@ export function StudentAddPanel() {
                   <div className="mt-20">
                     <p className="field-label">Accommodations required</p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                      {['Scribe / amanuensis for exams','Extra time in examinations (25%)','Wheelchair / ramp access','Sign language interpreter','Braille / large-print materials','Assistive technology / software'].map(acc => (
+                      {ACCOMMODATIONS.map(acc => (
                         <label key={acc} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
                           <input type="checkbox" checked={accommodations.includes(acc)} onChange={e => setAccommodations(prev => e.target.checked ? [...prev, acc] : prev.filter(x => x !== acc))} />
                           {acc}
@@ -5243,10 +5134,10 @@ export function StudentAddPanel() {
                 <div className="review-pdf-title">📄 Preview & Print Filled Form</div>
                 <p className="review-pdf-note">Before enrolling, you can preview the filled admission form.</p>
                 <div className="review-pdf-actions">
-                  <button type="button" className="review-pdf-btn" onClick={() => { setConsentOpenWithSettings(false); setConsentInitialAction(null); setConsentOpen(true); }}>
+                  <button type="button" className="review-pdf-btn" onClick={() => { setConsentInitialAction(null); setConsentOpen(true); }}>
                     Open Filled PDF
                   </button>
-                  <button type="button" className="review-pdf-btn secondary" onClick={() => { setConsentOpenWithSettings(false); setConsentInitialAction('print-pdf'); setConsentOpen(true); }}>
+                  <button type="button" className="review-pdf-btn secondary" onClick={() => { setConsentInitialAction('print-pdf'); setConsentOpen(true); }}>
                     🖨 Print
                   </button>
                 </div>
@@ -5294,56 +5185,20 @@ export function StudentAddPanel() {
               }}>
               📎 Upload signed
             </button>
-            <div style={{ position: 'relative', display: 'inline-block' }}>
-              <button type="button"
-                className="btn-outline"
-                style={{ fontSize: 11, padding: '6px 10px', background: '#fffbeb', color: '#92400e', borderColor: '#fcd34d' }}
-                title="Blank intake form options"
-                onClick={() => setBlankFormMenuOpen(v => !v)}>
-                📄 Blank form ▾
-              </button>
-              {blankFormMenuOpen && (
-                <div
-                  style={{ position: 'absolute', bottom: '100%', left: 0, marginBottom: 6, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, boxShadow: '0 8px 28px rgba(0,0,0,0.14)', zIndex: 9999, minWidth: 220, overflow: 'hidden' }}
-                  onMouseLeave={() => setBlankFormMenuOpen(false)}>
-                  <div style={{ padding: '8px 14px 6px', fontSize: 10, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '1px solid #f3f4f6' }}>Blank Form Options</div>
-                  {([
-                    { action: 'blank-form' as const, icon: '🖨', label: 'Download for physical fill', sub: 'Print & fill with pen' },
-                    { action: 'blank-form-digital' as const, icon: '💻', label: 'Open digital form', sub: 'Fill in browser, save as PDF' },
-                    { action: 'blank-form-email' as const, icon: '📧', label: 'Share via Email', sub: 'Downloads form + opens email' },
-                    { action: 'blank-form-whatsapp' as const, icon: '💬', label: 'Share via WhatsApp', sub: 'Downloads form + opens WhatsApp' },
-                  ] as const).map(item => (
-                    <button
-                      key={item.action}
-                      type="button"
-                      style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' }}
-                      onMouseEnter={e => (e.currentTarget.style.background = '#f8f7ff')}
-                      onMouseLeave={e => (e.currentTarget.style.background = 'none')}
-                      onClick={() => {
-                        setBlankFormMenuOpen(false);
-                        setConsentOpenWithSettings(false);
-                        setConsentInitialAction(item.action);
-                        setConsentOpen(true);
-                      }}>
-                      <span style={{ fontSize: 16, flexShrink: 0 }}>{item.icon}</span>
-                      <span>
-                        <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#111827' }}>{item.label}</span>
-                        <span style={{ display: 'block', fontSize: 10, color: '#6b7280' }}>{item.sub}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <button type="button" className="btn-outline" style={{ fontSize: 11, padding: '6px 10px', background: '#fffbeb', color: '#92400e', borderColor: '#fcd34d' }}
+              title="Send or print the admission form for a parent to fill in"
+              onClick={() => setShareFormOpen(true)}>
+              📄 Form for parents
+            </button>
             <button type="button" className="btn-outline" style={{ fontSize: 11, padding: '6px 10px', background: '#eff6ff', color: '#1e40af', borderColor: '#93c5fd' }}
-              title="Upload a scanned filled form to auto-fill fields via OCR"
+              title="Fill this enrolment from a form the parent filled in: PDF, scan or photos"
               onClick={() => setScanFillOpen(true)}>
               📷 Scan & fill
             </button>
             <button type="button" className="btn-outline"
               disabled={!firstName || !lastName || !admissionNo || !classId || !sectionId}
               title="Available after student is enrolled."
-              onClick={() => { setConsentOpenWithSettings(false); setConsentInitialAction(null); setConsentOpen(true); }}>
+              onClick={() => { setConsentInitialAction(null); setConsentOpen(true); }}>
               🖨 Print / PDF
             </button>
             {isViewMode && studentId ? (
@@ -5366,6 +5221,15 @@ export function StudentAddPanel() {
             </div>
           </div>
         </div>
+      )}
+
+      {sharePrompt && (
+        <ShareParentDialog
+          studentId={sharePrompt.studentId}
+          childName={sharePrompt.childName}
+          logins={sharePrompt.logins}
+          onDone={() => { window.location.href = sharePrompt.next; }}
+        />
       )}
 
       {unsavedNavModalOpen && (
@@ -5556,27 +5420,8 @@ export function StudentAddPanel() {
             <div style={{ padding: '14px 26px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#f9fafb', borderRadius: '0 0 14px 14px' }}>
               <button type="button" onClick={() => {
                 void (async () => {
-                // Header image comes from Settings > Document Branding — the same
-                // central source every other print/PDF feature in the app uses.
-                let headerImgTag = '';
-                let schoolName = 'School';
-                try {
-                  const [imgRes, info] = await Promise.all([
-                    apiRequestWithRefreshResponse('/api/v1/settings/document-branding/header-image/'),
-                    apiRequestWithRefresh<{ name?: string }>('/api/v1/tenancy/my-school-info/').catch(() => null),
-                  ]);
-                  if (info?.name) schoolName = info.name;
-                  if (imgRes.ok) {
-                    const blob = await imgRes.blob();
-                    const dataUrl = await new Promise<string>((resolve, reject) => {
-                      const reader = new FileReader();
-                      reader.onload = () => resolve(reader.result as string);
-                      reader.onerror = reject;
-                      reader.readAsDataURL(blob);
-                    });
-                    headerImgTag = `<img src="${dataUrl}" alt="School header" style="display:block;width:100%;max-height:90px;object-fit:contain;object-position:left center;margin-bottom:10px" />`;
-                  }
-                } catch { /* header image is optional — checklist still prints without it */ }
+                const w = window.open('', '_blank', 'width=800,height=700');
+                const branding = await loadPrintBranding();
                 const modules = [
                   { n: 1, title: 'Student identity', items: [{ t: 'Full legal name (first, last)', req: true },{ t: 'Date of birth (must match age band of class)', req: true },{ t: 'Gender', req: true },{ t: 'Recent photo (square JPG/PNG, ≥400×400)', req: false },{ t: 'Blood group', req: false },{ t: 'Mother tongue, religion, nationality', req: false }]},
                   { n: 2, title: 'Academic placement', items: [{ t: 'Academic year', req: true },{ t: 'Class & section', req: true },{ t: 'House (auto-suggested by AI)', req: false },{ t: 'Roll number (auto if blank)', req: false },{ t: 'Admission type, previous school name', req: false }]},
@@ -5616,16 +5461,14 @@ export function StudentAddPanel() {
                   .footer{margin-top:18px;font-size:10px;color:#9ca3af;text-align:center;border-top:1px solid #e5e7eb;padding-top:10px}
                   @media print{body{padding:10px}.grid{grid-template-columns:1fr 1fr}}
                 </style></head><body>
-                ${headerImgTag}
+                ${headerHtml(branding)}
                 <h1>📋 What you'll need to enroll a student</h1>
                 <p class="sub">Share with parents before the admission appointment. ★ = required to enroll</p>
                 <div class="legend"><span class="req">★ Required</span> &nbsp;·&nbsp; <span class="opt">○ Optional / bring if available</span></div>
                 <div class="grid">${rows}</div>
-                <div class="footer">${schoolName} &nbsp;·&nbsp; Enrollment Checklist &nbsp;·&nbsp; Printed ${new Date().toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'})}</div>
-                <script>window.onload=()=>{window.print()}</script>
+                <div class="footer">${escapeHtml(branding.school.name)} &nbsp;·&nbsp; Enrollment Checklist &nbsp;·&nbsp; Printed ${new Date().toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'})}</div>
                 </body></html>`;
-                const w = window.open('', '_blank', 'width=800,height=700');
-                if (w) { w.document.write(html); w.document.close(); }
+                openPrintWindow(html, w);
                 })();
               }} style={{ padding: '8px 16px', background: '#fff', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 13, fontWeight: 500, cursor: 'pointer', color: '#374151' }}>🖨 Print checklist</button>
               <button type="button" onClick={() => setInfoChecklistOpen(false)} style={{ padding: '8px 18px', background: '#6c3ce1', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Got it, let&apos;s start</button>
@@ -5843,14 +5686,14 @@ export function StudentAddPanel() {
       <input
         ref={signedUploadInputRef}
         type="file"
-        accept="application/pdf,image/jpeg,image/png,image/webp"
+        accept="application/pdf,image/jpeg,image/png"
         style={{ display: 'none' }}
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (!file) return;
-          if (file.size > 10 * 1024 * 1024) {
-            setSignedUploadError('File is larger than 10 MB. Please upload a smaller scan.');
+          if (!/\.(pdf|jpe?g|png)$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
+            setSignedUploadError('Choose a PDF, JPG or PNG file of 5 MB or less.');
             setSignedUploadStatus('error');
             setSignedUploadOpen(true);
             return;
@@ -5946,7 +5789,8 @@ export function StudentAddPanel() {
                 disabled={!signedUploadFile || signedUploadStatus === 'uploading' || signedUploadStatus === 'done'}
                 onClick={async () => {
                   if (!signedUploadFile) return;
-                  if (!studentId) {
+                  const savedStudentId = studentId ?? newlyCreatedStudentId;
+                  if (!savedStudentId) {
                     setSignedUploadError('Please save / enroll the student first, then upload the signed copy.');
                     setSignedUploadStatus('error');
                     return;
@@ -5954,24 +5798,13 @@ export function StudentAddPanel() {
                   setSignedUploadStatus('uploading');
                   setSignedUploadError('');
                   try {
-                    const fd = new FormData();
-                    fd.append('student_id', String(studentId));
-                    fd.append('document_type', 'consent_form');
-                    fd.append('title', `Signed Consent Form — ${firstName} ${lastName}`.trim());
-                    fd.append('file', signedUploadFile);
-                    const res = await apiRequestWithRefreshResponse('/api/v1/students/documents/upload_document/', {
-                      method: 'POST', body: fd,
-                    });
-                    if (!res.ok) {
-                      const errBody = await res.json().catch(() => ({}));
-                      throw new Error((errBody as Record<string,string>).error || `Upload failed (${res.status})`);
-                    }
+                    await savePaper('consent_form', signedUploadFile, `Signed Consent Form — ${firstName} ${lastName}`.trim(), Number(savedStudentId));
                     setSignedUploadStatus('done');
                     setToastType('success');
                     setToastMessage('Signed consent copy uploaded successfully.');
                     setTimeout(() => setToastMessage(''), 4000);
                   } catch (err: unknown) {
-                    setSignedUploadError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
+                    setSignedUploadError(parseError(err) || 'Upload failed. Please try again.');
                     setSignedUploadStatus('error');
                   }
                 }}
@@ -5992,10 +5825,10 @@ export function StudentAddPanel() {
 
       {consentOpen && (
         <ConsentForm
-          onClose={() => { setConsentOpen(false); setConsentOpenWithSettings(false); setConsentInitialAction(null); }}
-          openWithSettings={consentOpenWithSettings}
+          onClose={() => { setConsentOpen(false); setConsentInitialAction(null); }}
           initialAction={consentInitialAction}
           student={{
+            studentId: studentId ?? newlyCreatedStudentId ?? undefined,
             firstName,
             lastName,
             admissionNo,
@@ -6056,82 +5889,29 @@ export function StudentAddPanel() {
             complexion,
             build,
           }}
-          onOcrApply={(results) => {
-            if (results.firstName) setFirstName(results.firstName.charAt(0).toUpperCase() + results.firstName.slice(1).toLowerCase());
-            if (results.lastName) setLastName(results.lastName.charAt(0).toUpperCase() + results.lastName.slice(1).toLowerCase());
-            if (results.dateOfBirth) setDateOfBirth(results.dateOfBirth);
-            if (results.gender) setGender(results.gender.charAt(0).toUpperCase() + results.gender.slice(1).toLowerCase());
-            if (results.bloodGroup) setBloodGroup(results.bloodGroup.toUpperCase());
-            if (results.religion) setReligion(results.religion.charAt(0).toUpperCase() + results.religion.slice(1).toLowerCase());
-            if (results.nationality) setNationality(results.nationality.charAt(0).toUpperCase() + results.nationality.slice(1).toLowerCase());
-            if (results.motherTongue) setMotherTongue(results.motherTongue.charAt(0).toUpperCase() + results.motherTongue.slice(1).toLowerCase());
-            if (results.aadhaarNo) setAadhaarNo(results.aadhaarNo.replace(/\s/g, ''));
-            if (results.phone) setPhone(results.phone.replace(/\s/g, ''));
-            if (results.email) setEmail(results.email.toLowerCase().replace(/\s/g, ''));
-            if (results.addressLine) setAddressLine(results.addressLine);
-            if (results.city) setCity(results.city.charAt(0).toUpperCase() + results.city.slice(1).toLowerCase());
-            if (results.district) setDistrict(results.district.charAt(0).toUpperCase() + results.district.slice(1).toLowerCase());
-            if (results.stateName) setStateName(results.stateName.charAt(0).toUpperCase() + results.stateName.slice(1).toLowerCase());
-            if (results.pincode) setPincode(results.pincode.replace(/\s/g, ''));
-            // Guardian: update first guardian draft if exists, else create
-            if (results.guardianName || results.guardianPhone || results.guardianEmail) {
-              setGuardianDrafts(prev => {
-                const updated = [...prev];
-                if (updated.length === 0) {
-                  updated.push(makeEmptyGuardianDraft(true));
-                }
-                const g = { ...updated[0] };
-                if (results.guardianName) g.fullName = results.guardianName;
-                if (results.guardianPhone) g.phone = results.guardianPhone.replace(/\s/g, '');
-                if (results.guardianEmail) g.email = results.guardianEmail.toLowerCase().replace(/\s/g, '');
-                if (results.guardianRelation) g.relation = results.guardianRelation;
-                if (results.guardianOccupation) g.occupation = results.guardianOccupation;
-                updated[0] = g;
-                return updated;
-              });
-            }
-          }}
         />
       )}
 
       {scanFillOpen && (
         <ScanFillModal
           fieldGroups={STUDENT_FIELD_GROUPS}
+          ownForm
           documentLabel="admission form"
           onClose={() => setScanFillOpen(false)}
-          onApply={(results) => {
-            if (results.firstName) setFirstName(results.firstName.charAt(0).toUpperCase() + results.firstName.slice(1).toLowerCase());
-            if (results.lastName) setLastName(results.lastName.charAt(0).toUpperCase() + results.lastName.slice(1).toLowerCase());
-            if (results.dateOfBirth) setDateOfBirth(results.dateOfBirth);
-            if (results.gender) setGender(results.gender.charAt(0).toUpperCase() + results.gender.slice(1).toLowerCase());
-            if (results.bloodGroup) setBloodGroup(results.bloodGroup.toUpperCase());
-            if (results.religion) setReligion(results.religion.charAt(0).toUpperCase() + results.religion.slice(1).toLowerCase());
-            if (results.nationality) setNationality(results.nationality.charAt(0).toUpperCase() + results.nationality.slice(1).toLowerCase());
-            if (results.motherTongue) setMotherTongue(results.motherTongue.charAt(0).toUpperCase() + results.motherTongue.slice(1).toLowerCase());
-            if (results.aadhaarNo) setAadhaarNo(results.aadhaarNo.replace(/\s/g, ''));
-            if (results.phone) setPhone(results.phone.replace(/\s/g, ''));
-            if (results.email) setEmail(results.email.toLowerCase().replace(/\s/g, ''));
-            if (results.addressLine) setAddressLine(results.addressLine);
-            if (results.city) setCity(results.city.charAt(0).toUpperCase() + results.city.slice(1).toLowerCase());
-            if (results.district) setDistrict(results.district.charAt(0).toUpperCase() + results.district.slice(1).toLowerCase());
-            if (results.stateName) setStateName(results.stateName.charAt(0).toUpperCase() + results.stateName.slice(1).toLowerCase());
-            if (results.pincode) setPincode(results.pincode.replace(/\s/g, ''));
-            if (results.guardianName || results.guardianPhone || results.guardianEmail) {
-              setGuardianDrafts(prev => {
-                const updated = [...prev];
-                if (updated.length === 0) updated.push(makeEmptyGuardianDraft(true));
-                const g = { ...updated[0] };
-                if (results.guardianName) g.fullName = results.guardianName;
-                if (results.guardianPhone) g.phone = results.guardianPhone.replace(/\s/g, '');
-                if (results.guardianEmail) g.email = results.guardianEmail.toLowerCase().replace(/\s/g, '');
-                if (results.guardianRelation) g.relation = results.guardianRelation;
-                if (results.guardianOccupation) g.occupation = results.guardianOccupation;
-                updated[0] = g;
-                return updated;
-              });
-            }
+          onApply={(results, from) => {
+            applyScannedForm(results, from);
             setScanFillOpen(false);
           }}
+        />
+      )}
+
+      {shareFormOpen && (
+        <ShareAdmissionForm
+          classes={orderedClasses.map((item) => item.name)}
+          states={INDIAN_STATE_OPTIONS.map((row) => row.name)}
+          languages={MOTHER_TONGUES}
+          email={email.trim() || guardianDrafts.find((g) => g.email.trim())?.email.trim()}
+          onClose={() => setShareFormOpen(false)}
         />
       )}
 
@@ -6317,16 +6097,16 @@ export function StudentAddPanel() {
           tips.push({ icon: '📱', tone: 'warn', title: 'Phone number looks off', body: 'Indian phone numbers should be exactly 10 digits. Re-check the contact step.', action: { label: 'Fix contact', run: () => { setAiOpen(false); setActiveNavSection('contact'); } } });
         }
         if (pincode && pincode.length !== 6) {
-          tips.push({ icon: '📍', tone: 'warn', title: 'Pincode incomplete', body: 'Indian pincodes are 6 digits. Enter it and we&apos;ll auto-fill city/district/state.', action: { label: 'Fix pincode', run: () => { setAiOpen(false); setActiveNavSection('contact'); } } });
+          tips.push({ icon: '📍', tone: 'warn', title: 'Pincode incomplete', body: 'Indian pincodes are 6 digits. Enter it and we\'ll auto-fill city/district/state.', action: { label: 'Fix pincode', run: () => { setAiOpen(false); setActiveNavSection('contact'); } } });
         }
         if (guardianDrafts.length === 0 || !guardianDrafts[0]?.fullName?.trim()) {
           tips.push({ icon: '👨‍👩‍👧', tone: 'warn', title: 'Add a guardian', body: 'At least one guardian (name + phone) is required before you can submit.', action: { label: 'Add guardian', run: () => { setAiOpen(false); setActiveNavSection('guardians'); } } });
         }
         if (overallPct >= 30 && overallPct < 100) {
-          tips.push({ icon: '💾', tone: 'info', title: 'Save your progress', body: `You&apos;re ${overallPct}% done. Save a draft so nothing is lost — you can resume anytime from the Drafts panel.`, action: { label: 'Save draft now', run: () => { setAiOpen(false); saveDraftSnapshot(); showToast('Draft saved.', 'success', 3000); } } });
+          tips.push({ icon: '💾', tone: 'info', title: 'Save your progress', body: `You're ${overallPct}% done. Save a draft so nothing is lost — you can resume anytime from the Drafts panel.`, action: { label: 'Save draft now', run: () => { setAiOpen(false); saveDraftSnapshot(); showToast('Draft saved.', 'success', 3000); } } });
         }
         if (overallPct < 50) {
-          tips.push({ icon: '⚡', tone: 'info', title: 'Speed tip — Aadhaar QR scan', body: 'Got the student&apos;s Aadhaar card? Scan the QR to auto-fill name, DOB, gender and address in one go.', });
+          tips.push({ icon: '⚡', tone: 'info', title: 'Speed tip — Aadhaar QR scan', body: 'Got the student\'s Aadhaar card? Scan the QR to auto-fill name, DOB, gender and address in one go.', action: { label: 'Scan now', run: () => { setAiOpen(false); setScanFillOpen(true); } } });
         }
         if (overallPct === 100) {
           tips.push({ icon: '🎉', tone: 'success', title: "You're ready to submit!", body: 'Every required step is complete. Head to Review to do a final check, then submit.', action: { label: 'Go to Review', run: () => { setAiOpen(false); setActiveNavSection('review'); } } });
@@ -6395,7 +6175,7 @@ export function StudentAddPanel() {
                   <button type="button" className="ai-quick" onClick={() => { setAiOpen(false); setDraftsOpen(true); }}>
                     <span>📋</span> View drafts
                   </button>
-                  <button type="button" className="ai-quick" onClick={() => { setAiOpen(false); setConsentOpenWithSettings(true); setConsentOpen(true); }}>
+                  <button type="button" className="ai-quick" onClick={() => { setAiOpen(false); setConsentOpen(true); }}>
                     <span>📄</span> Preview PDF
                   </button>
                 </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link'; // Fix #4 #9
 import { useRouter } from 'next/navigation'; // Fix #2
@@ -94,7 +95,7 @@ function exportDashboardCsv(d: DashboardData) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `eskoolia-dashboard-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `eskoolia-dashboard-${toLocalISODate()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

@@ -52,9 +52,13 @@ def compute_carry_forward(school_id, from_year, to_year):
 def run_carry_forward(school_id, from_year, to_year, user):
     """Applies compute_carry_forward's result: creates/updates each staff's
     to_year LeaveBalance row with the carried-forward amount and a fresh
-    total_days allocation from the leave type's current max_days_per_year.
+    total_days allocation (the number set for the staff member's role, else
+    the leave type's max_days_per_year).
     Records one CarryForwardLog row."""
     from datetime import date, timedelta
+
+    from apps.hr.leave_rules import entitled_days
+    from apps.hr.models import Staff
 
     rows = compute_carry_forward(school_id, from_year, to_year)
     processed = 0
@@ -71,14 +75,15 @@ def run_carry_forward(school_id, from_year, to_year, user):
             if leave_type.carry_forward_expiry_days:
                 expiry_date = date(to_year, 1, 1) + timedelta(days=leave_type.carry_forward_expiry_days)
 
+            entitlement = entitled_days(Staff.objects.get(id=row["staff_id"]), leave_type) or 0
             balance, _ = LeaveBalance.objects.get_or_create(
                 school_id=school_id, staff_id=row["staff_id"], leave_type_id=row["leave_type_id"], year=to_year,
-                defaults={"total_days": leave_type.max_days_per_year},
+                defaults={"total_days": entitlement},
             )
             balance.carried_forward = row["carried_forward"]
             balance.carry_forward_expiry_date = expiry_date
             if not balance.total_days:
-                balance.total_days = leave_type.max_days_per_year
+                balance.total_days = entitlement
             balance.save(update_fields=["carried_forward", "carry_forward_expiry_date", "total_days", "updated_at"])
             processed += 1
         except Exception:

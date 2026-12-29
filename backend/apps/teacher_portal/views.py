@@ -17,11 +17,12 @@ Sprint 5: TeacherAttendanceFetchView, TeacherAttendanceStoreView — attendance 
 from datetime import date as date_type, datetime
 
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from rest_framework import status as http_status
 from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.attendance.holiday_utils import get_calendar_holiday
 
@@ -290,9 +291,8 @@ class StudentResetPasswordView(APIView):
     permission_classes = [IsTeacherPortalUser]
 
     def post(self, request, pk: int):
-        import secrets
-        import string
         from apps.students.models import Student
+        from apps.users.passwords import check_may_manage, set_temporary_password
         from rest_framework.exceptions import NotFound, PermissionDenied as DRFPermissionDenied
 
         user = request.user
@@ -326,11 +326,8 @@ class StudentResetPasswordView(APIView):
                 )
             target_user = student.user
 
-        alphabet = string.ascii_letters + string.digits
-        new_password = ''.join(secrets.choice(alphabet) for _ in range(10))
-        target_user.set_password(new_password)
-        target_user.must_change_password = True
-        target_user.save(update_fields=['password', 'must_change_password'])
+        check_may_manage(user, target_user)  # a parent may also be an admin of the school
+        new_password = set_temporary_password(target_user)
 
         return Response({
             'success':      True,
@@ -402,6 +399,8 @@ class TeacherAttendanceFetchView(APIView):
             pass
 
         school_id = request.user.school_id
+        from apps.attendance.absence import mark_reported_absences
+        mark_reported_absences(school_id)
         from django.db.models import Q
         students = list(
             Student.objects.filter(
@@ -543,6 +542,13 @@ class TeacherAttendanceStoreView(APIView):
         pickup_time_map = data.get("pickup_time") or {}
         pickup_by_map = data.get("pickup_by") or {}
         lock_attendance = bool(data.get("lock_attendance", False))
+
+        maps = (attendance_map, note_map, lunch_map, arrival_time_map, sign_in_time_map, sign_out_time_map, pickup_time_map, pickup_by_map)
+        if not all(isinstance(m, dict) for m in maps):
+            return Response(
+                {"success": False, "message": "Attendance must be given per student."},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
 
         student_ids_raw = data.get("id") or list(attendance_map.keys())
         try:
@@ -880,6 +886,7 @@ class HomeworkSubmissionGradeView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         submission = serializer.save()
+        homework.close_if_marked(user)
         return Response(HomeworkSubmissionSerializer(submission, context={'request': request}).data)
 
 
@@ -1169,6 +1176,61 @@ class TeacherNoticesView(APIView):
         return Response(result)
 
 
+class TeacherAbsencesView(APIView):
+    """GET /api/v1/teacher/absences/ — absences parents reported for the section this person is class teacher of."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsTeacherPortalUser]
+
+    def get(self, request):
+        from apps.attendance.absence import reports_for
+        from .utils import get_attendance_scope
+
+        return Response({"results": reports_for(request.user.school_id, get_attendance_scope(request.user))})
+
+
+class TeacherClassUpdatesView(APIView):
+    """
+    GET  /api/v1/teacher/updates/  updates of every class and section this teacher teaches
+    POST /api/v1/teacher/updates/  {class_id, section_id, kind, title, message}
+    """
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsTeacherPortalUser]
+
+    def get(self, request):
+        from apps.communication.class_updates import updates_for
+        from .utils import get_student_view_scope
+
+        return Response(updates_for(request.user.school_id, get_student_view_scope(request.user), request.user))
+
+    def post(self, request):
+        from apps.communication import events
+        from apps.communication.class_updates import ClassUpdateSerializer, as_row
+        from .utils import assert_can_view_class
+
+        serializer = ClassUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        assert_can_view_class(request.user, data["class_id"], data["section_id"])
+        update = serializer.save(school=request.user.school, created_by=request.user)
+        events.class_update_added(update)
+        return Response(as_row(update, request.user), status=http_status.HTTP_201_CREATED)
+
+
+class TeacherClassUpdateDeleteView(APIView):
+    """DELETE /api/v1/teacher/updates/<id>/ — only what this teacher wrote."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsTeacherPortalUser]
+
+    def delete(self, request, pk):
+        from apps.communication.models import ClassUpdate
+
+        get_object_or_404(ClassUpdate, pk=pk, school_id=request.user.school_id, created_by=request.user).delete()
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
+
+
 class TeacherMessagesView(APIView):
     """
     GET  /api/v1/teacher/messages/
@@ -1202,6 +1264,8 @@ class TeacherMessagesView(APIView):
         serializer.is_valid(raise_exception=True)
         message = serializer.save(sender=user, school=user.school)
         push_new_message(message)
+        from apps.communication import events
+        events.message_received(message)
         return Response(
             InAppMessageSerializer(message, context={'request': request}).data, status=http_status.HTTP_201_CREATED,
         )
@@ -1357,8 +1421,8 @@ class TeacherExamStudentsView(APIView):
     permission_classes = [IsTeacherPortalUser]
 
     def post(self, request):
-        from apps.exams.models import ExamMarkRegister, ExamMarkRegisterPart, ExamSetup, Exam
-        from apps.students.models import Student
+        from apps.exams import marks
+        from apps.exams.models import Exam
         from apps.core.models import Class as SchoolClass, Section, Subject
 
         user = request.user
@@ -1375,7 +1439,7 @@ class TeacherExamStudentsView(APIView):
                 status=400,
             )
             
-        exam = Exam.objects.get(id=exam_id)
+        exam = get_object_or_404(Exam, id=exam_id, school=request.user.school)
         exam_type_id = exam.exam_type_id
 
         # Scope check — teacher must be assigned to this class+section+subject
@@ -1389,61 +1453,24 @@ class TeacherExamStudentsView(APIView):
 
         school = user.school
 
-        # Get mark components (ExamSetup rows)
-        components = list(ExamSetup.objects.filter(
-            school=school,
-            exam_term_id=exam_type_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            subject_id=subject_id,
-        ).order_by('id').values('id', 'exam_title', 'exam_mark'))
+        setups, sheet_rows = marks.sheet(school.id, exam_type_id, class_id, subject_id, section_id)
+        components = [{'id': setup.id, 'exam_title': setup.exam_title, 'exam_mark': setup.exam_mark} for setup in setups]
 
-        # Get students
-        students_qs = Student.objects.filter(
-            school=school,
-            current_class_id=class_id,
-            current_section_id=section_id,
-            is_active=True,
-            is_deleted=False,
-        ).order_by('roll_no', 'first_name')
-
-        # Get existing marks
-        register_map = {}
-        for reg in ExamMarkRegister.objects.filter(
-            school=school,
-            exam_term_id=exam_type_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            subject_id=subject_id,
-            student__in=students_qs,
-        ).prefetch_related('parts'):
-            parts_data = {p.exam_setup_id: float(p.marks) for p in reg.parts.all()}
-            register_map[reg.student_id] = {
-                'register_id': reg.id,
-                'total_marks': float(reg.total_marks),
-                'is_absent': reg.is_absent,
-                'is_locked': reg.is_locked,
-                'teacher_remarks': reg.teacher_remarks,
-                'parts': parts_data,
-            }
-
-        student_rows = []
-        for s in students_qs:
-            existing = register_map.get(s.id, {})
-            student_rows.append({
-                'student_id': s.id,
-                'name': f'{s.first_name} {s.last_name}'.strip(),
-                'roll_no': s.roll_no or '',
-                'admission_no': s.admission_no or '',
-                'register_id': existing.get('register_id'),
-                'total_marks': existing.get('total_marks', 0),
-                'is_absent': existing.get('is_absent', False),
-                'is_locked': existing.get('is_locked', False),
-                'teacher_remarks': existing.get('teacher_remarks', ''),
-                'parts': existing.get('parts', {}),
+        formatted_students = []
+        for s in marks.in_roll_order(marks.students_in(school.id, class_id, section_id)):
+            row = sheet_rows[s.id]
+            register = row['register']
+            formatted_students.append({
+                'student_id': s.id, 'student_record_id': s.id, 'student': s.id, 'class': class_id, 'section': section_id,
+                'name': f'{s.first_name} {s.last_name}'.strip(), 'first_name': s.first_name, 'last_name': s.last_name,
+                'roll_no': s.roll_no or '', 'admission_no': s.admission_no or '',
+                'register_id': register.id if register else None,
+                'marks': row['marks'], 'is_absent': row['is_absent'], 'is_locked': row['is_locked'],
+                'teacher_remarks': register.teacher_remarks if register else '',
+                'total_marks': str(register.total_marks) if register else '0',
+                'total_gpa_point': str(register.total_gpa_point) if register else '0',
+                'total_gpa_grade': register.total_gpa_grade if register else '',
             })
-
-        is_any_locked = any(r.get('is_locked') for r in register_map.values())
 
         search_info = {
             'exam_name': exam.name,
@@ -1452,21 +1479,6 @@ class TeacherExamStudentsView(APIView):
             'subject_name': Subject.objects.get(id=subject_id).name if Subject.objects.filter(id=subject_id).exists() else '',
         }
         
-        # Format student rows to match frontend StudentMarkRow precisely
-        formatted_students = []
-        for r in student_rows:
-            r['student_record_id'] = r['student_id']
-            r['student'] = r['student_id']
-            r['class'] = class_id
-            r['section'] = section_id
-            r['marks'] = {str(k): str(v) for k, v in r.get('parts', {}).items()}
-            r['first_name'] = r['name'].split()[0] if r['name'] else ''
-            r['last_name'] = ' '.join(r['name'].split()[1:]) if r['name'] else ''
-            r['total_marks'] = str(r['total_marks'])
-            r['total_gpa_point'] = "0"
-            r['total_gpa_grade'] = ""
-            formatted_students.append(r)
-
         return Response({
             'exam_id': exam_id,
             'class_id': class_id,
@@ -1475,7 +1487,7 @@ class TeacherExamStudentsView(APIView):
             'search_info': search_info,
             'marks_entry_form': components,
             'students': formatted_students,
-            'is_locked': is_any_locked,
+            'is_locked': any(row['is_locked'] for row in sheet_rows.values()),
         })
 
 
@@ -1492,12 +1504,12 @@ class TeacherExamMarksSaveView(APIView):
       "class_id": int,
       "section_id": int,
       "subject_id": int,
-      "rows": [
+      "students": [
         {
-          "student_id": int,
+          "student_record_id": int,
           "is_absent": bool,
           "teacher_remarks": str,
-          "parts": { "<setup_id>": marks_float }
+          "marks": { "<setup_id>": "42.5" }   # an empty mark means not entered yet
         }
       ]
     }
@@ -1507,9 +1519,8 @@ class TeacherExamMarksSaveView(APIView):
     permission_classes = [IsTeacherPortalUser]
 
     def post(self, request):
-        from apps.exams.models import ExamMarkRegister, ExamMarkRegisterPart, ExamSetup, Exam
-        from apps.students.models import Student
-        from decimal import Decimal, InvalidOperation
+        from apps.exams import marks
+        from apps.exams.models import Exam
 
         user = request.user
         data = request.data
@@ -1522,7 +1533,7 @@ class TeacherExamMarksSaveView(APIView):
         except (KeyError, ValueError, TypeError):
             return Response({'detail': 'Missing required fields.'}, status=400)
 
-        exam = Exam.objects.get(id=exam_id)
+        exam = get_object_or_404(Exam, id=exam_id, school=request.user.school)
         exam_type_id = exam.exam_type_id
 
         rows = data.get('students', [])
@@ -1537,100 +1548,16 @@ class TeacherExamMarksSaveView(APIView):
 
         school = user.school
 
-        # Verify no existing rows are locked
-        locked_count = ExamMarkRegister.objects.filter(
-            school=school,
-            exam_term_id=exam_type_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            subject_id=subject_id,
-            is_locked=True,
-        ).count()
-        if locked_count > 0:
-            return Response(
-                {'detail': 'Marks are locked. Contact admin to unlock.'},
-                status=403,
-            )
-
-        year = get_current_academic_year(school)
-        valid_student_ids = set(
-            Student.objects.filter(
-                school=school,
-                current_class_id=class_id,
-                current_section_id=section_id,
-                is_active=True,
-                is_deleted=False,
-            ).values_list('id', flat=True)
+        done = marks.save_marks(
+            school=school, academic_year=get_current_academic_year(school), exam_term_id=exam_type_id,
+            class_id=class_id, section_id=section_id, subject_id=subject_id, by=user,
+            rows=[
+                {'student': row.get('student_record_id'), 'marks': row.get('marks'),
+                 'absent': row.get('is_absent'), 'remarks': row.get('teacher_remarks')}
+                for row in rows
+            ],
         )
-        valid_setup_ids = set(
-            ExamSetup.objects.filter(
-                school=school,
-                exam_term_id=exam_type_id,
-                school_class_id=class_id,
-                section_id=section_id,
-                subject_id=subject_id,
-            ).values_list('id', flat=True)
-        )
-
-        saved_count = 0
-        with transaction.atomic():
-            for row in rows:
-                try:
-                    student_id = int(row['student_record_id'])
-                except (KeyError, ValueError, TypeError):
-                    continue
-                if student_id not in valid_student_ids:
-                    continue
-
-                is_absent = bool(row.get('is_absent', False))
-                teacher_remarks = str(row.get('teacher_remarks', ''))[:255]
-                parts_data: dict = row.get('marks', {})
-
-                # Compute total marks from parts
-                total = Decimal('0.00')
-                for setup_id_str, marks_val in parts_data.items():
-                    try:
-                        setup_id = int(setup_id_str)
-                        m = Decimal(str(marks_val))
-                        if setup_id in valid_setup_ids:
-                            total += m
-                    except (InvalidOperation, ValueError):
-                        pass
-
-                register, _ = ExamMarkRegister.objects.update_or_create(
-                    school=school,
-                    exam_term_id=exam_type_id,
-                    school_class_id=class_id,
-                    section_id=section_id,
-                    subject_id=subject_id,
-                    student_id=student_id,
-                    defaults={
-                        'academic_year': year,
-                        'is_absent': is_absent,
-                        'total_marks': total,
-                        'teacher_remarks': teacher_remarks,
-                        'created_by': user,
-                    },
-                )
-
-                # Update ExamMarkRegisterParts
-                for setup_id_str, marks_val in parts_data.items():
-                    try:
-                        setup_id = int(setup_id_str)
-                        m = Decimal(str(marks_val))
-                    except (InvalidOperation, ValueError):
-                        continue
-                    if setup_id not in valid_setup_ids:
-                        continue
-                    ExamMarkRegisterPart.objects.update_or_create(
-                        register=register,
-                        exam_setup_id=setup_id,
-                        defaults={'marks': m},
-                    )
-
-                saved_count += 1
-
-        return Response({'saved': saved_count, 'success': True})
+        return Response({**done, 'success': True})
 
 
 class TeacherExamMarksLockView(APIView):
@@ -1647,13 +1574,12 @@ class TeacherExamMarksLockView(APIView):
     permission_classes = [IsTeacherPortalUser]
 
     def post(self, request):
-        from apps.exams.models import ExamMarkRegister
-        from django.utils import timezone
+        from apps.exams import marks
+        from apps.exams.models import Exam
 
         user = request.user
         data = request.data
 
-        from apps.exams.models import Exam
         try:
             exam_id      = int(data['exam_id'])
             class_id     = int(data['class_id'])
@@ -1662,7 +1588,7 @@ class TeacherExamMarksLockView(APIView):
         except (KeyError, ValueError, TypeError):
             return Response({'detail': 'Missing required fields.'}, status=400)
             
-        exam = Exam.objects.get(id=exam_id)
+        exam = get_object_or_404(Exam, id=exam_id, school=request.user.school)
         exam_type_id = exam.exam_type_id
 
         # Scope check
@@ -1673,22 +1599,8 @@ class TeacherExamMarksLockView(APIView):
 
         school = user.school
 
-        qs = ExamMarkRegister.objects.filter(
-            school=school,
-            exam_term_id=exam_type_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            subject_id=subject_id,
-        )
-
-        if not qs.exists():
-            return Response({'detail': 'No marks found to lock. Save marks first.'}, status=400)
-
-        locked_count = qs.update(
-            is_locked=True,
-            locked_at=timezone.now(),
-            submitted_by=user,
-        )
+        locked_count = marks.lock(
+            school=school, exam_term_id=exam_type_id, class_id=class_id, section_id=section_id, subject_id=subject_id, by=user)
 
         return Response({'locked': locked_count, 'success': True})
 

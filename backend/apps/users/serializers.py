@@ -2,7 +2,10 @@ from django.contrib.auth.models import update_last_login
 from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.utils import get_md5_hash_password
+
 from .models import User
 from apps.tenancy.context import get_current_tenant, is_multi_tenancy_enabled  # noqa: F401 — kept for external callers
 
@@ -209,3 +212,14 @@ class LoginTokenObtainPairSerializer(TokenObtainPairSerializer):
             "must_change_password": bool(getattr(user, "must_change_password", False)),
             "portal_type": portal_type,
         }
+
+
+class SessionRefreshSerializer(TokenRefreshSerializer):
+    """A session made with an earlier password cannot be renewed."""
+
+    def validate(self, attrs):
+        token = self.token_class(attrs["refresh"])
+        user = User.objects.filter(pk=token.payload.get(api_settings.USER_ID_CLAIM)).first()
+        if user is None or token.payload.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(user.password):
+            raise AuthenticationFailed("Please sign in again.", code="password_changed")
+        return super().validate(attrs)

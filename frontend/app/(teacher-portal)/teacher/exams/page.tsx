@@ -168,7 +168,7 @@ function MarkEntryGrid({
     setSaving(true);
     setSaveMsg(null);
     try {
-      await saveExamMarks({
+      const done = await saveExamMarks({
         exam_id: payload.exam_id,
         class_id: payload.class_id,
         section_id: payload.section_id,
@@ -180,10 +180,10 @@ function MarkEntryGrid({
           is_absent: r.is_absent,
         })),
       });
-      setSaveMsg({ ok: true, text: "Draft saved successfully." });
+      setSaveMsg({ ok: true, text: [`Saved for ${done.saved} student(s).`, done.partly_entered ? `${done.partly_entered} of them still miss a part.` : "", done.not_entered ? `${done.not_entered} have no marks yet.` : ""].filter(Boolean).join(" ") });
       onSaved();
-    } catch {
-      setSaveMsg({ ok: false, text: "Save failed. Please try again." });
+    } catch (problem) {
+      setSaveMsg({ ok: false, text: problem instanceof Error && problem.message ? problem.message : "Save failed. Please try again." });
     } finally {
       setSaving(false);
       if (saveTimeout.current) clearTimeout(saveTimeout.current);
@@ -192,7 +192,7 @@ function MarkEntryGrid({
   }
 
   async function handleLock() {
-    if (!confirm("Lock marks? Teachers cannot edit after locking. Admin review will follow.")) return;
+    if (!confirm("Lock marks? You cannot change them afterwards unless the office gives them back. Unsaved changes are not included.")) return;
     setLocking(true);
     try {
       await lockExamMarks({
@@ -203,8 +203,8 @@ function MarkEntryGrid({
       });
       setSaveMsg({ ok: true, text: "Marks locked and submitted to admin." });
       onLocked();
-    } catch {
-      setSaveMsg({ ok: false, text: "Lock failed. Please save first and try again." });
+    } catch (problem) {
+      setSaveMsg({ ok: false, text: problem instanceof Error && problem.message ? problem.message : "Lock failed. Please save first and try again." });
     } finally {
       setLocking(false);
     }

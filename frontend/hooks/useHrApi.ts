@@ -187,10 +187,11 @@ export interface StaffFilters {
   status?: string;
   search?: string;
   page?: number;
+  pageSize?: number;
 }
 
 export function useStaff(filters: StaffFilters = {}) {
-  const params = new URLSearchParams({ page_size: "50" });
+  const params = new URLSearchParams({ page_size: String(filters.pageSize ?? 50) });
   const deptVal = filters.department ?? filters.departmentId;
   if (deptVal) params.set("department", String(deptVal));
   if (filters.designationId) params.set("designation", String(filters.designationId));
@@ -231,7 +232,10 @@ async function throwHrApiError(res: Response): Promise<never> {
   throw new HrApiError(message, errors);
 }
 
-export async function createStaff(body: Partial<Staff>, photoFile?: File | null) {
+/** The saved record; `credentials` is the new login, whose password the server shows only this once. */
+export type CreatedStaff = Staff & { credentials?: { username: string; password: string } };
+
+export async function createStaff(body: Partial<Staff>, photoFile?: File | null): Promise<CreatedStaff> {
   if (photoFile) {
     const fd = new FormData();
     Object.entries(body).forEach(([key, val]) => {
@@ -287,36 +291,6 @@ export async function updateStaff(id: number, body: Partial<Staff>, photoFile?: 
   return res.json() as Promise<Staff>;
 }
 
-export async function downloadStaffCSV() {
-  const res = await apiRequestWithRefreshResponse("/api/v1/hr/staff/?page_size=10000", { method: "GET" });
-  if (!res.ok) throw new Error("Failed to fetch staff data for export");
-  const data = await res.json() as PaginatedHR<Staff>;
-  const staffList = data.results || [];
-  
-  const headers = ["Staff ID", "First Name", "Last Name", "Department", "Designation", "Joining Date", "Status", "Mobile", "Email"];
-  const rows = staffList.map(s => [
-    s.staff_no || s.staff_id || "",
-    s.first_name || "",
-    s.last_name || "",
-    s.department_name || "",
-    s.designation_name || "",
-    s.joining_date || "",
-    s.status || "",
-    s.mobile || "",
-    s.official_email || s.email || ""
-  ]);
-  
-  const csvContent = [headers, ...rows].map(row => row.map(v => `"${(v || "").toString().replace(/"/g, '""')}"`).join(",")).join("\n");
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", `staff_directory_${new Date().toISOString().split("T")[0]}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-}
-
 export async function updateStaffStatus(id: number, status: string, note?: string) {
   const res = await apiRequestWithRefreshResponse(`/api/v1/hr/staff/${id}/set_status/`, {
     method: "PATCH",
@@ -334,7 +308,7 @@ export async function reactivateStaff(id: number) {
 // ─── Staff Documents ─────────────────────────────────────────────────────────
 export function useStaffDocuments(staffId: number) {
   return useFetch<PaginatedHR<StaffDocument>>(
-    `/api/v1/hr/staff-documents/?staff=${staffId}&page_size=50`,
+    staffId ? `/api/v1/hr/staff-documents/?staff=${staffId}&page_size=50` : "",
     [staffId],
   );
 }
@@ -525,6 +499,27 @@ export async function applyLeave(body: Partial<LeaveApplication>) {
   return res.json() as Promise<LeaveApplication>;
 }
 
+export interface LeaveCheck {
+  /** Days it takes from the balance, or null until type and dates are filled in. */
+  days: number | null;
+  /** Days beyond what is left. */
+  unpaid_days: number;
+  available_days: number | null;
+  /** The rule that stands in the way, in words; empty when it can be submitted. */
+  problem: string;
+  /** Who it would go to, level by level. */
+  approvers?: { level: number; role: string; name: string }[];
+}
+
+/** What a leave request would come to, before it is filed. Give `staff` when filing for someone else. */
+export function checkLeave(body: { staff?: number; leave_type: number; from_date: string; to_date: string; half_day_type: string }) {
+  return apiRequestWithRefresh<LeaveCheck>("/api/v1/hr/leave-requests/check/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export async function applyOnBehalf(body: {
   staff: number;
   leave_type: number;
@@ -586,11 +581,40 @@ export function useLeaveRequestDetail(id: number | null) {
   return useFetch<LeaveRequestDetail>(id ? `/api/v1/hr/leave-requests/${id}/detail/` : "", [id]);
 }
 
-export async function setSubstituteName(id: number, name: string) {
+export interface SubstituteOption {
+  staff_id: number;
+  name: string;
+  designation: string;
+  department: string;
+  same_department: boolean;
+  on_leave: boolean;
+  /** Periods the person on leave teaches on those days, and how many of them this colleague has free. */
+  periods: number;
+  free_periods: number;
+}
+
+export function substituteNote(c: SubstituteOption) {
+  if (c.on_leave) return "on leave";
+  if (!c.periods) return c.designation || c.department;
+  return c.free_periods === c.periods ? "free in all these periods" : `free in ${c.free_periods} of ${c.periods} periods`;
+}
+
+/** Colleagues who could stand in: for one's own dates, or for a request one may see. */
+export function useSubstitutes(wanted: { from_date: string; to_date: string } | { request: number } | null) {
+  const query = wanted ? new URLSearchParams(Object.entries(wanted).map(([k, v]) => [k, String(v)])).toString() : "";
+  return useFetch<{ results: SubstituteOption[] }>(query ? `/api/v1/hr/leave-requests/substitutes/?${query}` : "", [query]);
+}
+
+/** Requests waiting for the signed-in person's own decision. */
+export function useLeavesToApprove() {
+  return useFetch<{ results: LeaveApplication[] }>("/api/v1/hr/leave-requests/to-approve/");
+}
+
+export async function setSubstitute(id: number, body: { substitute_staff: number } | { substitute_staff_name: string }) {
   const res = await apiRequestWithRefreshResponse(`/api/v1/hr/leave-requests/${id}/substitute/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ substitute_staff_name: name }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) await throwHrApiError(res);
   return res.json() as Promise<{ substitute_staff_name: string }>;
@@ -647,6 +671,8 @@ export interface MyLeaveBalanceResponse {
   /** The caller's own Staff.gender, e.g. for hiding Maternity/Paternity-style
    * leave types that don't apply to them in the Apply Leave form. */
   staff_gender?: string;
+  /** The school's active leave types with their rules. */
+  leave_types?: LeaveType[];
 }
 
 export function useMyLeaveBalance() {

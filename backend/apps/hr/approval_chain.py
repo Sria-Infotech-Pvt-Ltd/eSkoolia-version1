@@ -21,8 +21,17 @@ Two ways an L1/L2 approver gets resolved to an actual person, tried in order:
                                         preferring one in the requester's own
                                         department and falling back to a
                                         school-wide match
+   - Any other role, no staff match -> an active login that holds the role
    - "HR Admin" / "School Admin" /
      "Admin" (no match otherwise)    -> any school-admin user for that school
+
+The school's rule for teachers (ApprovalChainPolicy.for_teachers, set in
+Settings > Leave Policy) turns the order around: the roles picked there come
+first, and the Reporting Manager is used where none is picked or found.
+
+An admin can also pick approvers by name for one person, on that person's
+profile (ApprovalChainPolicy.staff, see approvers.py). Those beat every rule
+until their end date.
 
 Neither path will ever resolve a step to the requester themself. Approvers
 are resolved only when a step is created — a policy edit never rewrites
@@ -41,6 +50,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import ApprovalChainPolicy, LeaveApprovalStep, LeaveRequest, Staff
+from .substitutes import is_teacher
 
 User = get_user_model()
 
@@ -48,12 +58,33 @@ DEFAULT_RESPONSE_WINDOW_DAYS = 2
 _ADMIN_ROLE_NAMES = ("hr admin", "school admin", "admin")
 
 
+def _can_approve(person, staff):
+    return bool(person and person.is_active and person.school_id == staff.school_id and person.pk != staff.user_id)
+
+
+def post_of(person):
+    """What to call this approver: their designation, or their role."""
+    staff = Staff.objects.filter(user=person).select_related("designation", "role").first()
+    if staff and (staff.designation_id or staff.role_id):
+        return staff.designation.name if staff.designation_id else staff.role.name
+    held = person.user_roles.select_related("role").first()
+    return held.role.name if held else "School admin" if person.is_school_admin else ""
+
+
 def get_policy_for_staff(staff):
-    """4-tier match, most specific first: (designation, department) >
-    (designation, any department) > (any designation, department) >
-    (any designation, any department — "All Staff"). Inactive rules are
-    skipped so an admin can disable one without deleting it."""
-    base = ApprovalChainPolicy.objects.filter(school_id=staff.school_id, is_active=True)
+    """6-tier match, most specific first: approvers picked for this very
+    person, while they last > (designation, department) >
+    (designation, any department) > all teachers, if this person teaches >
+    (any designation, department) > (any designation, any department —
+    "All Staff"). Inactive rules are skipped so an admin can disable one
+    without deleting it."""
+    rules = ApprovalChainPolicy.objects.filter(school_id=staff.school_id, is_active=True)
+    own = rules.filter(staff=staff).select_related("l1_approver", "l2_approver").first()
+    if own and _can_approve(own.l1_approver, staff) and (not own.valid_until or own.valid_until >= timezone.localdate()):
+        return own
+
+    rules = rules.filter(staff__isnull=True)
+    base = rules.filter(for_teachers=False)
 
     policy = base.filter(designation_id=staff.designation_id, department_id=staff.department_id).first()
     if policy:
@@ -63,11 +94,20 @@ def get_policy_for_staff(staff):
     if policy:
         return policy
 
+    policy = rules.filter(for_teachers=True).first()
+    if policy and is_teacher(staff):
+        return policy
+
     policy = base.filter(designation__isnull=True, department_id=staff.department_id).first()
     if policy:
         return policy
 
     return base.filter(designation__isnull=True, department__isnull=True).first()
+
+
+def _role_holders(role, school_id):
+    """Logins given this role, for people who have no staff record of their own."""
+    return User.objects.filter(school_id=school_id, is_active=True, user_roles__role_id=role.id).order_by("id")
 
 
 def resolve_role_to_user(staff, role):
@@ -98,6 +138,10 @@ def resolve_role_to_user(staff, role):
         candidate = base_qs.first()
     if candidate:
         return candidate.user
+
+    holder = _role_holders(role, staff.school_id).exclude(pk=staff.user_id).first()
+    if holder:
+        return holder
 
     if role_name.lower() in _ADMIN_ROLE_NAMES:
         return User.objects.filter(school_id=staff.school_id, is_school_admin=True).exclude(pk=staff.user_id).first()
@@ -130,7 +174,7 @@ def role_has_resolvable_target(role, school_id):
         .filter(Q(designation__name__iexact=role_name) | Q(role_id=role.id))
         .exclude(user__isnull=True)
         .exists()
-    ):
+    ) or _role_holders(role, school_id).exists():
         return True
 
     if role_name.lower() in _ADMIN_ROLE_NAMES:
@@ -158,10 +202,16 @@ def resolve_l1_approver(staff, policy):
     label always reflects the configured role's name when one exists, for
     display continuity, regardless of which path actually resolved the
     person."""
+    if policy and policy.staff_id:
+        return policy.l1_approver, post_of(policy.l1_approver)
+
     role = policy.l1_approver_role if policy else None
     if not role and not policy:
         role = _default_l1_role(staff.school_id)
     label = role.name if role else ("Reporting Manager" if staff.reporting_manager_id else "")
+
+    if policy and policy.for_teachers and (chosen := resolve_role_to_user(staff, role)):
+        return chosen, label
 
     manager = staff.reporting_manager
     if manager and manager.user_id and manager.pk != staff.pk:
@@ -174,8 +224,15 @@ def resolve_l2_approver(staff, policy):
     """Returns (approver_user_or_None, role_label). Prefers the Reporting
     Manager's own Reporting Manager (one level up from L1) when both links
     exist; falls back to the policy's configured L2 role otherwise."""
+    if policy and policy.staff_id:
+        chosen = policy.l2_approver if _can_approve(policy.l2_approver, staff) else None
+        return chosen, post_of(chosen) if chosen else ""
+
     role = policy.l2_approver_role if policy else None
     label = role.name if role else ("Reporting Manager" if staff.reporting_manager_id else "")
+
+    if policy and policy.for_teachers and (chosen := resolve_role_to_user(staff, role)):
+        return chosen, label
 
     manager = staff.reporting_manager
     if manager:
@@ -184,6 +241,24 @@ def resolve_l2_approver(staff, policy):
             return second_level.user, label
 
     return resolve_role_to_user(staff, role), label
+
+
+def l2_applies(policy, days):
+    return bool(policy and (policy.l2_approver_role_id or policy.l2_approver_id) and policy.l2_trigger_days and days >= policy.l2_trigger_days)
+
+
+def planned_approvers(staff, days):
+    """Who a request of this many days would go to, for showing before it is sent."""
+    policy = get_policy_for_staff(staff)
+    levels = [resolve_l1_approver(staff, policy)]
+    if l2_applies(policy, days):
+        second = resolve_l2_approver(staff, policy)
+        if not (second[0] and levels[0][0] and second[0].pk == levels[0][0].pk):
+            levels.append(second)
+    return [
+        {"level": n, "role": role, "name": (person.get_full_name() or person.username) if person else "School admin"}
+        for n, (person, role) in enumerate(levels, 1)
+    ]
 
 
 def _create_step(leave_request, sequence, role_label, approver, response_window_days):
@@ -215,14 +290,8 @@ def advance_after_step_approval(leave_request, approved_step):
 
     staff = leave_request.staff
     policy = get_policy_for_staff(staff)
-    if not policy or not policy.l2_approver_role or not policy.l2_trigger_days:
-        return True
-
-    from .holiday_utils import compute_leave_days
-    duration = compute_leave_days(
-        leave_request.school_id, leave_request.leave_type, leave_request.from_date, leave_request.to_date,
-    )
-    if duration < policy.l2_trigger_days:
+    from .holiday_utils import request_days
+    if not l2_applies(policy, request_days(leave_request)):
         return True
 
     approver, role_label = resolve_l2_approver(staff, policy)

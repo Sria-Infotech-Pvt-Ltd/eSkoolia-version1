@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
 import { Spinner } from "@/components/common/Spinner";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { escapeHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
 import { studentThemeClassName } from "./studentTheme";
 
 type ApiList<T> = T[] | { results?: T[] };
@@ -348,11 +349,16 @@ export function StudentExportPanel() {
     URL.revokeObjectURL(url);
   };
 
-  const buildPdf = () => {
+  const buildPdf = async () => {
+    const popup = window.open("", "_blank", "width=1200,height=800");
+    if (!popup) {
+      throw new Error("Popup blocked. Allow popups to export PDF.");
+    }
+    const branding = await loadPrintBranding();
     const headingHtml = selectedColumnDefs.map((column) => `<th>${column.label}</th>`).join("");
     const rowsHtml = exportRows
       .map((row) => {
-        const cells = selectedColumnDefs.map((column) => `<td>${row[column.key]}</td>`).join("");
+        const cells = selectedColumnDefs.map((column) => `<td>${escapeHtml(row[column.key])}</td>`).join("");
         return `<tr>${cells}</tr>`;
       })
       .join("");
@@ -364,7 +370,10 @@ export function StudentExportPanel() {
         <meta charset="utf-8" />
         <title>All Student Export</title>
         <style>
-          body { font-family: Arial, sans-serif; margin: 20px; }
+          @page { size: A4 landscape; margin: 10mm; }
+          body { font-family: Arial, sans-serif; margin: 0; }
+          thead { display: table-header-group; }
+          tr { break-inside: avoid; }
           h2 { margin: 0 0 12px; }
           table { width: 100%; border-collapse: collapse; font-size: 12px; }
           th, td { border: 1px solid #d1d5db; padding: 6px; text-align: left; }
@@ -373,6 +382,7 @@ export function StudentExportPanel() {
         </style>
       </head>
       <body>
+        ${headerHtml(branding)}
         <h2>All Student Export</h2>
         <div class="notice">Export contains sensitive student information.</div>
         <table>
@@ -385,16 +395,7 @@ export function StudentExportPanel() {
       </html>
     `;
 
-    const popup = window.open("", "_blank", "width=1200,height=800");
-    if (!popup) {
-      throw new Error("Popup blocked. Allow popups to export PDF.");
-    }
-
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
-    popup.focus();
-    popup.print();
+    openPrintWindow(html, popup);
   };
 
   const executeExport = async (format: ExportFormat) => {
@@ -409,12 +410,11 @@ export function StudentExportPanel() {
     setSuccess("");
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 0));
       if (format === "csv") {
         buildCsv();
         setSuccess("CSV exported successfully.");
       } else {
-        buildPdf();
+        await buildPdf();
         setSuccess("PDF export opened. Use Save as PDF in print dialog.");
       }
     } catch (err) {

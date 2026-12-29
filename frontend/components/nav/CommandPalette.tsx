@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
-import { FLAT_INDEX } from "@/lib/routes";
+import { useVisiblePages } from "@/hooks/useVisiblePages";
 
 interface IndexItem {
   modId: string;
@@ -12,7 +12,7 @@ interface IndexItem {
   icon: React.ElementType;
   bg: string;
   ic: string;
-  permission?: string;
+  permission?: string | string[];
 }
 
 function scoreItem(item: IndexItem, query: string): number {
@@ -40,11 +40,12 @@ export function CommandPalette({
   const listRef = useRef<HTMLDivElement>(null);
 
   // Filter + score results
+  const allowed: IndexItem[] = useVisiblePages();
   const results: IndexItem[] = (() => {
     if (!query.trim()) {
-      return FLAT_INDEX.slice(0, 8);
+      return allowed.slice(0, 8);
     }
-    return FLAT_INDEX
+    return allowed
       .map((item) => ({ item, score: scoreItem(item, query.trim()) }))
       .filter(({ score }) => score > 0)
       .sort((a, b) => b.score - a.score)

@@ -21,6 +21,22 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+def drop_leftover_table(apps, schema_editor):
+    """
+    On a new database 0002_add_tenant_models leaves behind an empty `tenant_domains`
+    table without a tenant column, and creating it again below would fail. Databases
+    that already ran this migration never come here. A table with rows is kept, so
+    nothing is lost: the migration then stops with the database's own error.
+    """
+    connection = schema_editor.connection
+    with connection.cursor() as cursor:
+        if "tenant_domains" not in connection.introspection.table_names(cursor):
+            return
+        cursor.execute("SELECT COUNT(*) FROM tenant_domains")
+        if cursor.fetchone()[0] == 0:
+            cursor.execute("DROP TABLE tenant_domains")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -28,6 +44,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(drop_leftover_table, migrations.RunPython.noop),
         migrations.CreateModel(
             name="Domain",
             fields=[

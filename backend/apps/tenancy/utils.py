@@ -8,7 +8,7 @@ from django.db import DatabaseError, connection
 logger = logging.getLogger(__name__)
 
 TENANT_MAIN_MIDDLEWARE = "apps.tenancy.middleware.TenantMainMiddleware"
-JWT_AUTH_CLASS = "rest_framework_simplejwt.authentication.JWTAuthentication"
+JWT_AUTH_CLASS = "apps.users.authentication.SchoolJWTAuthentication"
 JWT_AUTH_CLASS_TENANT = "apps.tenancy.auth.TenantAwareJWTAuthentication"
 TENANCY_MIGRATION_TABLES = {
     "0001_initial": {"schools"},

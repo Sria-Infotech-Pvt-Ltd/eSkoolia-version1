@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from apps.access_control.permission_classes import user_may
 from django.db import transaction
 from django.db.models import Sum
 from django.db.models.functions import Coalesce
@@ -33,7 +34,7 @@ class SchoolScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):

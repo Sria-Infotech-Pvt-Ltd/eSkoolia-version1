@@ -3,6 +3,7 @@
  * backend from stored records (GET transport-reports/<key>/); this module turns
  * that table into preview cells and builds the PDF / Excel downloads.
  */
+import { drawPdfHeader, loadPrintBranding } from "@/lib/document-branding";
 import { type ApiReport } from "./api";
 import { fmtDate, inr, num } from "./format";
 import { T } from "@/components/transport/ui/tokens";
@@ -83,7 +84,8 @@ export async function downloadPdf(name: string, p: ReportPreview) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   const left = 36;
-  let y = 44;
+  let y = (await drawPdfHeader(doc, await loadPrintBranding(), { x: left, y: 24, width: 770, maxHeight: 84 })) + 22;
+  doc.setTextColor(0, 0, 0);
   doc.setFont("helvetica", "bold"); doc.setFontSize(15); doc.text(name, left, y);
   // jsPDF's base fonts lack ₹ and en dash glyphs; substitute readable equivalents.
   const clean = (s: string) => s.replace(/₹/g, "Rs ").replace(/[–—]/g, "-").replace(/[−]/g, "-").replace(/•/g, "*");

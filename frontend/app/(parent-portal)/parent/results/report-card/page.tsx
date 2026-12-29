@@ -7,11 +7,12 @@
  * server-side (ParentReportCardView) from ExamGradeScale.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { FileText, ArrowLeft } from "lucide-react";
+import { FileText, ArrowLeft, Printer } from "lucide-react";
 import { useParentChild } from "@/contexts/ParentChildContext";
 import { fetchChildReportCard, type ChildReportCard } from "@/lib/api/parent";
+import { printElement } from "@/lib/document-branding";
 
 function Skeleton({ h = 16 }: { h?: number }) {
   return <div style={{ height: h, borderRadius: 8, background: "var(--bg-2)" }} />;
@@ -28,6 +29,7 @@ export default function ParentReportCardPage() {
   const [data, setData] = useState<ChildReportCard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
     if (!selectedChild) return;
@@ -55,6 +57,12 @@ export default function ParentReportCardPage() {
           <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "var(--pu)", fontSize: 38, letterSpacing: "-0.02em" }}>Card</em>
         </h1>
         <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55 }}>Grades and pass/fail status per subject, per term.</p>
+        {byTerm.size > 0 && !loading && (
+          <button type="button" onClick={() => { if (cardRef.current) void printElement(cardRef.current, `Report Card: ${selectedChild?.name ?? ""}`); }}
+            style={{ marginTop: 14, display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 16px", borderRadius: 10, border: "1px solid var(--bd)", background: "#fff", color: "var(--ink-1)", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+            <Printer size={15} /> Print or save as PDF
+          </button>
+        )}
       </div>
 
       {children.length > 1 && (
@@ -90,7 +98,7 @@ export default function ParentReportCardPage() {
           <div style={{ fontSize: 12.5, color: "var(--ink-3)" }}>This fills in once results are published for a term.</div>
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        <div ref={cardRef} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {[...byTerm.entries()].map(([term, rows]) => (
             <div key={term} style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden" }}>
               <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--bd)", background: "var(--bg-2)", fontSize: 13, fontWeight: 700, color: "var(--ink-1)" }}>{term}</div>

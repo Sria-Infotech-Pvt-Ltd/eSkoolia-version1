@@ -11,6 +11,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.core.field_rules import FieldRulesMixin
+
 from .models import (
     DEFAULT_CAPACITY_BY_TYPE,
     AssignVehicle,
@@ -96,13 +98,14 @@ def _staff_name(staff):
 
 
 # Vehicle Serializers
-class VehicleSerializer(SchoolScopedRelationsMixin, serializers.ModelSerializer):
+class VehicleSerializer(FieldRulesMixin, SchoolScopedRelationsMixin, serializers.ModelSerializer):
     """
     Vehicle CRUD. GPS fields are read-only here - they are written only by the
     secured GPS update endpoint, so a vehicle edit can't spoof a bus position.
     """
 
     school_scoped_relations = {"driver": "school_id"}
+    not_negative_fields = ("made_year",)
 
     driver_name = serializers.SerializerMethodField()
     capacity = serializers.SerializerMethodField()
@@ -198,8 +201,10 @@ class VehicleDocumentRenewalSerializer(serializers.Serializer):
 
 
 # Route and Stop Serializers
-class BusStopSerializer(SchoolScopedRelationsMixin, serializers.ModelSerializer):
+class BusStopSerializer(FieldRulesMixin, SchoolScopedRelationsMixin, serializers.ModelSerializer):
     """A route stop; the same record is the "pickup point" on the Transport screens."""
+
+    not_negative_fields = ("stop_order", "monthly_fare", "geofence_radius",)
 
     school_scoped_relations = {"route": "school_id"}
 
@@ -240,8 +245,10 @@ class BusStopSerializer(SchoolScopedRelationsMixin, serializers.ModelSerializer)
         return None if fare is None else f"{fare:.2f}"
 
 
-class TransportRouteSerializer(serializers.ModelSerializer):
+class TransportRouteSerializer(FieldRulesMixin, serializers.ModelSerializer):
     """Route list/edit. Counts are annotated by TransportRouteViewSet."""
+
+    not_negative_fields = ("fare",)
 
     vehicle = serializers.SerializerMethodField()
     stops_count = serializers.SerializerMethodField()
@@ -292,6 +299,8 @@ class TransportRouteSerializer(serializers.ModelSerializer):
     def validate_code(self, value):
         value = (value or "").strip().upper()
         if not value:
+            if self.instance is not None and self.instance.code:
+                raise serializers.ValidationError("Route code is required.")
             return ""
         request = self.context.get("request")
         school_id = getattr(getattr(request, "user", None), "school_id", None)
@@ -457,7 +466,7 @@ class RoutePerformanceLogSerializer(SchoolScopedRelationsMixin, serializers.Mode
 
 
 # Driver and Attendant Profiles
-class TransportStaffProfileSerializer(SchoolScopedRelationsMixin, serializers.ModelSerializer):
+class TransportStaffProfileSerializer(FieldRulesMixin, SchoolScopedRelationsMixin, serializers.ModelSerializer):
     """
     Driver / attendant profile on top of an existing hr.Staff record. Name, staff no.
     and phone are read from hr.Staff; `licence_number` reads and writes
@@ -467,6 +476,7 @@ class TransportStaffProfileSerializer(SchoolScopedRelationsMixin, serializers.Mo
     driver's previous vehicle. Attendants: `vehicle` sets assigned_vehicle.
     """
 
+    not_negative_fields = ("rating",)
     school_scoped_relations = {"staff": "school_id", "assigned_vehicle": "school_id"}
 
     staff_name = serializers.SerializerMethodField()
@@ -595,13 +605,15 @@ class TransportStaffProfileSerializer(SchoolScopedRelationsMixin, serializers.Mo
 
 
 # Student Transport Allocation
-class StudentTransportAllocationSerializer(SchoolScopedRelationsMixin, serializers.ModelSerializer):
+class StudentTransportAllocationSerializer(FieldRulesMixin, SchoolScopedRelationsMixin, serializers.ModelSerializer):
     """
     Allocation of an existing Student. Class/section/admission no. are read from the
     Student record. Rules: the stop must belong to the route; an *allocated* student
     needs a route and a stop; vehicle defaults to the route's assigned vehicle and
     the fare to the stop/route fare.
     """
+
+    not_negative_fields = ("monthly_fare",)
 
     school_scoped_relations = {
         "student": "school_id", "route": "school_id", "stop": "route.school_id", "vehicle": "school_id",
@@ -696,7 +708,7 @@ class BulkAllocationSerializer(serializers.Serializer):
     route = serializers.PrimaryKeyRelatedField(queryset=TransportRoute.objects.all())
     stop = serializers.PrimaryKeyRelatedField(queryset=BusStop.objects.all())
     vehicle = serializers.PrimaryKeyRelatedField(queryset=Vehicle.objects.all(), required=False, allow_null=True)
-    monthly_fare = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    monthly_fare = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
 
     def validate(self, attrs):
         from apps.students.models import Student

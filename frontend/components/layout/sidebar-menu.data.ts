@@ -49,6 +49,7 @@ export const sidebarMenu: SidebarItem[] = [
       { id: "student-attendance", name: "Student Attendance", route: "/attendance/student" },
       { id: "student-group", name: "Student Group", route: "/student-groups" },
       { id: "student-promote", name: "Student Promote", route: "/students/promote" },
+      { id: "student-leaving", name: "Leaving School", route: "/students/leaving" },
     ],
   },
   {

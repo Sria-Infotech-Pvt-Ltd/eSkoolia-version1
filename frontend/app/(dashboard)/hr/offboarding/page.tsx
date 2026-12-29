@@ -6,6 +6,8 @@
  * model 1:1 (apps.hr.models.Offboarding) — see OffboardingSerializer
  * (fields = "__all__") and OffboardingViewSet's dedicated `complete` action.
  */
+import { toLocalISODate } from "@/lib/local-date";
+import { saveCsv } from "@/lib/csv";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Plus, Check, ChevronDown, ChevronRight, Search, Eye } from "lucide-react";
 import {
@@ -37,16 +39,6 @@ const DEFAULT_DOCS_TO_ISSUE = [
 
 function toChecklist(labels: string[]): OffboardingChecklistItem[] {
   return labels.map((label) => ({ label, done: false }));
-}
-
-function downloadCSV(rows: string[][], filename: string) {
-  const csv = rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 function emptyForm(): Partial<OffboardingRecord> {
@@ -626,7 +618,7 @@ export default function HrOffboardingPage() {
         r.staff_name, r.staff_id, r.department, r.designation, r.exit_type, r.last_working_day, r.status, r.primary_reason || "",
       ]),
     ];
-    downloadCSV(rows, `offboarding-records-${new Date().toISOString().slice(0, 10)}.csv`);
+    saveCsv(`offboarding-records-${toLocalISODate()}.csv`, rows);
   };
 
   return (

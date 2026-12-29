@@ -1,5 +1,6 @@
-import { StudentDisabledPanel } from "@/components/students/StudentDisabledPanel";
+import { redirect } from "next/navigation";
 
+/** Students who left are now on the Leaving school page, with the steps and "Bring back". */
 export default function DisabledStudentsPage() {
-  return <StudentDisabledPanel />;
+  redirect("/students/leaving");
 }

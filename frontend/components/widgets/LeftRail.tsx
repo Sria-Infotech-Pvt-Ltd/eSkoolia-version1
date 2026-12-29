@@ -1,5 +1,6 @@
 'use client';
-import { useWidgetStore } from '@/lib/widgetStore';
+import { usePermissions } from '@/hooks/usePermissions';
+import { useWidgetStore, widgetAllowed } from '@/lib/widgetStore';
 import { AttendanceSnapshot } from './pulse/AttendanceSnapshot';
 import { SickBay } from './pulse/SickBay';
 import { BusFleet } from './pulse/BusFleet';
@@ -16,7 +17,9 @@ function RailHeader({ title, subtitle }: { title: string; subtitle: string }) {
 }
 
 export function LeftRail({ className }: { className?: string }) {
-  const { isEnabled } = useWidgetStore();
+  const { isEnabled: isSwitchedOn } = useWidgetStore();
+  const { can } = usePermissions();
+  const isEnabled = (id: string) => isSwitchedOn(id) && widgetAllowed(id, can);
   return (
     <aside style={{ display: 'flex', flexDirection: 'column', gap: 14 }} className={className}>
       <RailHeader title="Today's Pulse" subtitle="Live operational status" />

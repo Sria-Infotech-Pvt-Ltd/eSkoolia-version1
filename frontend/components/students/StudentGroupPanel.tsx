@@ -590,7 +590,7 @@ export function StudentGroupPanel() {
       const [classData, sectionData, studentData] = await Promise.all([
         apiGet<ApiList<SchoolClassOption>>("/api/v1/core/classes/?page_size=500"),
         apiGet<ApiList<SectionOption>>("/api/v1/core/sections/?page_size=500"),
-        apiGet<ApiList<StudentOption>>("/api/v1/students/students/?is_active=true&page_size=500"),
+        apiGet<ApiList<StudentOption>>("/api/v1/students/students/?is_active=true&page_size=10000"),
       ]);
       setAssignClasses(listData(classData));
       setAssignSections(listData(sectionData));

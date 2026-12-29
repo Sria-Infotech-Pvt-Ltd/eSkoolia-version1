@@ -1,8 +1,12 @@
 import re
+from datetime import timedelta
 from rest_framework import serializers
 from django.db import models
+from django.utils import timezone
 from decimal import Decimal
 from .models import FeesGroup, FeesType, FeeAssignment, Payment, TermSettings, FeeSchedule, ConcessionRule, LateFeeRule, PaymentReconciliation, DueInteraction
+from .services import SCHOOL_TZ
+from apps.core.field_rules import FieldRulesMixin
 from apps.core.models import Class, AcademicYear
 
 class FeesGroupSerializer(serializers.ModelSerializer):
@@ -45,7 +49,9 @@ class FeesGroupSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'applicable_classes': 'One or more classes do not belong to this school.'})
         return attrs
 
-class FeesTypeSerializer(serializers.ModelSerializer):
+class FeesTypeSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("amount",)
+
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True, required=False)
     taxable = serializers.CharField()
     default_structure = serializers.CharField()
@@ -95,6 +101,15 @@ class FeesTypeSerializer(serializers.ModelSerializer):
             self.fields['academic_year'].queryset = AcademicYear.objects.filter(school_id=school_id)
             self.fields['fees_group'].queryset = FeesGroup.objects.filter(academic_year__school_id=school_id)
 
+    def _same_year(self):
+        """The school's other fee types of this year: names and codes repeat from year to year, not within one."""
+        school_id = getattr(getattr(self.context.get('request'), 'user', None), 'school_id', None)
+        queryset = FeesType.objects.filter(is_deleted=False)
+        if school_id:
+            queryset = queryset.filter(academic_year__school_id=school_id)
+        year = (getattr(self, 'initial_data', None) or {}).get('academic_year') or getattr(self.instance, 'academic_year_id', None)
+        return queryset.filter(academic_year_id=year) if str(year or '').isdigit() else queryset.filter(academic_year__is_current=True)
+
     def validate_name(self, value):
         cleaned = (value or '').strip()
         if len(cleaned) < 3:
@@ -102,12 +117,7 @@ class FeesTypeSerializer(serializers.ModelSerializer):
         if len(cleaned) > 100:
             raise serializers.ValidationError('must be at most 100 characters long.')
 
-        request = self.context.get('request')
-        school_id = getattr(getattr(request, 'user', None), 'school_id', None)
-        queryset = FeesType.objects.filter(is_deleted=False)
-        if school_id:
-            queryset = queryset.filter(academic_year__school_id=school_id)
-        queryset = queryset.filter(name__iexact=cleaned)
+        queryset = self._same_year().filter(name__iexact=cleaned)
         if self.instance:
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
@@ -121,20 +131,14 @@ class FeesTypeSerializer(serializers.ModelSerializer):
         if not re.match(r'^[0-9]{4}-[A-Z0-9]+$', code):
             raise serializers.ValidationError('Invalid GL Code format. Use XXXX-CODE (e.g., 4001-TUITION).')
 
-        request = self.context.get('request')
-        school_id = getattr(getattr(request, 'user', None), 'school_id', None)
-        queryset = FeesType.objects.filter(is_deleted=False, gl_code=code)
-        if school_id:
-            queryset = queryset.filter(academic_year__school_id=school_id)
+        queryset = self._same_year().filter(gl_code=code)
         if self.instance:
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
             raise serializers.ValidationError('A Fee Type with this GL Code already exists.')
 
         account_number = code.split('-')[0]
-        account_qs = FeesType.objects.filter(is_deleted=False, gl_code__startswith=f'{account_number}-')
-        if school_id:
-            account_qs = account_qs.filter(academic_year__school_id=school_id)
+        account_qs = self._same_year().filter(gl_code__startswith=f'{account_number}-')
         if self.instance:
             account_qs = account_qs.exclude(pk=self.instance.pk)
         if account_qs.exists():
@@ -217,7 +221,9 @@ class FeesTypeSerializer(serializers.ModelSerializer):
         data['status'] = 'Active' if instance.status == 'active' else 'Inactive'
         return data
 
-class FeeAssignmentSerializer(serializers.ModelSerializer):
+class FeeAssignmentSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("amount", "discount_amount", "concession_amount",)
+
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
     discount_amount = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
     concession_amount = serializers.DecimalField(
@@ -265,6 +271,14 @@ class FeeAssignmentSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'student': 'Student not found.'})
             if fees_type is not None and fees_type.academic_year.school_id != school_id:
                 raise serializers.ValidationError({'fees_type': 'Fee type not found.'})
+
+        money = {
+            name: attrs[name] if name in attrs else getattr(self.instance, name, None) or Decimal('0.00')
+            for name in ('amount', 'discount_amount', 'concession_amount')
+        }
+        changed = self.instance is None or any(value != getattr(self.instance, name) for name, value in money.items())
+        if changed and money['discount_amount'] + money['concession_amount'] > money['amount']:
+            raise serializers.ValidationError({'discount_amount': 'Discount and concession together cannot be more than the fee amount.'})
         return attrs
 
     def get_total_paid(self, obj):
@@ -286,12 +300,17 @@ class FeeAssignmentSerializer(serializers.ModelSerializer):
 
 
 class PaymentSerializer(serializers.ModelSerializer):
+    REFERENCE_NAMES = {'cheque': 'cheque number', 'bank': 'bank reference (UTR)', 'online': 'transaction number'}
+
     amount_paid = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
+    # A time without a zone is what the cashier's clock shows, so it is Indian time.
+    paid_at = serializers.DateTimeField(default_timezone=SCHOOL_TZ)
+    student_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Payment
         fields = [
-            'id', 'assignment', 'student', 'amount_paid', 'method', 'status',
+            'id', 'assignment', 'student', 'student_name', 'amount_paid', 'method', 'status',
             'paid_at', 'transaction_reference', 'note',
             'collected_by', 'created_at'
         ]
@@ -299,6 +318,19 @@ class PaymentSerializer(serializers.ModelSerializer):
         # status is computed from payment method by the service layer.
         # Never let the client override these — it would break FeeService.post_payment().
         read_only_fields = ['student', 'status', 'collected_by', 'created_at']
+
+    def get_student_name(self, payment):
+        return f'{payment.student.first_name} {payment.student.last_name or ""}'.strip()
+
+    def validate_amount_paid(self, value):
+        if value <= 0:
+            raise serializers.ValidationError('Enter an amount greater than 0.')
+        return value
+
+    def validate_paid_at(self, value):
+        if value > timezone.now() + timedelta(minutes=10):
+            raise serializers.ValidationError('The payment date cannot be in the future.')
+        return value
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -315,6 +347,9 @@ class PaymentSerializer(serializers.ModelSerializer):
             assignment = attrs.get('assignment') or getattr(self.instance, 'assignment', None)
             if assignment is not None and assignment.student.school_id != school_id:
                 raise serializers.ValidationError({'assignment': 'Fee assignment not found.'})
+        needed = self.REFERENCE_NAMES.get(attrs.get('method'))
+        if needed and not (attrs.get('transaction_reference') or '').strip():
+            raise serializers.ValidationError({'transaction_reference': f'Enter the {needed}.'})
         return attrs
 
 class TermSettingsSerializer(serializers.ModelSerializer):
@@ -505,7 +540,9 @@ class FeeScheduleSerializer(serializers.ModelSerializer):
         return data
 
 
-class DueInteractionSerializer(serializers.ModelSerializer):
+class DueInteractionSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("agreed_amount",)
+
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
 
     def validate(self, attrs):
@@ -618,7 +655,9 @@ class ConcessionRuleSerializer(_CurrentYearScopedMixin, serializers.ModelSeriali
         return data
 
 
-class LateFeeRuleSerializer(_CurrentYearScopedMixin, serializers.ModelSerializer):
+class LateFeeRuleSerializer(FieldRulesMixin, _CurrentYearScopedMixin, serializers.ModelSerializer):
+    not_negative_fields = ("cap_amount",)
+
     academic_year = serializers.PrimaryKeyRelatedField(queryset=AcademicYear.objects.all(), required=False)
     academic_year_name = serializers.CharField(source='academic_year.name', read_only=True)
     status = serializers.CharField(required=False)
@@ -668,7 +707,9 @@ class LateFeeRuleSerializer(_CurrentYearScopedMixin, serializers.ModelSerializer
         return data
 
 
-class PaymentReconciliationSerializer(serializers.ModelSerializer):
+class PaymentReconciliationSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("amount",)
+
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
 
     class Meta:

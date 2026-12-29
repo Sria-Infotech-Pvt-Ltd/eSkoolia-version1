@@ -20,7 +20,12 @@ from .models import (
 )
 
 
+from apps.core.field_rules import FieldRulesMixin  # noqa: E402
 from apps.core.school_scope import SameSchoolMixin  # noqa: E402
+from .families import fill_gaps, same_parent, with_phone  # noqa: E402
+from .papers import REQUIRED, missing_of  # noqa: E402
+
+LEFT_STATUSES = {"passed_out", "transferred", "dropped", "deleted"}
 
 
 class PincodeLookupQuerySerializer(serializers.Serializer):
@@ -145,6 +150,11 @@ class StudentGroupSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("Group name already exists")
         return name
 
+    def validate_capacity(self, value):
+        if not 1 <= value <= 10000:
+            raise serializers.ValidationError("Capacity must be between 1 and 10000.")
+        return value
+
     def validate_description(self, value):
         description = self._clean_text(value)
         if len(description) > 500:
@@ -179,14 +189,16 @@ class StudentGroupSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "students_count", "created_at", "updated_at"]
 
 
-class GuardianSerializer(serializers.ModelSerializer):
-    def validate_phone(self, value):
-        phone = str(value or "").strip()
-        if not phone:
-            raise serializers.ValidationError("Phone is required.")
-        if not re.fullmatch(r"\d{1,12}", phone):
-            raise serializers.ValidationError("Phone number must contain digits only and must not exceed 12 digits.")
-        return phone
+class GuardianSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    mobile_fields = ("phone",)
+
+    def validate_full_name(self, value):
+        name = value.strip()
+        if self._is_unchanged("full_name", value):
+            return value
+        if not re.fullmatch(r"[^\W\d_][^\W\d_ .'\-]*(?:[ .'\-]+[^\W\d_]+)*\.?", name):
+            raise serializers.ValidationError("Full name can only contain letters, spaces, dots, apostrophes and hyphens.")
+        return name
 
     class Meta:
         model = Guardian
@@ -447,6 +459,8 @@ class PromotionBatchCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError({"academic_year": "Invalid academic year."})
         if not target:
             raise serializers.ValidationError({"target_year": "Invalid target academic year."})
+        if target.start_date <= year.start_date:
+            raise serializers.ValidationError({"target_year": "Students can only be promoted to a later year."})
 
         attrs["academic_year_obj"] = year
         attrs["target_year_obj"] = target
@@ -506,58 +520,6 @@ class PromotionAuditLogSerializer(serializers.ModelSerializer):
         if not obj.performed_by:
             return "-"
         return obj.performed_by.get_full_name() or obj.performed_by.email
-
-
-class StudentPromoteRequestSerializer(serializers.Serializer):
-    student_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
-    to_class = serializers.IntegerField(min_value=1)
-    to_section = serializers.IntegerField(min_value=1, required=False, allow_null=True)
-    to_academic_year = serializers.IntegerField(min_value=1, required=False, allow_null=True)
-    note = serializers.CharField(required=False, allow_blank=True)
-
-    def validate(self, attrs):
-        from apps.core.models import AcademicYear, Class, Section
-
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        school_id = getattr(user, "school_id", None)
-
-        class_id = attrs.get("to_class")
-        section_id = attrs.get("to_section")
-        year_id = attrs.get("to_academic_year")
-        student_ids = attrs.get("student_ids", [])
-
-        # Remove accidental duplicates while preserving order.
-        attrs["student_ids"] = list(dict.fromkeys(student_ids))
-
-        class_qs = Class.objects.filter(id=class_id)
-        if user and school_id:
-            class_qs = class_qs.filter(school_id=school_id)
-        if not class_qs.exists():
-            raise serializers.ValidationError({"to_class": "Please select a valid target class."})
-
-        if section_id:
-            section_qs = Section.objects.filter(id=section_id, school_class_id=class_id)
-            if not section_qs.exists():
-                raise serializers.ValidationError({"to_section": "Please select a valid target section for the selected class."})
-
-        if year_id:
-            year_qs = AcademicYear.objects.filter(id=year_id)
-            if user and school_id:
-                year_qs = year_qs.filter(school_id=school_id)
-            year = year_qs.first()
-            if not year:
-                raise serializers.ValidationError({"to_academic_year": "Please select a valid target academic year."})
-
-            year_name = str(getattr(year, "name", "") or "").strip()
-            if not re.fullmatch(r"\d{4}-\d{4}", year_name):
-                raise serializers.ValidationError({"to_academic_year": "Academic year must follow YYYY-YYYY format."})
-
-            start_year, end_year = [int(part) for part in year_name.split("-")]
-            if end_year != start_year + 1:
-                raise serializers.ValidationError({"to_academic_year": "Academic year range is invalid."})
-
-        return attrs
 
 
 class StudentMultiClassRecordSerializer(serializers.ModelSerializer):
@@ -682,8 +644,11 @@ class StudentSubjectAssignmentRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class StudentSerializer(serializers.ModelSerializer):
+class StudentSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    mobile_fields = ("emergency_contact_phone", "digilocker_mobile")
+
     documents = StudentDocumentSerializer(many=True, read_only=True)
+    missing_documents = serializers.SerializerMethodField()
     transport_route_title = serializers.CharField(source="transport_route.title", read_only=True, allow_null=True)
     vehicle_no = serializers.CharField(source="vehicle.vehicle_no", read_only=True, allow_null=True)
     # Read-only nested view of every guardian linked to this student (see
@@ -732,6 +697,17 @@ class StudentSerializer(serializers.ModelSerializer):
         "current_section": "Section is required",
     }
 
+    # Asked for on the form; an edit may change these but not empty them.
+    REQUIRED_EDIT_FIELDS = {
+        "last_name": "Last name is required",
+        "date_of_birth": "Date of birth is required",
+        "academic_year": "Academic year is required",
+        "current_class": "Please select a class",
+        "address_line": "Address line is required",
+        "city": "City is required",
+        "nationality": "Nationality is required",
+    }
+
     CLASS_AGE_RULES = {
         1: (5, 7),
         2: (6, 8),
@@ -746,6 +722,13 @@ class StudentSerializer(serializers.ModelSerializer):
         11: (15, 17),
         12: (16, 18),
     }
+    # Classes before Grade 1, by name. Checked first: "PP1" and "KG 2" are not Grades 1 and 2.
+    PRE_PRIMARY_AGE_RULES = (
+        (r"\b(u\.?k\.?g|upper k|pp ?-?2|k\.?g\.? ?-?2)", (4, 7)),
+        (r"\b(l\.?k\.?g|lower k|pp ?-?1|k\.?g\.? ?-?1)", (3, 6)),
+        (r"\b(nursery|pre-?nursery|play ?(group|school)|pre-?k)", (3, 5)),
+    )
+    MAX_STUDENT_AGE = 25
 
     def _validate_plain_text_name(self, value, field_label):
         cleaned = strip_tags((value or "").strip())
@@ -762,18 +745,31 @@ class StudentSerializer(serializers.ModelSerializer):
             return None
         return int(match.group())
 
-    def _validate_dob_for_class(self, dob, selected_class):
+    def _age_limits(self, selected_class):
+        class_name = str(getattr(selected_class, "name", "") or "").lower()
+        for pattern, limits in self.PRE_PRIMARY_AGE_RULES:
+            if re.search(pattern, class_name):
+                return limits
+        return self.CLASS_AGE_RULES.get(self._extract_class_grade(selected_class))
+
+    def _validate_dob_for_class(self, dob, selected_class, academic_year=None):
         if not dob:
             return None
-        age_years = (date.today() - dob).days / 365.25
-        if age_years < 3:
+        today = date.today()
+        year_start = getattr(academic_year, "start_date", None) or today
+        # A child has the right age when it fits at the start of the school year
+        # or now: they do not outgrow the class they are in by having a birthday.
+        ages = [(day - dob).days / 365.25 for day in (year_start, today)]
+        if max(ages) < 3:
             return "Student must be at least 3 years old"
 
-        grade = self._extract_class_grade(selected_class)
-        if grade and grade in self.CLASS_AGE_RULES:
-            min_age, max_age = self.CLASS_AGE_RULES[grade]
-            if age_years < min_age or age_years > max_age:
+        limits = self._age_limits(selected_class)
+        if limits:
+            min_age, max_age = limits
+            if not any(min_age <= age <= max_age for age in ages):
                 return f"Selected DOB does not match the required age for the selected class (Expected age: {min_age}-{max_age} years)"
+        elif min(ages) > self.MAX_STUDENT_AGE:
+            return f"Check the date of birth: a student cannot be older than {self.MAX_STUDENT_AGE} years"
         return None
 
     def validate_first_name(self, value):
@@ -837,6 +833,31 @@ class StudentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Pincode must be exactly 6 digits")
         return pincode
 
+    def _validate_id_number(self, field, value, pattern, message):
+        cleaned = re.sub(r"[\s-]", "", str(value or "")).upper()
+        if cleaned and not self._is_unchanged(field, value) and not re.fullmatch(pattern, cleaned):
+            raise serializers.ValidationError(message)
+        return cleaned
+
+    def validate_aadhaar_no(self, value):
+        return self._validate_id_number("aadhaar_no", value, r"(?!(\d)\1{11})\d{12}", "Aadhaar must be exactly 12 digits (no repeated digits)")
+
+    def validate_pen(self, value):
+        return self._validate_id_number("pen", value, r"\d{11}", "PEN/UDISE+ must be exactly 11 digits")
+
+    def validate_abc_id(self, value):
+        return self._validate_id_number("abc_id", value, r"[A-Z0-9]{12}", "ABC ID must be exactly 12 letters and digits")
+
+    def validate_height_cm(self, value):
+        if value is not None and not self._is_unchanged("height_cm", value) and not 30 <= value <= 250:
+            raise serializers.ValidationError("Height must be between 30 and 250 cm.")
+        return value
+
+    def validate_weight_kg(self, value):
+        if value is not None and not self._is_unchanged("weight_kg", value) and not 1 <= value <= 200:
+            raise serializers.ValidationError("Weight must be between 1 and 200 kg.")
+        return value
+
     def validate_district(self, value):
         district = strip_tags(str(value or "")).strip()
         if len(district) > 100:
@@ -848,17 +869,33 @@ class StudentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Date of birth cannot be in the future")
         return value
 
-    def validate_dob(self, value, selected_class=None):
+    def validate_dob(self, value, selected_class=None, academic_year=None):
         if value and value > date.today():
             raise serializers.ValidationError("Date of birth cannot be in the future")
-        dob_error = self._validate_dob_for_class(value, selected_class)
+        dob_error = self._validate_dob_for_class(value, selected_class, academic_year)
         if dob_error:
             raise serializers.ValidationError(dob_error)
         return value
 
+    def get_missing_documents(self, obj):
+        return missing_of(obj)
+
+    def validate_documents_due(self, value):
+        """{document type: "YYYY-MM-DD"}: only documents the school asks for."""
+        if not isinstance(value, dict) or set(value) - set(REQUIRED):
+            raise serializers.ValidationError("Only the required documents can have a promised date.")
+        try:
+            return {kind: date.fromisoformat(str(day)).isoformat() for kind, day in value.items() if day}
+        except ValueError:
+            raise serializers.ValidationError("Please give each promised date as a date.") from None
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         errors = {}
+        if self.instance and attrs.get("status", self.instance.status) != self.instance.status and (
+                {attrs["status"], self.instance.status} & LEFT_STATUSES):
+            # Dues, books and logins would be forgotten.
+            errors["status"] = "Use the leaving steps in the student list when a student leaves or comes back."
         raw_draft_flag = self.initial_data.get("is_draft") if hasattr(self, "initial_data") else None
         is_draft = str(raw_draft_flag).strip().lower() in {"1", "true", "yes"}
 
@@ -867,12 +904,22 @@ class StudentSerializer(serializers.ModelSerializer):
                 value = attrs.get(field)
                 if value in [None, ""]:
                     errors[field] = message
+        else:
+            for field, message in self.REQUIRED_EDIT_FIELDS.items():
+                if field in attrs and attrs[field] in [None, ""] and getattr(self.instance, field) not in [None, ""]:
+                    errors[field] = message
 
         dob = attrs.get("date_of_birth") or getattr(self.instance, "date_of_birth", None)
-        if dob:
+        # Saving a phone number must not fail over an age and class nobody changed.
+        age_changed = self.instance is None or any(
+            field in attrs and attrs[field] != getattr(self.instance, field)
+            for field in ("date_of_birth", "current_class")
+        )
+        if dob and age_changed:
             selected_class = attrs.get("current_class") or getattr(self.instance, "current_class", None)
+            academic_year = attrs.get("academic_year") or getattr(self.instance, "academic_year", None)
             try:
-                self.validate_dob(dob, selected_class=selected_class)
+                self.validate_dob(dob, selected_class=selected_class, academic_year=academic_year)
             except serializers.ValidationError as exc:
                 errors["dob"] = str(exc.detail[0]) if isinstance(exc.detail, list) else str(exc.detail)
 
@@ -943,16 +990,29 @@ class StudentSerializer(serializers.ModelSerializer):
         Returns a list of error messages, empty when everything is valid.
         """
         self._new_guardian_data = {}
+        self._known_guardians = {}
+        school_id = getattr(getattr(self.context.get("request"), "user", None), "school_id", None)
         payload = self.initial_data.get("guardians") if hasattr(self, "initial_data") else None
         if not isinstance(payload, list):
             return []
         messages = []
+        main = next((i for i, item in enumerate(payload) if isinstance(item, dict) and item.get("is_primary")), 0)
         for index, item in enumerate(payload):
             if not isinstance(item, dict) or not isinstance(item.get("new"), dict):
                 continue
             guardian_serializer = GuardianSerializer(data=item["new"])
             if guardian_serializer.is_valid():
-                self._new_guardian_data[index] = guardian_serializer.validated_data
+                details = guardian_serializer.validated_data
+                known = same_parent(school_id, details["phone"], details["full_name"])
+                if known:  # a brother or sister is already here: one parent, one login
+                    self._known_guardians[index] = known
+                elif index == main:
+                    other = next((g for g in with_phone(school_id, details["phone"]) if g.user_id and g.students.exists()), None)
+                    if other:
+                        messages.append(
+                            f"This mobile number belongs to {other.full_name} ({other.relation}), who already has a child in the school. "
+                            "Choose them from the existing guardians so all the children show in one parent login, or enter another number.")
+                self._new_guardian_data[index] = details
             else:
                 for field, field_errors in guardian_serializer.errors.items():
                     for message in field_errors:
@@ -1008,7 +1068,11 @@ class StudentSerializer(serializers.ModelSerializer):
             if index in new_guardian_data:
                 # New guardian sent inline: created here, inside the caller's
                 # transaction, so it is rolled back if the enrollment fails.
-                created = Guardian.objects.create(school_id=school_id, **new_guardian_data[index])
+                created = getattr(self, "_known_guardians", {}).get(index)
+                if created:
+                    fill_gaps(created, new_guardian_data[index])
+                else:
+                    created = Guardian.objects.create(school_id=school_id, **new_guardian_data[index])
                 item = {"id": created.id, "is_primary": item.get("is_primary")}
             gid = item.get("id")
             try:
@@ -1054,7 +1118,7 @@ class StudentSerializer(serializers.ModelSerializer):
 
         status_value = (validated_data.get("status") or "active").lower()
         validated_data["is_active"] = status_value == "active"
-        validated_data["is_disabled"] = status_value in {"transferred", "dropped", "deleted"}
+        validated_data["is_disabled"] = status_value in LEFT_STATUSES
         validated_data["is_deleted"] = status_value == "deleted"
 
         instance = super().create(validated_data)
@@ -1064,7 +1128,7 @@ class StudentSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         status_value = (validated_data.get("status") or instance.status or "active").lower()
         validated_data["is_active"] = status_value == "active"
-        validated_data["is_disabled"] = status_value in {"transferred", "dropped", "deleted"}
+        validated_data["is_disabled"] = status_value in LEFT_STATUSES
         validated_data["is_deleted"] = status_value == "deleted"
         instance = super().update(instance, validated_data)
         self._sync_guardian_links(instance, self.initial_data.get("guardians"))
@@ -1152,6 +1216,8 @@ class StudentSerializer(serializers.ModelSerializer):
             "is_disabled",
             "is_active",
             "documents",
+            "documents_due",
+            "missing_documents",
             "created_at",
             "updated_at",
         ]
@@ -1174,6 +1240,12 @@ class StudentListSerializer(serializers.ModelSerializer):
     current_section_name = serializers.CharField(source="current_section.name", read_only=True, default=None)
     guardian_name = serializers.CharField(source="guardian.full_name", read_only=True, default=None)
     guardian_phone = serializers.CharField(source="guardian.phone", read_only=True, default=None)
+    missing_documents = serializers.SerializerMethodField()
+    missing_photo = serializers.SerializerMethodField()
+    # For the "Special & medical" filter: whether there is something, not what.
+    has_special_needs = serializers.BooleanField(source="is_pwd", read_only=True)
+    has_allergy = serializers.SerializerMethodField()
+    on_medication = serializers.SerializerMethodField()
 
     class Meta:
         model = Student
@@ -1200,6 +1272,24 @@ class StudentListSerializer(serializers.ModelSerializer):
             "is_deleted",
             "is_disabled",
             "is_active",
+            "missing_documents",
+            "missing_photo",
+            "imported_at",
+            "has_special_needs",
+            "has_allergy",
+            "on_medication",
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_missing_documents(self, obj):
+        return missing_of(obj)
+
+    def get_missing_photo(self, obj):
+        return not obj.photo
+
+    def get_has_allergy(self, obj):
+        return bool(obj.allergies)
+
+    def get_on_medication(self, obj):
+        return bool(obj.current_medications.strip())

@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+	AbsenceReportListAPIView,
 	StudentAttendanceBulkStoreAPIView,
 	StudentAttendanceChatbotMarkAPIView,
 	ClassAttendanceSummaryAPIView,
@@ -34,6 +35,7 @@ urlpatterns = [
 	path("student/import/", StudentAttendanceImportAPIView.as_view(), name="student-attendance-legacy-import"),
 	path("subject-attendance/", SubjectAttendanceIndexAPIView.as_view(), name="subject-attendance-legacy-index"),
 
+	path("absence-reports/", AbsenceReportListAPIView.as_view(), name="absence-reports"),
 	path("student-attendance/", StudentAttendanceListCreateAPIView.as_view(), name="student-attendance-list-create"),
 	path("student-attendance/<int:pk>/", StudentAttendanceRetrieveUpdateDeleteAPIView.as_view(), name="student-attendance-detail"),
 	path("student-attendance/index/", StudentAttendanceIndexAPIView.as_view(), name="student-attendance-index"),

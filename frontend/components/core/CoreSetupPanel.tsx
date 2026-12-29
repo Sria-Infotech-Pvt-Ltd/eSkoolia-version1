@@ -25,6 +25,12 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   });
 }
 
+/** Deletes each one that may go; returns why the others were kept. */
+async function deleteEach(paths: string[]): Promise<string[]> {
+  const results = await Promise.allSettled(paths.map((path) => apiFetch(path, { method: "DELETE" })));
+  return results.flatMap((r) => (r.status === "rejected" ? [r.reason instanceof Error ? r.reason.message : "One of them could not be deleted."] : []));
+}
+
 function listData<T>(value: ApiList<T>): T[] {
   return Array.isArray(value) ? value : value.results || [];
 }
@@ -246,8 +252,8 @@ function AcademicYearsSection() {
       await apiFetch(`/api/v1/core/academic-years/${row.id}/`, { method: "DELETE" });
       if (editingId === row.id) reset();
       await load();
-    } catch {
-      setError("Failed to delete academic year.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete academic year.");
     }
   };
 
@@ -532,8 +538,8 @@ function ClassesSection() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
       await load();
-    } catch {
-      setError("Failed to delete class.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete class.");
     }
   };
 
@@ -552,8 +558,13 @@ function ClassesSection() {
       setSuccess("");
       const count = selectedIds.length;
       const removed = [...selectedIds];
-      await Promise.all(removed.map((id) => apiFetch(`/api/v1/core/classes/${id}/`, { method: "DELETE" })));
+      const kept = await deleteEach(removed.map((id) => `/api/v1/core/classes/${id}/`));
       setSelectedIds([]);
+      if (kept.length) {
+        setError(kept.join(" "));
+        await load();
+        return;
+      }
       if (editingId && removed.includes(editingId)) {
         reset();
       }
@@ -921,8 +932,8 @@ function SubjectsSection() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
       await load();
-    } catch {
-      setError("Failed to delete subject.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete subject.");
     }
   };
 
@@ -940,9 +951,14 @@ function SubjectsSection() {
       setError("");
       setSuccess("");
       const count = selectedIds.length;
-      await Promise.all(selectedIds.map((id) => apiFetch(`/api/v1/core/subjects/${id}/`, { method: "DELETE" })));
       const removed = [...selectedIds];
+      const kept = await deleteEach(removed.map((id) => `/api/v1/core/subjects/${id}/`));
       setSelectedIds([]);
+      if (kept.length) {
+        setError(kept.join(" "));
+        await load();
+        return;
+      }
       if (editingId && removed.includes(editingId)) {
         reset();
       }
@@ -1284,8 +1300,8 @@ function SectionsSection() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
       await load();
-    } catch {
-      setError("Failed to delete section.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete section.");
     }
   };
 

@@ -1,6 +1,7 @@
 from io import BytesIO, StringIO
 import csv
 from datetime import date, datetime
+from apps.access_control.permission_classes import user_may
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status, permissions
@@ -31,7 +32,7 @@ class StaffAttendancePermissionMixin:
         code = self.required_permission_code
         if not code:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
 

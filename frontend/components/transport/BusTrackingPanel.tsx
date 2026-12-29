@@ -699,7 +699,7 @@ export default function BusTrackingPanel({ hideHeader = false }: BusTrackingPane
         apiRequestWithRefresh<ListApiResponse<BusStopItem>>("/api/v1/core/bus-stops/?page_size=10000"),
         apiRequestWithRefresh<ListApiResponse<BusLocationItem>>("/api/v1/core/bus-locations/?page_size=10000"),
         apiRequestWithRefresh<ListApiResponse<TransportAlertItem>>("/api/v1/core/transport-alerts/?page_size=10000"),
-        apiRequestWithRefresh<ListApiResponse<StudentItem>>("/api/v1/students/students/?page_size=500"),
+        apiRequestWithRefresh<ListApiResponse<StudentItem>>("/api/v1/students/students/?page_size=10000"),
       ]);
 
       setRoutes(extractListData(routeData) as RouteItem[]);

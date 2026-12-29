@@ -1,12 +1,13 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { useDocumentBranding } from "@/hooks/useDocumentBranding";
-import { getImageNaturalSize } from "@/lib/document-branding";
+import { drawPdfHeader, headerHtml, openPrintWindow } from "@/lib/document-branding";
 
 type ApiList<T> = T[] | { count?: number; next?: string | null; previous?: string | null; results?: T[]; data?: T[] };
 
@@ -166,7 +167,7 @@ function normalizeImportDate(value: string) {
   }
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
+    return toLocalISODate(parsed);
   }
   return trimmed;
 }
@@ -1391,7 +1392,7 @@ export function HrStaffPanel() {
   const [email, setEmail] = useState("");
   const [gender, setGender] = useState<"" | "male" | "female" | "other">("");
   const [dateOfBirth, setDateOfBirth] = useState("");
-  const [joinDate, setJoinDate] = useState(new Date().toISOString().slice(0, 10));
+  const [joinDate, setJoinDate] = useState(toLocalISODate());
   const [phone, setPhone] = useState("");
   const [maritalStatus, setMaritalStatus] = useState<"" | "single" | "married">("");
   const [emergencyMobile, setEmergencyMobile] = useState("");
@@ -1498,7 +1499,7 @@ export function HrStaffPanel() {
     return lookup;
   }, [designations]);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayStr = useMemo(() => toLocalISODate(), []);
 
   useEffect(() => {
     if (ifscLookupTimeoutRef.current) {
@@ -1619,7 +1620,7 @@ export function HrStaffPanel() {
     if (date.getMonth() !== month) {
       date.setDate(0);
     }
-    return date.toISOString().slice(0, 10);
+    return toLocalISODate(date);
   };
 
   const salaryNetPreview = useMemo(() => {
@@ -1916,7 +1917,7 @@ export function HrStaffPanel() {
     setEmail("");
     setGender("");
     setDateOfBirth("");
-    setJoinDate(new Date().toISOString().slice(0, 10));
+    setJoinDate(toLocalISODate());
     setPhone("");
     setMaritalStatus("");
     setEmergencyMobile("");
@@ -2448,7 +2449,7 @@ export function HrStaffPanel() {
         setEmail(row.email || "");
         setGender((row.gender || "") as "" | "male" | "female" | "other");
         setDateOfBirth(row.date_of_birth || "");
-        setJoinDate(row.join_date || new Date().toISOString().slice(0, 10));
+        setJoinDate(row.join_date || toLocalISODate());
         setPhone(row.phone || "");
         setMaritalStatus((row.marital_status || "") as "" | "single" | "married");
         setEmergencyMobile(row.emergency_mobile || "");
@@ -4948,7 +4949,7 @@ export function HrStaffAttendancePanel() {
   const [toast, setToast] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [attendanceDate, setAttendanceDate] = useState(toLocalISODate());
   const [attendanceDateError, setAttendanceDateError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "P" | "A" | "L" | "F" | "H">("all");
@@ -4960,7 +4961,7 @@ export function HrStaffAttendancePanel() {
 
   const PAGE_SIZE = 25;
   const MAX_NOTE_LENGTH = 200;
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => toLocalISODate(), []);
 
   const statusLabel: Record<string, string> = {
     P: "Present",
@@ -5312,7 +5313,7 @@ export function HrLeaveRequestsPanel() {
   const [currentUser, setCurrentUser] = useState<MePayload | null>(null);
   const [applyOnBehalf, setApplyOnBehalf] = useState(false);
 
-  const [applyDate] = useState(new Date().toISOString().slice(0, 10));
+  const [applyDate] = useState(toLocalISODate());
   const [staffId, setStaffId] = useState("");
   const [leaveTypeId, setLeaveTypeId] = useState("");
   const [fromDate, setFromDate] = useState("");
@@ -5746,7 +5747,7 @@ export function HrLeaveRequestsPanel() {
                     type="date" 
                     value={fromDate}
                     onChange={(e) => { setFromDate(e.target.value); clearFieldError("fromDate"); }}
-                    min={new Date().toISOString().slice(0, 10)}
+                    min={toLocalISODate()}
                     style={{ ...fieldStyle(), borderColor: fieldErrors.fromDate ? "#dc2626" : "var(--line)" }}
                   />
                   {fieldErrors.fromDate && <span style={{ color: "#dc2626", fontSize: 12 }}>{fieldErrors.fromDate}</span>}
@@ -5759,7 +5760,7 @@ export function HrLeaveRequestsPanel() {
                     type="date"
                     value={toDate}
                     onChange={(e) => { setToDate(e.target.value); clearFieldError("toDate"); }}
-                    min={fromDate || new Date().toISOString().slice(0, 10)}
+                    min={fromDate || toLocalISODate()}
                     style={{ ...fieldStyle(), borderColor: fieldErrors.toDate ? "#dc2626" : "var(--line)" }}
                   />
                   {fieldErrors.toDate && <span style={{ color: "#dc2626", fontSize: 12 }}>{fieldErrors.toDate}</span>}
@@ -5976,7 +5977,7 @@ export function HrPayrollPanel() {
   // everything else about the header comes from Settings > Document
   // Branding, the one central source every print/PDF feature uses.
   const [payslipSignatureUrl, setPayslipSignatureUrl] = useState("");
-  const { headerImageDataUrl: payslipHeaderImage, declarationText: payslipDeclaration } = useDocumentBranding(
+  const { headerImageDataUrl: payslipHeaderImage, declarationText: payslipDeclaration, branding: payslipBranding } = useDocumentBranding(
     "payslip",
     "This payslip is a computer-generated document and does not require a physical signature."
   );
@@ -6573,22 +6574,9 @@ export function HrPayrollPanel() {
 
     // School header — Settings > Document Branding, the one central source
     // every print/PDF feature in the app uses.
-    if (payslipHeaderImage) {
-      try {
-        const { width: natW, height: natH } = await getImageNaturalSize(payslipHeaderImage);
-        const headerH = Math.min(22, 182 * (natH / natW));
-        doc.addImage(payslipHeaderImage, "PNG", 14, y, 182, headerH);
-        y += headerH + 6;
-      } catch {
-        doc.setFontSize(16);
-        doc.text(payslipSchoolName || "Payroll Payslip", 14, y + 6);
-        y += 13;
-      }
-    } else {
-      doc.setFontSize(16);
-      doc.text(payslipSchoolName || "Payroll Payslip", 14, y + 6);
-      y += 13;
-    }
+    y = (await drawPdfHeader(doc, payslipBranding, { x: 14, y, width: 182, maxHeight: 46 })) + 9;
+    doc.setTextColor(17, 24, 39);
+    doc.setFont("helvetica", "normal");
 
     doc.setFontSize(14);
     doc.text("Payroll Payslip", 14, y);
@@ -6679,15 +6667,12 @@ export function HrPayrollPanel() {
     .net { font-weight: 700; background: #eef2ff; }
     .footer { margin-top: 22px; display: flex; justify-content: space-between; font-size: 12px; color: #6b7280; }
     .declaration { margin-top: 18px; font-size: 11.5px; color: #6b7280; line-height: 1.6; padding: 10px 12px; background: #f9fafb; border-radius: 6px; }
-    .header-img { display: block; max-width: 100%; max-height: 90px; object-fit: contain; object-position: left center; margin-bottom: 14px; }
     @media print { body { margin: 10mm; } }
   </style>
 </head>
 <body>
   <div class="card">
-    ${payslipHeaderImage
-      ? `<img src="${payslipHeaderImage}" alt="School header" class="header-img" />`
-      : `<p class="title">${payslipSchoolName || "Payroll Payslip"}</p>`}
+    ${headerHtml(payslipBranding)}
     <div class="header">
       <p class="sub" style="margin:0;">Month ${row.payroll_month} / ${row.payroll_year}</p>
       <div class="item"><span class="label">Status:</span><strong style="text-transform: capitalize;">${row.status}</strong></div>
@@ -6733,11 +6718,7 @@ export function HrPayrollPanel() {
 </body>
 </html>`;
 
-    printWindow.document.open();
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
+    openPrintWindow(html, printWindow);
   };
 
   return (

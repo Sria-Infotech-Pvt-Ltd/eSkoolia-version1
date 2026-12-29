@@ -20,3 +20,22 @@ def dispatch_broadcast_task(broadcast_id: int) -> None:
         dispatch_broadcast(broadcast_id)
     except Exception:
         logger.exception("Broadcast %s failed to dispatch", broadcast_id)
+
+
+@shared_task(name="communication.send_broadcast_sms")
+def send_broadcast_sms_task(broadcast_id: int, user_ids: list[int]) -> None:
+    from .broadcast import send_broadcast_sms
+
+    send_broadcast_sms(broadcast_id, user_ids)
+
+
+@shared_task(name="communication.send_due_broadcasts")
+def send_due_broadcasts() -> None:
+    """Every minute: a scheduled message still goes out if its own queue entry was lost in a restart."""
+    from django.utils import timezone
+
+    from .models import BroadcastMessage
+
+    due = BroadcastMessage.objects.filter(status=BroadcastMessage.STATUS_SCHEDULED, scheduled_at__lte=timezone.now())
+    for broadcast_id in due.values_list("pk", flat=True):
+        dispatch_broadcast_task(broadcast_id)

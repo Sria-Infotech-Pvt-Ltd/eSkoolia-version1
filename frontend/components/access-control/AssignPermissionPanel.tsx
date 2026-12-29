@@ -22,14 +22,14 @@ interface PermissionNode { id: number; code: string; name: string; selected: boo
 interface ModuleNode { module: string; module_name: string; permissions: PermissionNode[]; }
 interface PermissionTreeResponse { role: { id: number; name: string } | null; modules: ModuleNode[]; }
 type PermAction = "view" | "add" | "edit" | "delete";
-interface SubFeatureRow { key: string; label: string; view?: PermissionNode; add?: PermissionNode; edit?: PermissionNode; delete?: PermissionNode; }
+interface SubFeatureRow { key: string; label: string; view?: PermissionNode; add?: PermissionNode; edit?: PermissionNode; delete?: PermissionNode; others: PermissionNode[]; }
 type OperationLevel = "none" | "view" | "create_edit" | "full";
 interface AssignPermissionPanelProps { roleId: number | string | null | undefined; onBack: () => void; }
 interface RoleItem { id: number; name: string; description?: string; is_active?: boolean; is_system?: boolean; }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-const RISKY_MODULES = new Set(["fees", "accounts", "finance", "payroll", "hr", "salary", "admin_section", "access_control"]);
+const RISKY_MODULES = new Set(["fees", "accounts", "finance", "payroll", "hr", "human_resource", "salary", "admin_section", "access_control"]);
 const LEVEL_LABELS: Record<OperationLevel, string> = { none: "", view: "View Only", create_edit: "Create & Edit", full: "Full Control" };
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -68,21 +68,29 @@ function prettySubFeatureName(featureKey: string): string {
   return featureKey.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// Actions that remove things or decide for others: only "Full Control" includes them.
+const FULL_ONLY_ACTIONS = new Set(["manage", "withdraw", "waive", "waive_fine", "resolve", "review", "import", "export"]);
+
 // Real format: module.feature.action (last part = action, middle = feature label)
 function groupPermsBySubFeature(permissions: PermissionNode[]): SubFeatureRow[] {
   const groups = new Map<string, Partial<Record<PermAction, PermissionNode>>>();
+  const others = new Map<string, PermissionNode[]>();
 
   for (const perm of permissions) {
     const rawAction = getActionFromCode(perm.code);
     const featureKey = getFeatureKey(perm.code);
 
-    let action: PermAction;
+    let action: PermAction | null = null;
     if (rawAction === "add" || rawAction === "create") action = "add";
     else if (rawAction === "edit" || rawAction === "change" || rawAction === "update") action = "edit";
     else if (rawAction === "delete" || rawAction === "remove" || rawAction === "destroy") action = "delete";
-    else action = "view"; // "view", "manage", "read", etc.
+    else if (rawAction === "view" || rawAction === "read") action = "view";
 
     if (!groups.has(featureKey)) groups.set(featureKey, {});
+    if (!action) {
+      others.set(featureKey, [...(others.get(featureKey) ?? []), perm]);
+      continue;
+    }
     const entry = groups.get(featureKey);
     if (entry) entry[action] = perm;
   }
@@ -94,6 +102,7 @@ function groupPermsBySubFeature(permissions: PermissionNode[]): SubFeatureRow[] 
     add: acts.add,
     edit: acts.edit,
     delete: acts.delete,
+    others: others.get(key) ?? [],
   }));
 }
 
@@ -101,7 +110,7 @@ function inferOperationLevel(permissions: PermissionNode[], ids: Set<number>): O
   const selected = permissions.filter((p) => ids.has(p.id));
   if (selected.length === 0) return "none";
   if (selected.some((p) => getActionFromCode(p.code) === "delete")) return "full";
-  if (selected.some((p) => { const a = getActionFromCode(p.code); return a === "add" || a === "create" || a === "edit" || a === "change" || a === "update"; })) return "create_edit";
+  if (selected.some((p) => { const a = getActionFromCode(p.code); return a !== "view" && a !== "read"; })) return "create_edit";
   return "view";
 }
 
@@ -117,11 +126,13 @@ function applyOperationLevel(mod: ModuleNode, level: OperationLevel, prevIds: Se
       if (row.view) next.add(row.view.id);
       if (row.add)  next.add(row.add.id);
       if (row.edit) next.add(row.edit.id);
+      for (const p of row.others) if (!FULL_ONLY_ACTIONS.has(getActionFromCode(p.code))) next.add(p.id);
     } else {
       if (row.view) next.add(row.view.id);
       if (row.add)  next.add(row.add.id);
       if (row.edit) next.add(row.edit.id);
       if (includeDelete && row.delete) next.add(row.delete.id);
+      for (const p of row.others) next.add(p.id);
     }
   }
   return next;
@@ -347,6 +358,7 @@ function ModuleConfigPanel({ mod, operationLevel, selectedIds, onOperationChange
                 <th style={thStyle}>Add</th>
                 <th style={thStyle}>Edit</th>
                 <th style={{ ...thStyle, color: "#dc2626" }}>Delete</th>
+                <th style={{ ...thStyle, textAlign: "left" }}>Other actions</th>
               </tr>
             </thead>
             <tbody>
@@ -374,10 +386,19 @@ function ModuleConfigPanel({ mod, operationLevel, selectedIds, onOperationChange
                       </td>
                     );
                   })}
+                  <td style={{ ...tdStyle, textAlign: "left" }}>
+                    {row.others.length === 0 && <span style={{ color: "#E8E8EE" }}>—</span>}
+                    {row.others.map((perm) => (
+                      <label key={perm.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, marginRight: 12, fontSize: "12px", color: "#5B5E72", cursor: "pointer" }}>
+                        <input type="checkbox" checked={selectedIds.has(perm.id)} onChange={() => onPermissionToggle(perm.id, mod)} />
+                        {prettySubFeatureName(getActionFromCode(perm.code))}
+                      </label>
+                    ))}
+                  </td>
                 </tr>
               ))}
               {subFeatures.length === 0 && (
-                <tr><td colSpan={5} style={{ padding: "20px", textAlign: "center", color: "#9A9DB0", fontSize: "13px" }}>No sub-features found.</td></tr>
+                <tr><td colSpan={6} style={{ padding: "20px", textAlign: "center", color: "#9A9DB0", fontSize: "13px" }}>No sub-features found.</td></tr>
               )}
             </tbody>
           </table>
@@ -503,6 +524,7 @@ function ReviewModal({ modules, enabledModules, operationLevels, selectedIds, on
             const subFeatures = groupPermsBySubFeature(mod.permissions);
             const grantedRows = subFeatures.filter((row) =>
               (["view", "add", "edit", "delete"] as PermAction[]).some((a) => row[a] && selectedIds.has(row[a]!.id))
+                || row.others.some((p) => selectedIds.has(p.id))
             );
             return (
               <div key={mod.module} style={{ marginBottom: "18px", paddingBottom: "16px", borderBottom: "1px solid #F5F5FB" }}>
@@ -518,7 +540,8 @@ function ReviewModal({ modules, enabledModules, operationLevels, selectedIds, on
                         {grantedRows.map((row) => {
                           const acts = (["view", "add", "edit", "delete"] as PermAction[])
                             .filter((a) => row[a] && selectedIds.has(row[a]!.id))
-                            .map((a) => a.charAt(0).toUpperCase() + a.slice(1));
+                            .map((a) => a.charAt(0).toUpperCase() + a.slice(1))
+                            .concat(row.others.filter((p) => selectedIds.has(p.id)).map((p) => prettySubFeatureName(getActionFromCode(p.code))));
                           return (
                             <tr key={row.key} style={{ borderBottom: "1px solid #F5F5FB" }}>
                               <td style={{ padding: "4px 6px", color: "#5B5E72", fontWeight: 500, width: "55%" }}>{row.label}</td>

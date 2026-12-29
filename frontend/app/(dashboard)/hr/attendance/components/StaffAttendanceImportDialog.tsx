@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import React, { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequestWithRefresh } from '@/lib/api-auth';
 import { getAccessToken } from '@/lib/auth';
@@ -26,7 +27,7 @@ function listData<T>(value: T[] | { results?: T[] } | null | undefined): T[] {
 }
 
 function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
+  return toLocalISODate();
 }
 
 function formatFileSize(bytes: number) {

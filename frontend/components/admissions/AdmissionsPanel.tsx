@@ -1,9 +1,12 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { ExportButton } from "@/components/common/ExportButton";
+import { fetchAllRows } from "@/lib/csv";
 import { validateMeaningfulText } from "@/lib/meaningfulText";
 import { DateConfirmDialog } from "@/components/common/DateConfirmDialog";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
@@ -101,7 +104,7 @@ type DateConfirmState = {
 } | null;
 
 const initialForm = (): InquiryForm => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toLocalISODate();
   return {
     full_name: "",
     phone: "",
@@ -294,16 +297,16 @@ export function AdmissionsPanel() {
 
   const lastPincodeLookupRef = useRef("");
 
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => toLocalISODate(), []);
   const sixtyDaysAgo = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - 60);
-    return d.toISOString().slice(0, 10);
+    return toLocalISODate(d);
   }, []);
   const fortyFiveDaysAhead = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() + 45);
-    return d.toISOString().slice(0, 10);
+    return toLocalISODate(d);
   }, []);
 
   const askDateConfirmation = (title: string, message: string) =>
@@ -385,8 +388,8 @@ export function AdmissionsPanel() {
     if (statusFilter) params.set("status", statusFilter);
 
     const query = params.toString();
-    const data = await apiRequestWithRefresh<ApiList<Inquiry>>(`/api/v1/admissions/inquiries/${query ? `?${query}` : ""}`);
-    setItems(listData(data));
+    // Every page: this list is sorted, grouped and counted here, so a first page alone would hide the older ones.
+    setItems(await fetchAllRows<Inquiry>(`/api/v1/admissions/inquiries/${query ? `?${query}` : ""}`));
   };
 
   const loadAll = async () => {
@@ -1299,6 +1302,15 @@ export function AdmissionsPanel() {
             <div className="white-box" style={{ ...boxStyle(), maxWidth: "100%" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
                 <h3 style={{ margin: 0 }}>Query List</h3>
+                <span style={{ marginLeft: "auto" }}>
+                  <ExportButton name="admission-enquiries" load={() => items} columns={[
+                    { header: "Query date", value: (r) => r.query_date }, { header: "Parent", value: (r) => r.full_name }, { header: "Phone", value: (r) => r.phone },
+                    { header: "Email", value: (r) => r.email }, { header: "Child", value: (r) => r.child_name }, { header: "Class", value: (r) => r.class_name_resolved },
+                    { header: "Status", value: (r) => r.status }, { header: "Source", value: (r) => r.source_name }, { header: "Assigned", value: (r) => r.assigned },
+                    { header: "Last follow up", value: (r) => r.follow_up_date }, { header: "Next follow up", value: (r) => r.next_follow_up_date },
+                    { header: "Address", value: (r) => r.address }, { header: "Details", value: (r) => r.description }, { header: "Note", value: (r) => r.note },
+                  ]} />
+                </span>
                 {items.length > 0 && (
                   <button
                     type="button"

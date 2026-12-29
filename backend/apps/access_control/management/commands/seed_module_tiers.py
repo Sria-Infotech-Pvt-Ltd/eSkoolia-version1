@@ -31,6 +31,13 @@ MANAGE_PATTERNS = [
 
 def classify(code: str) -> str:
     low = code.lower()
+    action = low.rsplit(".", 1)[-1]
+    if action in ("view", "read"):
+        return AccessTier.VIEW
+    if action in ("add", "create", "edit", "update", "write"):
+        return AccessTier.OPERATE
+    if action == "delete":
+        return AccessTier.MANAGE
     if any(re.search(p, low) for p in VIEW_PATTERNS):
         return AccessTier.VIEW
     if any(re.search(p, low) for p in OPERATE_PATTERNS):

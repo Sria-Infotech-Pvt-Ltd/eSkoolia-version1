@@ -14,6 +14,7 @@
  *        /api/v1/teacher/attendance/store/    (save)
  */
 
+import { AbsenceReports } from "@/components/attendance/AbsenceReports";
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Users, CalendarOff } from 'lucide-react';
@@ -622,6 +623,8 @@ export default function TeacherAttendancePage() {
           </span>
         </div>
       )}
+
+      <AbsenceReports url="/api/v1/teacher/absences/" />
 
       {/* ── KPI Cards ────────────────────────────────────────────────────────── */}
       <AttendanceKPIs data={kpiData} selectedDate={selectedDate} today={today} />

@@ -1,7 +1,9 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { declarationHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
 
 type Paginated<T> = { count?: number; next?: string | null; previous?: string | null; results?: T[] };
 type ApiList<T> = T[] | Paginated<T>;
@@ -107,7 +109,7 @@ function mm(value: string | number | null | undefined, fallback: number) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-function replacePlaceholders(body: string, recipient: Recipient) {
+function replacePlaceholders(body: string, recipient: Recipient, schoolName: string) {
   const values: Record<string, string> = {
     student_name: recipient.label,
     name: recipient.label,
@@ -116,13 +118,13 @@ function replacePlaceholders(body: string, recipient: Recipient) {
     roll_no: recipient.roll_no || "",
     class_name: recipient.className || "",
     section_name: recipient.sectionName || "",
-    school_name: (recipient as Recipient & { school_name?: string }).school_name || "",
+    school_name: schoolName,
     course_name: (recipient as Recipient & { course_name?: string }).course_name || "",
     course_program_name: (recipient as Recipient & { course_program_name?: string }).course_program_name || "",
     gender: recipient.gender || "",
     date_of_birth: recipient.dateOfBirth || "",
-    date: new Date().toISOString().slice(0, 10),
-    today: new Date().toISOString().slice(0, 10),
+    date: toLocalISODate(),
+    today: toLocalISODate(),
   };
 
   // Remove markdown emphasis markers users often paste from docs.
@@ -321,7 +323,7 @@ export function GenerateCertificatePanel() {
     setSelectedIds((prev) => prev.filter((item) => item !== id));
   };
 
-  const printCertificates = () => {
+  const printCertificates = async () => {
     if (!roleId) {
       setRoleError(true);
       setError("Select a role first.");
@@ -339,6 +341,16 @@ export function GenerateCertificatePanel() {
       return;
     }
 
+    const popup = window.open("", "_blank", "width=1200,height=850");
+    if (!popup) {
+      setError("Popup blocked. Allow popups to print certificates.");
+      return;
+    }
+    const branding = await loadPrintBranding();
+    // A template with its own artwork already carries the school's letterhead.
+    const header = selectedTemplate.background_url ? "" : headerHtml(branding, "30mm");
+    const isTransfer = /transfer|leaving|\btc\b/i.test(selectedTemplate.title);
+
     const widthMm = mm(selectedTemplate.background_width, 165);
     const heightMm = mm(selectedTemplate.background_height, 144);
     const pt = mm(selectedTemplate.padding_top, 5);
@@ -348,19 +360,21 @@ export function GenerateCertificatePanel() {
 
     const pages = targets
       .map((recipient) => {
-        const bodyText = replacePlaceholders(selectedTemplate.body || "", recipient);
+        const bodyText = replacePlaceholders(selectedTemplate.body || "", recipient, branding.school.name);
         const bgUrl = escapeHtml(selectedTemplate.background_url || "");
         const classLabel = escapeHtml(recipient.className || "-");
         const sectionLabel = escapeHtml(recipient.sectionName || "-");
-        const dateLabel = escapeHtml(new Date().toISOString().slice(0, 10));
+        const dateLabel = escapeHtml(toLocalISODate());
         const contentHtml = escapeHtml(bodyText).replace(/\n/g, "<br />");
         return `
           <article class="certificate">
             ${bgUrl ? `<img class="bg" src="${bgUrl}" alt="" />` : ""}
             <div class="certificate-inner">
+              ${header}
               <div class="content-main">
                 <div class="content-body">${contentHtml}</div>
               </div>
+              ${isTransfer ? declarationHtml(branding, "transfer_certificate", { studentName: recipient.label }) : ""}
               <div class="content-footer">
                 <div><strong>Class/Section:</strong> ${classLabel} ${sectionLabel !== "-" ? `(${sectionLabel})` : ""}</div>
                 <div><strong>Date:</strong> ${dateLabel}</div>
@@ -465,26 +479,11 @@ export function GenerateCertificatePanel() {
       </head>
       <body>
         <div class="sheet">${pages}</div>
-        <script>
-          window.onload = function() {
-            setTimeout(function() {
-              window.print();
-            }, 500);
-          };
-        </script>
       </body>
       </html>
     `;
 
-    const popup = window.open("", "_blank", "width=1200,height=850");
-    if (!popup) {
-      setError("Popup blocked. Allow popups to print certificates.");
-      return;
-    }
-
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
+    openPrintWindow(html, popup);
 
     setError("");
     setSuccess("Print view opened for selected certificates.");

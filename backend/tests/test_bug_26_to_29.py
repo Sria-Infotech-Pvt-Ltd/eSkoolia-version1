@@ -177,8 +177,10 @@ def test_counts_and_list_are_limited_to_own_school(full_admin, school, other_sch
 def test_student_tab_counts_the_same_people_as_the_list(full_admin, school, other_school):
     role = Role.objects.create(school=school, name="Student", portal_type="student")
     for owner, number in [(school, "A1"), (school, "A2"), (other_school, "B1")]:
-        Student.objects.create(school=owner, admission_no=number, first_name=number, date_of_birth="2015-01-01", gender="male")
-    assert tab_count(full_admin, role) == 2
+        login = User.objects.create_user(username=number, password="x", school=owner)
+        Student.objects.create(school=owner, admission_no=number, first_name=number, date_of_birth="2015-01-01", gender="male", user=login)
+    Student.objects.create(school=school, admission_no="A3", first_name="NoLogin", date_of_birth="2015-01-01", gender="male")
+    assert tab_count(full_admin, role) == 2  # only students who have a login
     assert full_admin.get(f"{LOGIN}users/?role=student").json()["counts"]["total"] == 2
 
 

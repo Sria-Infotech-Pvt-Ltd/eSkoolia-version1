@@ -1,7 +1,9 @@
+from django.db.models import Q
 from rest_framework import permissions, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from django.contrib.auth import get_user_model
@@ -11,7 +13,9 @@ from django.conf import settings
 import hashlib
 import logging
 import secrets
-from .serializers import LoginTokenObtainPairSerializer
+from .models import UserLoginLog
+from .passwords import check_new_password
+from .serializers import LoginTokenObtainPairSerializer, SessionRefreshSerializer, UserSerializer
 
 
 class HealthView(APIView):
@@ -38,14 +42,11 @@ class LoginView(TokenObtainPairView):
             return Response({"detail": "Too many attempts. Please try again in 15 minutes."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         try:
-            response = super().post(request, *args, **kwargs)
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            response = Response(serializer.validated_data, status=status.HTTP_200_OK)
             try:
-                # On success, we can pull the resolved user from the serializer context.
-                serializer = self.get_serializer(data=request.data)
-                serializer.is_valid(raise_exception=False)
                 user = getattr(serializer, "authenticated_user", None)
-                
-                from .models import UserLoginLog
                 UserLoginLog.objects.create(
                     user=user,
                     school_id=getattr(user, "school_id", None) if user else None,
@@ -55,8 +56,7 @@ class LoginView(TokenObtainPairView):
                     ip_address=ip_address,
                     user_agent=user_agent
                 )
-            except Exception as e:
-                import logging
+            except Exception:
                 logging.getLogger(__name__).exception("Failed to log successful login")
             return response
         except Exception as e:
@@ -66,7 +66,6 @@ class LoginView(TokenObtainPairView):
             except ValueError:
                 pass
             try:
-                from .models import UserLoginLog
                 UserLoginLog.objects.create(
                     user=None,
                     school_id=None,
@@ -82,7 +81,7 @@ class LoginView(TokenObtainPairView):
             raise e
 
 class RefreshView(TokenRefreshView):
-    pass
+    serializer_class = SessionRefreshSerializer
 
 
 class LogoutView(APIView):
@@ -205,17 +204,64 @@ class ChangePasswordView(APIView):
             return Response({"detail": "old_password is required."}, status=status.HTTP_400_BAD_REQUEST)
         if not new_password:
             return Response({"detail": "new_password is required."}, status=status.HTTP_400_BAD_REQUEST)
-        if len(new_password) < 6:
-            return Response({"detail": "Password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
         if not user.check_password(old_password):
             return Response({"detail": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
         if old_password == new_password:
             return Response({"detail": "New password must be different from the current password."}, status=status.HTTP_400_BAD_REQUEST)
 
+        check_new_password(new_password, user)
+
         user.set_password(new_password)
         user.must_change_password = False
         user.save(update_fields=["password", "must_change_password"])
-        return Response({"ok": True, "message": "Password changed successfully."}, status=status.HTTP_200_OK)
+        # Every other session ends with the old password; this one goes on with these.
+        refresh = LoginTokenObtainPairSerializer.get_token(user)
+        return Response(
+            {"ok": True, "message": "Password changed successfully.", "refresh": str(refresh), "access": str(refresh.access_token)},
+            status=status.HTTP_200_OK,
+        )
+
+
+class MyAccountView(APIView):
+    """The signed-in person's own login: who it belongs to, how it is reached and when it was used."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _kept_by(self, user):
+        """Whose record holds this person's email and phone. "" when only the login has them."""
+        for relation, record in (("staff_profile", "staff"), ("guardian_profile", "parent"), ("student_profile", "student")):
+            if hasattr(user, relation):
+                return record
+        return ""
+
+    def get(self, request):
+        user = request.user
+        mine = Q(user=user) | Q(user__isnull=True, status="FAILED", attempted_username__iexact=user.username)
+        if user.email:
+            mine |= Q(user__isnull=True, status="FAILED", attempted_username__iexact=user.email)
+        return Response({
+            "username": user.username,
+            "name": user.get_full_name() or user.username,
+            "email": user.email,
+            "phone": user.phone,
+            "school": user.school.name if user.school else "",
+            "roles": list(user.user_roles.filter(role__is_active=True).values_list("role__name", flat=True)) or (["School admin"] if user.is_school_admin else []),
+            "kept_by": self._kept_by(user),
+            "sign_ins": list(UserLoginLog.objects.filter(mine).values("status", "created_at", "ip_address", "user_agent")[:10]),
+        })
+
+    def patch(self, request):
+        user = request.user
+        if self._kept_by(user):
+            raise ValidationError({"detail": "Your email and phone are kept in your school record. Ask the school office to change them."})
+        if not user.check_password(request.data.get("current_password") or ""):
+            raise ValidationError({"detail": "Current password is incorrect."})
+        changes = {name: (request.data.get(name) or "").strip() for name in ("email", "phone") if name in request.data}
+        serializer = UserSerializer(user, data=changes, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return self.get(request)
 
 
 User = get_user_model()
@@ -273,7 +319,8 @@ class ForgotPasswordView(APIView):
         otp = str(secrets.randbelow(900000) + 100000)
         cache.set(_OTP_KEY.format(email=email), otp, timeout=_OTP_TTL)
 
-        from_email = settings.EMAIL_HOST_USER or settings.DEFAULT_FROM_EMAIL
+        from apps.communication.school_mail import smtp_for
+
         subject = "eSkoolia – Your Password Reset Code"
         message = (
             f"Hello {user.get_full_name() or user.username},\n\n"
@@ -284,7 +331,8 @@ class ForgotPasswordView(APIView):
             f"– The eSkoolia Team"
         )
         try:
-            send_mail(subject, message, from_email, [user.email], fail_silently=False)
+            connection, sender, _ = smtp_for(user.school)  # the school's own mailbox when it has one
+            send_mail(subject, message, sender, [user.email], fail_silently=False, connection=connection)
         except Exception:
             # Same reply as for an unknown address; the cause is in the server log.
             logging.getLogger(__name__).exception("Password reset email failed for user %s", user.pk)
@@ -336,9 +384,6 @@ class ResetPasswordView(APIView):
                 {"detail": "email, code, and new_password are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if len(new_password) < 6:
-            return Response({"detail": "Password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
-
         if not _code_is_valid(email, code):
             return Response(
                 {"detail": "Invalid or expired code. Please request a new one."},
@@ -354,6 +399,7 @@ class ResetPasswordView(APIView):
                 {"detail": "New password must be different from your current password."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        check_new_password(new_password, user)
 
         user.set_password(new_password)
         user.must_change_password = False

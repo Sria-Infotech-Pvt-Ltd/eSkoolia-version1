@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -1616,7 +1617,7 @@ export default function SuperAdminSchoolsPage() {
                 </div>
               </Fld>
               <Fld label="Affiliation valid till">
-                <input type="date" className={inputCls} defaultValue="2030-03-31" min={new Date().toISOString().slice(0, 10)} title="Affiliation valid till" />
+                <input type="date" className={inputCls} defaultValue="2030-03-31" min={toLocalISODate()} title="Affiliation valid till" />
               </Fld>
             </div>
           </div>
@@ -1926,7 +1927,7 @@ export default function SuperAdminSchoolsPage() {
               <Fld label="Go-live date" error={fieldErrors.go_live_date}>
                 <input type="date" className={`${inputCls}${fieldErrors.go_live_date ? ' !border-[var(--danger)]' : ''}`}
                   title="Go-live date"
-                  min={editSchool ? undefined : new Date().toISOString().slice(0, 10)}
+                  min={editSchool ? undefined : toLocalISODate()}
                   value={editFields.go_live_date}
                   data-field-error={fieldErrors.go_live_date ? 'true' : undefined}
                   onChange={e => { setEditFields(f => ({ ...f, go_live_date: e.target.value })); if (fieldErrors.go_live_date) setFieldErrors(p => ({ ...p, go_live_date: '' })); }} />

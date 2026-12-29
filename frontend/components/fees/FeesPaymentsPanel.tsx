@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { feesApi, listData, StudentRow, FeesSummary } from "@/lib/fees-api";
+import { feesApi, listData, FeesSummary } from "@/lib/fees-api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type FeedStatus = string;
@@ -69,7 +69,6 @@ export default function FeesPaymentsPanel() {
   const [kpiData, setKpiData] = useState<FeesSummary | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [auditTrail, setAuditTrail] = useState<AuditItem[]>([]);
-  const [students, setStudents] = useState<Record<number, StudentRow>>({});
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [toast, setToast] = useState("");
   const feedRef = useRef<HTMLDivElement>(null);
@@ -88,23 +87,18 @@ export default function FeesPaymentsPanel() {
         setAuditTrail(data.audit_trail || []);
       }
     }).catch(console.error);
-
-    feesApi.listStudents().then(res => {
-      const studList = listData(res);
-      const studMap: Record<number, StudentRow> = {};
-      studList.forEach(s => { studMap[s.id] = s; });
-      setStudents(studMap);
-    }).catch(console.error);
   }, []);
 
   const fetchFeed = useCallback(() => {
-    feesApi.listPayments().then(res => {
+    feesApi.listPayments({ page_size: 50 }).then(res => {
       const payments = listData(res);
       const newFeed: FeedItem[] = payments.map(p => {
-        const student = students[p.student];
-        const name = student ? `${student.first_name || ""} ${student.last_name || ""}`.trim() : `Student #${p.student}`;
-        const initials = student && student.first_name ? student.first_name.charAt(0) + (student.last_name ? student.last_name.charAt(0) : "") : "?";
-        const time = new Date(p.paid_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+        const name = p.student_name;
+        const words = name.split(/\s+/).filter(Boolean);
+        const initials = words.length ? words[0].charAt(0) + (words.length > 1 ? words[words.length - 1].charAt(0) : "") : "?";
+        const paid = new Date(p.paid_at);
+        const clock = paid.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+        const time = paid.toDateString() === new Date().toDateString() ? clock : `${paid.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}, ${clock}`;
 
         return {
           id: p.id.toString(),
@@ -120,7 +114,7 @@ export default function FeesPaymentsPanel() {
       });
       setFeed(newFeed);
     }).catch(console.error);
-  }, [students]);
+  }, []);
 
   useEffect(() => {
     fetchFeed();
@@ -326,14 +320,6 @@ export default function FeesPaymentsPanel() {
                 Immutable finance events for payment, assignment, concession, and rollover changes.
               </div>
             </div>
-            <button style={{
-              height: 30, padding: "0 14px", flexShrink: 0,
-              background: "var(--bg-1, #f8f8fb)", color: "var(--ink-1, #181B2A)",
-              border: "1px solid var(--bd, #E8E8EE)", borderRadius: 6,
-              fontSize: 12.5, fontWeight: 500, cursor: "pointer",
-            }}>
-              Today
-            </button>
           </div>
           <div>
             {auditTrail.map((item, i) => (

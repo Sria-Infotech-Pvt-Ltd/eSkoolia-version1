@@ -16,7 +16,7 @@ from django.db.models import Q
 from django.http import Http404, HttpResponseForbidden
 from django.views.static import serve as _django_serve
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 
 def _authenticate(request):
@@ -56,6 +56,10 @@ def _school_owns_path(user, rel_path: str) -> bool:
                 or StaffDocument.objects.filter(file_path=rel_path, staff__school_id=school_id).exists()
                 and not StaffDocument.objects.filter(file_path=rel_path).exclude(staff__school_id=school_id).exists()
                 and not StaffOnboardDocument.objects.filter(file=rel_path).exists())
+
+    if rel_path.startswith("staff_doc_requests/"):
+        from apps.hr.models import StaffDocumentRequest
+        return StaffDocumentRequest.objects.filter(file=rel_path, school_id=school_id).exists()
 
     if rel_path.startswith("staff/photos/"):
         from apps.hr.models import Staff
@@ -137,6 +141,12 @@ def _may_open(user, rel_path: str) -> bool:
         from apps.hr.models import StaffDocument
         return user.has_permission_code("human_resource.staff.view") or StaffDocument.objects.filter(
             file_path=rel_path, staff__user=user
+        ).exists()
+
+    if rel_path.startswith("staff_doc_requests/"):
+        from apps.hr.models import StaffDocumentRequest
+        return user.has_permission_code("human_resource.staff.view") or StaffDocumentRequest.objects.filter(
+            file=rel_path, staff__user=user
         ).exists()
 
     if rel_path.startswith(("student_documents/", "student_photos/")) and user.resolve_portal_type() in ("parent", "student"):

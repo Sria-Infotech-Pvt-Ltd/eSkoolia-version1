@@ -5,6 +5,8 @@ import { listBookCategories, listBooks } from "@/hooks/useLibraryApi";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePersistentPagination } from "@/hooks/usePersistentPagination";
 import type { AvailabilityStatus, AgeBand, Book, BookCategory, BookListParams, CopyCondition } from "@/types/library";
+import { ExportButton } from "@/components/common/ExportButton";
+import { allPages } from "@/lib/csv";
 import { AccessionWizard } from "./AccessionWizard";
 import { BulkImportModal } from "./BulkImportModal";
 import { CategoriesModal } from "./CategoriesModal";
@@ -155,6 +157,18 @@ export function CataloguePage() {
       actions={
         <>
           {can("library.book_categories.view") ? <Btn onClick={() => setShowCategories(true)}>Manage categories</Btn> : null}
+          <ExportButton<Book>
+            name="library-books"
+            load={() => allPages((p) => listBooks(toListParams({ ...filters, search: debouncedSearch }, p, 100)))}
+            columns={[
+              { header: "Code", value: (b) => b.accession_code }, { header: "Call No", value: (b) => b.call_number }, { header: "Title", value: (b) => b.title },
+              { header: "Edition", value: (b) => b.edition }, { header: "Part", value: (b) => b.part_label }, { header: "Author", value: (b) => b.author },
+              { header: "Category", value: (b) => b.category?.name }, { header: "ISBN", value: (b) => b.isbn }, { header: "Publisher", value: (b) => b.publisher },
+              { header: "Year", value: (b) => b.publication_year }, { header: "Rack", value: (b) => b.rack }, { header: "Cost", value: (b) => b.cost_per_copy },
+              { header: "Copies", value: (b) => b.copies_total }, { header: "Available", value: (b) => b.copies_available }, { header: "Issued", value: (b) => b.copies_issued },
+              { header: "Lost", value: (b) => b.copies_lost }, { header: "Damaged", value: (b) => b.copies_damaged },
+            ]}
+          />
           {can("library.books.import") ? <Btn onClick={() => setShowImport(true)}>Bulk import</Btn> : null}
           <Btn onClick={() => setShowScanner(true)}>Scanner setup</Btn>
           {can("library.books.create") ? (

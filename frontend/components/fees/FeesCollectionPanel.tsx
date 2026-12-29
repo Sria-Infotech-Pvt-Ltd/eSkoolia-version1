@@ -1,7 +1,10 @@
 "use client";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { toLocalISODate } from "@/lib/local-date";
 import { feesApi, listData } from "@/lib/fees-api";
-import { fetchDocumentHeaderImageDataUrl, getImageNaturalSize } from "@/lib/document-branding";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PaginationControls } from "@/components/common/PaginationControls";
+import { declarationHtml, drawPdfHeader, escapeHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Due { id:string; label:string; amount:number; due:string; }
@@ -15,7 +18,7 @@ function fmtDate(d: string): string {
   return `${parseInt(day)} ${months[parseInt(m)-1]} ${y}`;
 }
 interface LateFeeCalc { label:string; dueRule:string; outstanding:number; daysOverdue:number; chargeableDays:number; rawPenalty:number; finalDue:number; }
-interface StudentRecord { id:string; name:string; admNo:string; cls:string; group:string; status:"partial"|"cleared"|"overdue"|"unassigned"; dues:Due[]; ledger:LedgerEntry[]; fullLedger:LedgerEntry[]; ledgerBalance:number; lateFeeCalc?:LateFeeCalc; }
+interface StudentRecord { id:string; name:string; admNo:string; cls:string; group:string; status:"partial"|"cleared"|"overdue"|"due"|"unassigned"; dues:Due[]; ledger:LedgerEntry[]; fullLedger:LedgerEntry[]; ledgerBalance:number; lateFeeCalc?:LateFeeCalc; }
 interface Payment { rcpt:string; student:string; amount:number; method:string; }
 type Tab = "collection" | "ledger" | "payments";
 
@@ -30,7 +33,9 @@ type Tab = "collection" | "ledger" | "payments";
 const AV_COLORS = ["#6D4AFF","#0E7490","#16a34a","#d97706","#dc2626","#7C3AED","#0284c7","#9333ea","#ca8a04","#059669"];
 function avBg(n:string){let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))>>>0;return AV_COLORS[h%AV_COLORS.length];}
 function ini(n:string){const p=n.trim().split(" ");return(p[0][0]+(p[1]?.[0]??"")).toUpperCase();}
-function fmtRs(n:number){return"Rs. "+n.toLocaleString("en-IN");}
+// Whole rupees stay short; paise are always shown in full.
+const inr=(n:number)=>n.toLocaleString("en-IN",{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});
+function fmtRs(n:number){return"Rs. "+inr(n);}
 
 function pBtn(sm=false):React.CSSProperties{return{height:sm?32:38,padding:sm?"0 14px":"0 20px",background:"#6D4AFF",color:"#fff",border:"none",borderRadius:sm?7:9,fontSize:sm?12.5:13,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap",boxShadow:"0 2px 8px rgba(109,74,255,0.20)"};}
 function oBtn(sm=false):React.CSSProperties{return{height:sm?32:38,padding:sm?"0 14px":"0 16px",background:"#fff",color:"#181B2A",border:"1px solid #E8E8EE",borderRadius:sm?7:9,fontSize:sm?12.5:13,fontWeight:500,cursor:"pointer",whiteSpace:"nowrap"};}
@@ -43,6 +48,7 @@ const ST_STYLE:{[k:string]:{bg:string;color:string}}={
   partial:    {bg:"#FEF3C7",color:"#D97706"},
   cleared:    {bg:"#DCFCE7",color:"#15803D"},
   overdue:    {bg:"#FEE2E2",color:"#DC2626"},
+  due:        {bg:"#EDE9FE",color:"#7C3AED"},
   unassigned: {bg:"#F3F4F6",color:"#6B7280"},
 };
 const RC_STYLE:{[k:string]:{bg:string;color:string}}={
@@ -69,6 +75,30 @@ const METHOD_MAP: Record<string, string> = {
   "Cheque": "cheque", "Wallet": "wallet",
 };
 
+// What the cashier must note down for each way of paying (cash and wallet need nothing).
+const REFERENCE_LABEL: Record<string, string> = {
+  "Online": "Transaction / UPI number", "Bank Transfer": "Bank reference (UTR)", "Cheque": "Cheque number",
+};
+const PAYMENT_STATUS: Record<string, string> = {
+  posted: "Settled", pending_clearance: "Pending clearance", pending_reconciliation: "Pending reconciliation",
+  pending_verification: "Pending verification", reversed: "Reversed", bounced: "Bounced",
+};
+const TAKEN_BACK = ["reversed", "bounced"];
+
+/** Rows by the text of one of their fields; the API sends ids as numbers or text. */
+function groupBy(rows: any[], field: string): Map<string, any[]> {
+  const groups = new Map<string, any[]>();
+  rows.forEach((row) => {
+    const key = String(row[field] ?? "");
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  });
+  return groups;
+}
+
+const paise = (n: number) => Math.round(n * 100) / 100;
+
 function parseDateTimeToISO(dateStr: string): string {
   const [datePart, timePart] = dateStr.split(" ");
   const parts = datePart.split("-");
@@ -94,15 +124,12 @@ export default function FeesCollectionPanel() {
   const [groups, setGroups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const posting = useRef(false);
   const [reconList, setReconList] = useState<any[]>([]);
   const [showReconModal, setShowReconModal] = useState(false);
   const [reconForm, setReconForm] = useState({ reference:"", amount:"", method:"bank", date:"", status:"review", match_note:"", notes:"" });
   const [reconSaving, setReconSaving] = useState(false);
-  const [schoolHeader, setSchoolHeader] = useState({ name:"", address:"", email:"", logo_url:"" });
-  // The header IMAGE shown on every generated PDF comes from Settings >
-  // Document Branding (the one central place every print/PDF feature in the
-  // app uses) — schoolHeader above still supplies the plain-text school name
-  // used elsewhere on this page.
+  const [schoolHeader, setSchoolHeader] = useState({ name:"", address:"" });
   const [headerImageDataUrl, setHeaderImageDataUrl] = useState<string | null>(null);
   // Store only the selected student ID; derive the full record reactively from STUDENTS.
   // This ensures the ledger view auto-updates after refreshPaymentData() without any manual setSelected() call.
@@ -111,35 +138,26 @@ export default function FeesCollectionPanel() {
   const fetchDynamicData = async () => {
     setLoading(true);
     // Use allSettled so a 500 on one endpoint doesn't block others from loading
-    const [stRes, asgnRes, payRes, grpRes, reconRes, schoolRes] = await Promise.allSettled([
+    const [stRes, asgnRes, payRes, grpRes, reconRes] = await Promise.allSettled([
       feesApi.listStudents(),
       feesApi.listAssignments(),
       feesApi.listPayments(),
       feesApi.listGroups(),
       feesApi.listReconciliations(),
-      feesApi.getMySchoolInfo(),
     ]);
     if (stRes.status    === "fulfilled") setStudentsData(listData(stRes.value));
     if (asgnRes.status  === "fulfilled") setAssignments(listData(asgnRes.value));
     if (payRes.status   === "fulfilled") setPaymentsList(listData(payRes.value));
     if (grpRes.status   === "fulfilled") setGroups(listData(grpRes.value));
     if (reconRes.status === "fulfilled") setReconList(listData(reconRes.value));
-    if (schoolRes.status === "fulfilled") {
-      const s = schoolRes.value as any;
-      setSchoolHeader({
-        name:     s.name     || "",
-        address:  s.address  || "",
-        email:    s.email    || "",
-        logo_url: s.logo_url || "",
-      });
-    }
     if (asgnRes.status === "rejected") console.error("Assignments failed:", asgnRes.reason);
     if (payRes.status  === "rejected") console.error("Payments failed:",    payRes.reason);
     setLoading(false);
-    // Header image for generated PDFs — fetched separately since it's not
-    // part of feesApi.getMySchoolInfo() and shouldn't block the rest of the
-    // page's data from loading if it's briefly unavailable.
-    fetchDocumentHeaderImageDataUrl().then(setHeaderImageDataUrl);
+    // For the receipt preview; it must not hold up the page's own data.
+    loadPrintBranding().then(b => {
+      setHeaderImageDataUrl(b.headerImageDataUrl);
+      setSchoolHeader(b.school);
+    });
   };
 
   const refreshPaymentData = async () => {
@@ -160,10 +178,12 @@ export default function FeesCollectionPanel() {
   }, []);
 
   const STUDENTS = useMemo(() => {
+    // Grouped once: a school of 1,000 has far too many fees and payments to search again for every student.
+    const feesOf = groupBy(assignments, "student");
+    const paymentsOf = groupBy(paymentsList, "assignment");
     return studentsData.map(st => {
-      // Use String() for comparison — API can return IDs as number or string
-      const stAsgns = assignments.filter(a => String(a.student) === String(st.id));
-      const stPays  = paymentsList.filter(p => p.assignment && stAsgns.some(a => String(a.id) === String(p.assignment)));
+      const stAsgns = feesOf.get(String(st.id)) ?? [];
+      const stPays  = stAsgns.flatMap(a => paymentsOf.get(String(a.id)) ?? []);
 
       const ledger: LedgerEntry[] = [];
       let totalDue  = 0;
@@ -186,14 +206,15 @@ export default function FeesCollectionPanel() {
 
       uniqueAsgns.forEach((a, i) => {
         const amt      = parseFloat(a.amount || "0");
+        const off      = parseFloat(a.discount_amount || "0") + parseFloat(a.concession_amount || "0");
         const feeLabel = a.fees_type_name || `Fee Assignment ${i + 1}`;
-        totalDue += amt;
+        totalDue = paise(totalDue + amt - off);
 
-        // Pending (non-posted, non-reversed) payments also reduce what's still owed,
+        // Payments still being cleared also reduce what's owed (a bounced or reversed one does not),
         // even though the backend's net_due only counts posted payments.
         const pendingPays = stPays.filter(p =>
           String(p.assignment) === String(a.id) &&
-          p.status !== "posted" && p.status !== "reversed"
+          p.status.startsWith("pending_")
         );
         const pendingAmt = pendingPays.reduce((sum, p) => sum + parseFloat(p.amount_paid || "0"), 0);
 
@@ -202,11 +223,14 @@ export default function FeesCollectionPanel() {
           : pendingPays.length > 0               ? "Payment pending verification"
           : "Pending payment";
         ledger.push({ date: a.due_date || "2025-01-01", title: `${feeLabel} assigned`, note: `Due ${fmtDate(a.due_date || "")} · ${dueStatus}`, amount: amt, type: "charge" });
+        if (off > 0) {
+          ledger.push({ date: a.due_date || "2025-01-01", title: `${feeLabel} — discount / concession`, note: "Taken off the fee", amount: paise(off), type: "credit" });
+        }
 
         if (a.status !== "paid") {
           const netDue = parseFloat(a.net_due || a.amount || "0");
           // Deduct pending payments so fees paid via bank/cheque/online don't keep showing
-          const effectiveRemaining = Math.max(0, netDue - pendingAmt);
+          const effectiveRemaining = paise(Math.max(0, netDue - pendingAmt));
           if (effectiveRemaining > 0) {
             dues.push({ id: a.id.toString(), label: feeLabel, amount: effectiveRemaining, due: a.due_date || "N/A" });
           }
@@ -216,25 +240,24 @@ export default function FeesCollectionPanel() {
       const METHOD_LABEL: Record<string, string> = {
         cash: "Cash", online: "Online / UPI", bank: "Bank Transfer", cheque: "Cheque", wallet: "Wallet",
       };
-      const STATUS_LABEL: Record<string, string> = {
-        posted: "Settled", pending_clearance: "Pending clearance", pending_reconciliation: "Pending reconciliation",
-        pending_verification: "Pending verification", reversed: "Reversed",
-      };
       stPays.forEach(p => {
         const pAmt = parseFloat(p.amount_paid || "0");
-        if (p.status === "posted") totalPaid += pAmt;
+        const settled = p.status === "posted";
+        if (settled) totalPaid = paise(totalPaid + pAmt);
         const mLabel = METHOD_LABEL[p.method] || p.method || "Payment";
-        const sLabel = STATUS_LABEL[p.status] || p.status || "";
+        const sLabel = PAYMENT_STATUS[p.status] || p.status || "";
         ledger.push({
           date: (p.paid_at || "").split("T")[0] || "2025-01-01",
-          title: `Payment received — ${mLabel}`,
-          note: sLabel,
-          amount: pAmt,
-          type: "credit",
+          title: `${settled ? "Payment received" : "Payment"} — ${mLabel}`,
+          // Only settled money changes the balance; the rest is listed as a note.
+          note: [`PMT-${p.id}`, p.transaction_reference, sLabel, settled ? "" : `${fmtRs(pAmt)} not counted in the balance`].filter(Boolean).join(" · "),
+          amount: settled ? pAmt : null,
+          type: settled ? "credit" : "note",
         });
       });
+      ledger.sort((x, y) => x.date.localeCompare(y.date));
 
-      let status: "partial" | "cleared" | "overdue" | "unassigned";
+      let status: StudentRecord["status"];
       if (uniqueAsgns.length === 0) {
         status = "unassigned";  // No fees have been assigned yet
       } else if (totalDue === 0) {
@@ -244,41 +267,44 @@ export default function FeesCollectionPanel() {
       } else if (totalPaid > 0) {
         status = "partial";     // Some paid, some remaining
       } else {
-        status = "overdue";     // Has fees, no payments made yet
+        const today = new Date().toLocaleDateString("en-CA");
+        status = dues.some(d => d.due < today) ? "overdue" : "due";  // Nothing paid yet
       }
 
       return {
         id: st.id.toString(),
         name: `${st.first_name || ""} ${st.last_name || ""}`.trim(),
         admNo: st.admission_no || `ID-${st.id}`,
-        cls: st.current_class_name || "N/A",
+        cls: [st.current_class_name, st.current_section_name].filter(Boolean).join(" - ") || "N/A",
         group: "Assigned",
         status: status,
         dues: dues,
         ledger: ledger,
         fullLedger: ledger,
-        ledgerBalance: totalDue - totalPaid,
+        ledgerBalance: paise(totalDue - totalPaid),
       };
     });
   }, [studentsData, assignments, paymentsList]);
 
   const INIT_PAYMENTS = useMemo(() => {
+    const studentOf = new Map(STUDENTS.map((s) => [String(s.id), s]));
+    const recordOf = new Map(studentsData.map((s: any) => [String(s.id), s]));
+    const feeOf = new Map(assignments.map((a: any) => [String(a.id), a]));
     return [...paymentsList]
       .sort((a, b) => (b.id || 0) - (a.id || 0))  // newest first
       .map((p) => {
-        const stuRecord = STUDENTS.find(s => String(s.id) === String(p.student));
-        const stuRaw    = !stuRecord ? studentsData.find((s: any) => String(s.id) === String(p.student)) : null;
+        const stuRecord = studentOf.get(String(p.student));
+        const stuData   = recordOf.get(String(p.student));
         const name      = stuRecord?.name
-          || (stuRaw ? `${stuRaw.first_name || ""} ${stuRaw.last_name || ""}`.trim() : "")
+          || (stuData ? `${stuData.first_name || ""} ${stuData.last_name || ""}`.trim() : "")
           || "Unknown";
-        const asgn      = assignments.find((a: any) => String(a.id) === String(p.assignment));
-        const stuData   = studentsData.find((s: any) => String(s.id) === String(p.student));
+        const asgn      = feeOf.get(String(p.assignment));
         return {
           id:      p.id,
           rcpt:    `PMT-${p.id}`,
           student: name,
           admNo:   stuData?.admission_no || stuRecord?.admNo || `STU-${p.student}`,
-          cls:     stuData?.current_class_name || stuRecord?.cls || "—",
+          cls:     stuRecord?.cls || stuData?.current_class_name || "—",
           feeName: asgn?.fees_type_name || "",
           amount:  parseFloat(p.amount_paid || "0"),
           method:  p.method || "cash",
@@ -305,16 +331,35 @@ export default function FeesCollectionPanel() {
   const [amtPaid,     setAmtPaid]     = useState("0");
   const [method,      setMethod]      = useState("Cash");
   const [dateTime,    setDateTime]    = useState(currentDateTimeInput());
-  const [note,        setNote]        = useState("Parent requested receipt copy by email.");
+  const [note,        setNote]        = useState("");
+  const [reference,   setReference]   = useState("");
+  const { me, can } = usePermissions();
+  const canCorrect = can("fees.fees_collection.edit");
+  // Confirming a cheque / transfer, or taking a payment back.
+  const [change, setChange] = useState<{ id: number; student: string; amount: number; to: "posted" | "bounced" | "reversed" } | null>(null);
+  const [changeReason, setChangeReason] = useState("");
+  const [changing, setChanging] = useState(false);
   // payments is derived from INIT_PAYMENTS (reactive memo) — no separate state needed
-  const [rcptN,       setRcptN]       = useState(5315);
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [paymentStatus, setPaymentStatus] = useState("");
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentsPerPage, setPaymentsPerPage] = useState(50);
+  const shownPayments = useMemo(() => {
+    const words = paymentSearch.trim().toLowerCase();
+    return INIT_PAYMENTS.filter((p) =>
+      (!paymentStatus || (paymentStatus === "pending" ? p.status.startsWith("pending_") : p.status === paymentStatus))
+      && (!words || [p.student, p.admNo, p.rcpt, p.txRef].some((text) => String(text ?? "").toLowerCase().includes(words))));
+  }, [INIT_PAYMENTS, paymentSearch, paymentStatus]);
+  const paymentPages = Math.max(1, Math.ceil(shownPayments.length / paymentsPerPage));
+  const paymentsFrom = (Math.min(paymentPage, paymentPages) - 1) * paymentsPerPage;
+  const paymentRows = shownPayments.slice(paymentsFrom, paymentsFrom + paymentsPerPage);
   const [toast,       setToast]       = useState("");
   const [activeTab,    setActiveTab]    = useState<Tab>("collection");
   const [showLedger,   setShowLedger]   = useState(false);
   const [showConfirm,  setShowConfirm]  = useState(false);
   const [printNow,     setPrintNow]     = useState(true);
-  const [sendSMS,      setSendSMS]      = useState(false);
-  const [collectedBy,  setCollectedBy]  = useState("Finance Desk");
+  const [collectedBy,  setCollectedBy]  = useState("");
+  const receivedBy = collectedBy.trim() || [me?.first_name, me?.last_name].filter(Boolean).join(" ") || me?.username || "";
   const [counter,      setCounter]      = useState("Counter 1");
 
   const toast_ = (m:string)=>{setToast(m);setTimeout(()=>setToast(""),3000);};
@@ -355,9 +400,13 @@ export default function FeesCollectionPanel() {
 
   const pick = (s:StudentRecord)=>{
     setSelectedId(s.id); setSearchQ(s.name); setShowDrop(false);
-    const ids=new Set(s.dues.map(d=>d.id)); setChecked(ids);
-    setAmtPaid(String(s.dues.reduce((a,d)=>a+d.amount,0)));
-    setNote(""); setMethod("Cash");
+    // Tick what is due by now; the coming months and terms can be ticked to pay ahead.
+    const today = toLocalISODate();
+    const dueNow = s.dues.filter(d => !/^\d{4}-/.test(d.due) || d.due <= today);
+    const ticked = dueNow.length > 0 ? dueNow : s.dues.slice(0, 1);
+    setChecked(new Set(ticked.map(d=>d.id)));
+    setAmtPaid(String(paise(ticked.reduce((a,d)=>a+d.amount,0))));
+    setNote(""); setMethod("Cash"); setReference(""); setDateTime(currentDateTimeInput());
   };
 
   const toggle = (id:string)=>{
@@ -367,134 +416,142 @@ export default function FeesCollectionPanel() {
 
   const save=()=>{
     if(!selected||checked.size===0){toast_("Select a student and at least one item.");return;}
+    if(!(total>0)){toast_("Enter the amount paid.");return;}
+    if(selDues.length===1&&total>selDues[0].amount){toast_(`Only ${fmtRs(selDues[0].amount)} is due for this fee.`);return;}
+    if(REFERENCE_LABEL[method]&&!reference.trim()){toast_(`Enter the ${REFERENCE_LABEL[method].toLowerCase()}.`);return;}
     setShowConfirm(true);
   };
 
   const postPayment = async () => {
-    if (!selected || isSaving) return;
+    // The ref stops a second click that lands before the button is switched off.
+    if (!selected || posting.current) return;
+    posting.current = true;
     setIsSaving(true);
+    // Opened straight from the click, before saving, or the browser blocks it.
+    const receiptWindow = printNow ? window.open("", "_blank", "width=960,height=800") : null;
+    receiptWindow?.document.write("<p style='font-family:sans-serif;padding:24px'>Preparing the receipt…</p>");
+    const paid: { id: number; feeName: string; amount: number; status: string }[] = [];
     try {
-      const r = `RCPT-25-${rcptN}`;
       const paidAt = parseDateTimeToISO(dateTime);
       const backendMethod = METHOD_MAP[method] || "cash";
       for (const due of selDues) {
-        const dueAmt = selDues.length === 1 ? (parseInt(amtPaid) || due.amount) : due.amount;
+        const dueAmt = selDues.length === 1 ? total : due.amount;
         // Do NOT send student or status — backend derives them (student from assignment,
         // status from method via FeeService). Sending them causes a TypeError in post_payment().
-        await feesApi.createPayment({
+        const saved = await feesApi.createPayment({
           assignment: Number(due.id),
-          amount_paid: String(dueAmt),
+          amount_paid: dueAmt.toFixed(2),
           method: backendMethod as any,
           paid_at: paidAt,
-          note: note || "",
+          transaction_reference: REFERENCE_LABEL[method] ? reference.trim() : "",
+          note: [note.trim(), `Received by ${receivedBy}, ${counter}`].filter(Boolean).join(" · "),
         } as any);
+        paid.push({ id: saved.id, feeName: due.label, amount: dueAmt, status: saved.status || "posted" });
       }
-      // Refresh from server — STUDENTS memo recomputes → selected auto-updates with new balance
-      await refreshPaymentData();
-      // paymentsList refreshed via refreshPaymentData() above → INIT_PAYMENTS recomputes automatically
-      setRcptN(n => n + 1);
       setShowConfirm(false);
-      toast_(`Receipt ${r} posted for ${selected.name}.`);
+      toast_(`Receipt ${paid.map(p => `PMT-${p.id}`).join(", ")} saved for ${selected.name}.`);
+      if (printNow) {
+        await printReceipt(paid, {
+          student: selected.name, admNo: selected.admNo, cls: selected.cls, date: fmtDate(paidAt.split("T")[0]),
+          method: backendMethod, txRef: REFERENCE_LABEL[method] ? reference.trim() : "", noteText: note, receivedBy: [receivedBy, counter].filter(Boolean).join(", "),
+        }, receiptWindow);
+      }
       // Keep selected student visible so the user sees the updated ledger immediately
-      setChecked(new Set()); setAmtPaid("0"); setNote(""); setMethod("Cash");
+      setChecked(new Set()); setAmtPaid("0"); setNote(""); setMethod("Cash"); setReference("");
+      // Last, because it reloads the whole list and the parent is waiting for the receipt.
+      await refreshPaymentData();
     } catch (err) {
       console.error("Payment failed:", err);
-      toast_("Payment failed. Please try again.");
+      receiptWindow?.close();
+      await refreshPaymentData();
+      toast_(paid.length === selDues.length
+        ? "The payment is saved, but the receipt could not be printed. Print it from Recent Payments."
+        : paid.length
+        ? `Only ${paid.length} of ${selDues.length} payments were saved (${paid.map(p => `PMT-${p.id}`).join(", ")}). Check the payments list before trying again.`
+        : `Payment not saved. ${err instanceof Error && err.message ? err.message : "Check the payments list, then try again."}`);
     } finally {
+      posting.current = false;
       setIsSaving(false);
     }
   };
 
+  const changePayment = async () => {
+    if (!change || changing) return;
+    if (change.to !== "posted" && !changeReason.trim()) { toast_("Enter the reason."); return; }
+    setChanging(true);
+    try {
+      const saved = await feesApi.transitionPayment(change.id, change.to, changeReason.trim());
+      setPaymentsList(prev => prev.map((p: any) => p.id === saved.id ? saved : p));
+      toast_(change.to === "posted" ? `PMT-${change.id} confirmed.` : `PMT-${change.id} marked ${change.to}. The amount is due again.`);
+      setChange(null); setChangeReason("");
+      await refreshPaymentData();
+    } catch (err) {
+      toast_(err instanceof Error && err.message ? err.message : "Could not save. Please try again.");
+    } finally {
+      setChanging(false);
+    }
+  };
+
+  // The same number used before is often a mistake, but one cheque may pay for two children.
+  const sameReference = REFERENCE_LABEL[method] && reference.trim()
+    ? paymentsList.filter((p: any) => !TAKEN_BACK.includes(p.status) && p.method === METHOD_MAP[method]
+        && (p.transaction_reference || "").toLowerCase() === reference.trim().toLowerCase()).map((p: any) => `PMT-${p.id}`)
+    : [];
+
   const selDues = selected?.dues.filter(d=>checked.has(d.id))??[];
   // When multiple dues are selected every due is paid in full — amtPaid is irrelevant.
   // When a single due is selected the user may enter a partial amount.
-  const total = selDues.length === 1 ? (parseInt(amtPaid)||0) : selDues.reduce((s,d)=>s+d.amount,0);
-  const nextR   = `RCPT-25-${rcptN}`;
+  const total = selDues.length === 1 ? (parseFloat(amtPaid)||0) : paise(selDues.reduce((s,d)=>s+d.amount,0));
 
-  const downloadReceipt = (p: typeof INIT_PAYMENTS[0]) => {
+  // One receipt for one or more payments taken together from the same student.
+  const printReceipt = async (
+    lines: Pick<typeof INIT_PAYMENTS[0], "id" | "feeName" | "amount" | "status">[],
+    info: Pick<typeof INIT_PAYMENTS[0], "student" | "admNo" | "cls" | "date" | "method" | "txRef" | "noteText"> & { receivedBy?: string },
+    win: Window | null,
+  ) => {
+    if (!win) {
+      toast_("Your browser blocked the receipt window. Allow pop-ups for this site, then use Receipt in the payments list.");
+      return;
+    }
     const METHOD_LABEL: Record<string,string> = { cash:"Cash", bank:"Bank Transfer", online:"Online / UPI", wallet:"Wallet", cheque:"Cheque" };
-    const STATUS_CFG: Record<string,{label:string;bg:string;color:string;border:string}> = {
-      posted:                {label:"Settled",                  bg:"#dcfce7",color:"#15803d",border:"#86efac"},
-      pending_clearance:     {label:"Pending Clearance",        bg:"#fef3c7",color:"#d97706",border:"#fde68a"},
-      pending_reconciliation:{label:"Pending Reconciliation",   bg:"#fef3c7",color:"#d97706",border:"#fde68a"},
-      pending_verification:  {label:"Pending Verification",     bg:"#ede9fe",color:"#7c3aed",border:"#c4b5fd"},
-      reversed:              {label:"Reversed",                 bg:"#fee2e2",color:"#dc2626",border:"#fca5a5"},
-    };
-    const st = STATUS_CFG[p.status] || STATUS_CFG.posted;
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Receipt ${p.rcpt}</title>
+    const branding = await loadPrintBranding();
+    const rs = (n: number) => `Rs. ${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const sum = lines.reduce((s, l) => s + l.amount, 0);
+    const statuses = [...new Set(lines.map(l => TAKEN_BACK.includes(l.status) ? PAYMENT_STATUS[l.status].toUpperCase() : PAYMENT_STATUS[l.status] || l.status))].join(", ");
+    const number = lines.map(l => `PMT-${l.id}`).join(", ");
+    const pair = (label: string, value?: string) => value ? `<div><span>${label}</span><b>${escapeHtml(value)}</b></div>` : "";
+    openPrintWindow(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Receipt ${escapeHtml(number)}</title>
 <style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
-.page{width:620px;margin:0 auto;padding:48px 40px}
-.header{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:28px;padding-bottom:24px;border-bottom:2px solid #E8E8EE}
-.header-left{flex:1;min-width:0}
-.header-img{display:block;max-width:100%;max-height:80px;object-fit:contain;object-position:left center}
-.school-name{font-size:22px;font-weight:700;color:#181B2A;margin-bottom:4px}
-.school-addr{font-size:12px;color:#6B7280;line-height:1.5}
-.rcpt-badge{background:#6D4AFF;color:#fff;font-size:11px;font-weight:700;padding:6px 16px;border-radius:20px;letter-spacing:0.08em;white-space:nowrap}
-.receipt-title{font-size:20px;font-weight:700;color:#181B2A;margin-bottom:6px}
-.receipt-sub{font-size:13px;color:#A0A3B8}
-.rcpt-no{color:#6D4AFF;font-weight:700}
-.amount-box{background:#F8F7FF;border:2px solid #6D4AFF;border-radius:12px;padding:20px 24px;margin:20px 0;display:flex;justify-content:space-between;align-items:center}
-.amount-label{font-size:13px;color:#6D4AFF;font-weight:600}
-.amount-value{font-size:28px;font-weight:800;color:#6D4AFF}
-.section-title{font-size:10px;font-weight:700;letter-spacing:0.1em;color:#A0A3B8;text-transform:uppercase;margin-bottom:10px;margin-top:24px}
-.row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #F3F4F6}
-.row:last-child{border-bottom:none}
-.row-label{font-size:13px;color:#6B7280}
-.row-value{font-size:13px;font-weight:600;color:#181B2A;text-align:right;max-width:55%}
-.status-pill{display:inline-block;font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px;background:${st.bg};color:${st.color};border:1px solid ${st.border}}
-.note-box{padding:12px 16px;background:#F8F8FB;border-radius:8px;font-size:12.5px;color:#6B7280;line-height:1.5;margin-top:8px}
-.footer{margin-top:40px;padding-top:16px;border-top:1px solid #E8E8EE;font-size:11px;color:#A0A3B8;text-align:center;line-height:1.7}
-@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}@page{size:A4;margin:20mm}}
-</style>
-</head>
-<body>
-<div class="page">
-  <div class="header">
-    <div class="header-left">
-      ${headerImageDataUrl
-        ? `<img src="${headerImageDataUrl}" alt="School header" class="header-img" />`
-        : `<div class="school-name">${schoolHeader.name}</div><div class="school-addr">${schoolHeader.address}${schoolHeader.email ? ` &middot; ${schoolHeader.email}` : ""}</div>`}
-    </div>
-    <div class="rcpt-badge">RECEIPT</div>
-  </div>
-
-  <div class="receipt-title">Payment Receipt</div>
-  <div class="receipt-sub">Receipt No: <span class="rcpt-no">${p.rcpt}</span></div>
-
-  <div class="amount-box">
-    <div class="amount-label">Amount Paid</div>
-    <div class="amount-value">Rs.&nbsp;${p.amount.toLocaleString("en-IN")}</div>
-  </div>
-
-  <div class="section-title">Payment Details</div>
-  <div class="row"><span class="row-label">Date</span><span class="row-value">${p.date || "—"}</span></div>
-  <div class="row"><span class="row-label">Payment Method</span><span class="row-value">${METHOD_LABEL[p.method] || p.method}</span></div>
-  ${p.txRef ? `<div class="row"><span class="row-label">Transaction Reference</span><span class="row-value">${p.txRef}</span></div>` : ""}
-  ${p.feeName ? `<div class="row"><span class="row-label">Fee Type</span><span class="row-value">${p.feeName}</span></div>` : ""}
-  <div class="row"><span class="row-label">Status</span><span class="row-value"><span class="status-pill">${st.label}</span></span></div>
-
-  <div class="section-title">Student Details</div>
-  <div class="row"><span class="row-label">Student Name</span><span class="row-value">${p.student}</span></div>
-  <div class="row"><span class="row-label">Admission No.</span><span class="row-value">${p.admNo}</span></div>
-  <div class="row"><span class="row-label">Class</span><span class="row-value">${p.cls}</span></div>
-
-  ${p.noteText ? `<div class="section-title">Notes</div><div class="note-box">${p.noteText}</div>` : ""}
-
-  <div class="footer">
-    This is a computer-generated receipt and does not require a signature.<br>
-    ${schoolHeader.name}${schoolHeader.email ? ` &middot; ${schoolHeader.email}` : ""}
-  </div>
+@page{size:A4;margin:12mm}
+*{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{font-family:'Segoe UI',Arial,sans-serif;color:#181B2A;margin:0 auto;max-width:186mm;font-size:13px}
+h1{font-size:17px;text-align:center;letter-spacing:.06em;margin:6px 0 14px}
+.info{display:grid;grid-template-columns:1fr 1fr;gap:7px 28px;border:1px solid #d9dbe5;border-radius:6px;padding:12px 14px}
+.info>div{padding-left:110px}
+.info span{display:inline-block;width:110px;margin-left:-110px;color:#5B5E72}
+table{width:100%;border-collapse:collapse;margin-top:14px}
+th,td{border:1px solid #d9dbe5;padding:8px 12px;text-align:left}th{background:#f3f4f8}
+td:last-child,th:last-child{text-align:right;white-space:nowrap}
+tfoot td{font-weight:700;font-size:15px}
+.sign{display:flex;justify-content:space-between;margin-top:46px}.sign div{border-top:1px solid #6b7280;padding-top:5px;width:55mm;text-align:center;font-size:11px;color:#5B5E72}
+</style></head><body>
+${headerHtml(branding)}
+<h1>FEE RECEIPT</h1>
+<div class="info">
+${pair("Receipt No", number)}${pair("Date", info.date)}
+${pair("Student", info.student)}${pair("Admission No", info.admNo)}
+${pair("Class", info.cls)}${pair("Paid by", METHOD_LABEL[info.method] || info.method)}
+${pair("Academic Year", branding.academicYear)}${pair("Status", statuses)}
+${pair("Reference", info.txRef)}${pair("Received by", info.receivedBy)}
 </div>
-</body>
-</html>`;
-    const win = window.open("", "_blank", "width=720,height=900");
-    if (win) { win.document.write(html); win.document.close(); }
+<table><thead><tr><th>Fee</th><th>Amount</th></tr></thead>
+<tbody>${lines.map(l => `<tr><td>${escapeHtml(l.feeName || "School fee")}</td><td>${rs(l.amount)}</td></tr>`).join("")}</tbody>
+<tfoot><tr><td>Total paid</td><td>${rs(sum)}</td></tr></tfoot></table>
+${info.noteText ? `<p><b>Note:</b> ${escapeHtml(info.noteText)}</p>` : ""}
+${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
+<div class="sign"><div>Parent / Guardian</div><div>Cashier / School seal</div></div>
+</body></html>`, win);
   };
 
   const generateLedgerPDF = async () => {
@@ -512,26 +569,8 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
       if (y + need > 282) { doc.addPage(); y = M; }
     };
 
-    // ── HEADER (from Settings > Document Branding — the one central
-    // source every print/PDF feature in the app uses) ────────────────
-    let headerHeight = 0;
-    if (headerImageDataUrl) {
-      try {
-        const { width: natW, height: natH } = await getImageNaturalSize(headerImageDataUrl);
-        headerHeight = Math.min(24, CW * (natH / natW));
-        doc.addImage(headerImageDataUrl, "PNG", M, y, CW, headerHeight);
-      } catch {
-        headerHeight = 0;
-      }
-    }
-    if (headerHeight === 0) {
-      // Header image not configured/available yet — fall back to plain text.
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(13);
-      doc.setTextColor(24, 27, 42);
-      doc.text(schoolHeader.name || "School", M, y + 6);
-      headerHeight = 10;
-    }
+    const branding = await loadPrintBranding();
+    y = (await drawPdfHeader(doc, branding, { x: M, y: 10, width: CW, maxHeight: 46 })) + 3;
 
     // LEDGER badge
     doc.setFillColor(109, 74, 255);
@@ -541,7 +580,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
     doc.setTextColor(255, 255, 255);
     doc.text("LEDGER", W - M - 13, y + 7.2, { align: "center" });
 
-    y += headerHeight + 8;
+    y += 15;
 
     // Divider
     doc.setDrawColor(232, 232, 238);
@@ -575,7 +614,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
 
     // Status
     const STATUS_COL: Record<string,[number,number,number]> = {
-      partial:[217,119,6], cleared:[21,128,61], overdue:[220,38,38], unassigned:[107,114,128],
+      partial:[217,119,6], cleared:[21,128,61], overdue:[220,38,38], due:[124,58,237], unassigned:[107,114,128],
     };
     const [sr,sg,sb] = STATUS_COL[selected.status] || STATUS_COL.unassigned;
     doc.setFont("helvetica", "bold");
@@ -646,7 +685,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
         else if (isCharge) doc.setTextColor(220, 38, 38);
         else               doc.setTextColor(107, 114, 128);
         const prefix = isCredit ? "-" : "";
-        doc.text(`${prefix}Rs. ${e.amount.toLocaleString("en-IN")}`, W - M - 3, textY, { align: "right" });
+        doc.text(`${prefix}Rs. ${inr(e.amount)}`, W - M - 3, textY, { align: "right" });
       }
 
       y += rowH;
@@ -676,7 +715,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
     doc.setTextColor(br, bg_, bb);
     doc.setFontSize(11);
     const balLabel = balance <= 0 ? "(Settled)" : "(Due)";
-    doc.text(`Rs. ${Math.abs(balance).toLocaleString("en-IN")}  ${balLabel}`, W - M - 5, y + 9, { align: "right" });
+    doc.text(`Rs. ${inr(Math.abs(balance))}  ${balLabel}`, W - M - 5, y + 9, { align: "right" });
 
     y += 20;
 
@@ -689,7 +728,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
     doc.setFontSize(7.5);
     doc.setTextColor(160, 163, 184);
     doc.text(
-      `This is a computer-generated ledger statement.  ·  ${schoolHeader.name}`,
+      `This is a computer-generated ledger statement.  ·  ${branding.school.name}`,
       W / 2, footY + 5, { align: "center" }
     );
 
@@ -804,7 +843,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
           {selected&&(
             <div style={CARD}>
               <div style={{fontSize:15,fontWeight:700,color:"#181B2A",marginBottom:3}}>Payment Form</div>
-              <div style={{fontSize:13,color:"#A0A3B8",marginBottom:18}}>Conditional cheque and transaction fields appear by method.</div>
+              <div style={{fontSize:13,color:"#A0A3B8",marginBottom:18}}>Choose the fees being paid, how they were paid, and save.</div>
 
               {/* Due items */}
               <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:20}}>
@@ -849,6 +888,16 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                 </div>
               </div>
 
+              {/* Cheque / UTR / UPI number */}
+              {REFERENCE_LABEL[method]&&(
+                <div style={{marginBottom:14}}>
+                  <label htmlFor="fee-reference" style={{display:"block",fontSize:10.5,fontWeight:700,letterSpacing:"0.07em",color:"#A0A3B8",marginBottom:7,textTransform:"uppercase"}}>{REFERENCE_LABEL[method]} *</label>
+                  <input id="fee-reference" value={reference} onChange={e=>setReference(e.target.value)} maxLength={100}
+                    style={{width:"100%",height:40,border:"1px solid #E8E8EE",borderRadius:9,padding:"0 12px",fontSize:13.5,boxSizing:"border-box"}}/>
+                  <div style={{fontSize:11,color:"#A0A3B8",marginTop:4}}>Stays pending until someone confirms the money has arrived (Recent Payments).</div>
+                </div>
+              )}
+
               {/* Date/Time */}
               <div style={{marginBottom:14}}>
                 <div style={{fontSize:10.5,fontWeight:700,letterSpacing:"0.07em",color:"#A0A3B8",marginBottom:7}}>DATE / TIME</div>
@@ -880,11 +929,11 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
             <div style={{fontSize:13,color:"#A0A3B8",marginBottom:16}}>Formatted preview before Save & Print Receipt.</div>
             {selected&&selDues.length>0 ? (
               <div style={{border:"1px solid #E8E8EE",borderRadius:10,padding:"18px 20px"}}>
-                <div style={{display:"flex",justifyContent:"space-between",marginBottom:14}}>
-                  <div style={{minWidth:0,flex:1}}>
+                <div style={{marginBottom:14}}>
+                  <div>
                     {headerImageDataUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={headerImageDataUrl} alt="School header" style={{display:"block",maxWidth:"100%",maxHeight:60,objectFit:"contain",objectPosition:"left center"}} />
+                      <img src={headerImageDataUrl} alt="School header" style={{display:"block",width:"100%",maxHeight:110,objectFit:"contain"}} />
                     ) : (
                       <>
                         <div style={{fontSize:20,fontWeight:700,color:"#181B2A",lineHeight:1.2}}>{schoolHeader.name || "School"}</div>
@@ -892,10 +941,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                       </>
                     )}
                   </div>
-                  <div style={{textAlign:"right"}}>
-                    <div style={{fontSize:12.5,fontWeight:600,color:"#181B2A"}}>{nextR}</div>
-                    <div style={{fontSize:12,color:"#A0A3B8",marginTop:2}}>{dateTime}</div>
-                  </div>
+                  <div style={{textAlign:"right",fontSize:12,color:"#A0A3B8",marginTop:8}}>{dateTime}</div>
                 </div>
                 <div style={{height:1,background:"#E8E8EE",marginBottom:12}}/>
                 {[
@@ -947,7 +993,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                   <div key={r.id} style={{display:"flex",alignItems:"flex-start",gap:12,padding:"13px 16px",border:"1px solid #E8E8EE",borderRadius:10}}>
                     <div style={{flex:1}}>
                       <div style={{fontSize:13,fontWeight:600,color:"#181B2A",marginBottom:3}}>{r.reference}</div>
-                      <div style={{fontSize:12,color:"#A0A3B8",marginBottom:4}}>{METHOD_LABEL[r.method]||r.method} · Rs. {parseFloat(r.amount||"0").toLocaleString("en-IN")} · {r.date}</div>
+                      <div style={{fontSize:12,color:"#A0A3B8",marginBottom:4}}>{METHOD_LABEL[r.method]||r.method} · Rs. {inr(parseFloat(r.amount||"0"))} · {r.date}</div>
                       {r.match_note&&<div style={{fontSize:12,color:"#A0A3B8",marginBottom:8}}>{r.match_note}</div>}
                       <StatusPill label={LABEL[r.status]||r.status} style={s}/>
                     </div>
@@ -1106,7 +1152,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                       <div style={{fontSize:12,color:"#A0A3B8",lineHeight:1.4}}>{e.note}</div>
                     </div>
                     <div style={{fontSize:13.5,fontWeight:600,flexShrink:0,color:e.type==="credit"?"#16a34a":e.type==="charge"?"#dc2626":"#A0A3B8",paddingTop:2}}>
-                      {e.amount!=null?(e.type==="credit"?"−":"")+"Rs. "+e.amount.toLocaleString("en-IN"):"Note"}
+                      {e.amount!=null?(e.type==="credit"?"−":"")+"Rs. "+inr(e.amount):"Note"}
                     </div>
                   </div>
                 ))}
@@ -1114,7 +1160,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
 
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",paddingTop:14,borderTop:"2px solid #E8E8EE"}}>
                 <div style={{fontSize:14,color:"#5B5E72"}}>Ledger balance</div>
-                <div style={{fontSize:22,fontWeight:700,color:"#6D4AFF"}}>Rs. {selected.ledgerBalance.toLocaleString("en-IN")}</div>
+                <div style={{fontSize:22,fontWeight:700,color:"#6D4AFF"}}>Rs. {inr(selected.ledgerBalance)}</div>
               </div>
             </div>
           )}
@@ -1128,10 +1174,15 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
             <div>
               <div style={{fontSize:22,fontWeight:700,color:"#181B2A",marginBottom:4}}>Recent Payments</div>
               <div style={{fontSize:14,color:"#A0A3B8"}}>
-                {loading ? "Loading…" : `${INIT_PAYMENTS.length} payment${INIT_PAYMENTS.length===1?"":"s"} across all students`}
+                {loading ? "Loading…" : `${shownPayments.length} payment${shownPayments.length===1?"":"s"}${shownPayments.length===INIT_PAYMENTS.length?" across all students":` of ${INIT_PAYMENTS.length}`}`}
               </div>
             </div>
-            <div style={{display:"flex",gap:8}}>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <input type="search" value={paymentSearch} onChange={e=>{setPaymentSearch(e.target.value);setPaymentPage(1);}} aria-label="Search payments" placeholder="Student, admission no., receipt or reference"
+                style={{height:34,width:290,border:"1px solid #E8E8EE",borderRadius:9,padding:"0 12px",fontSize:13}}/>
+              <select value={paymentStatus} onChange={e=>{setPaymentStatus(e.target.value);setPaymentPage(1);}} aria-label="Payment status" style={{height:34,border:"1px solid #E8E8EE",borderRadius:9,padding:"0 10px",fontSize:13}}>
+                <option value="">Every status</option><option value="pending">To be confirmed</option><option value="posted">Posted</option><option value="reversed">Reversed</option><option value="bounced">Bounced</option>
+              </select>
               <button style={oBtn(true)} onClick={()=>window.open("/settings/document-branding","_blank")} title="The receipt header is configured centrally in Settings">Edit Header</button>
               <button style={oBtn(true)} onClick={refreshPaymentData}>Refresh</button>
             </div>
@@ -1149,40 +1200,77 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                   </tr>
                 </thead>
                 <tbody>
-                  {INIT_PAYMENTS.map((p,i)=>{
+                  {paymentRows.map((p,i)=>{
                     const STATUS_CFG: Record<string,{bg:string;color:string;border:string;label:string}> = {
                       posted:                   {bg:"#dcfce7",color:"#15803d",border:"#86efac",  label:"Posted"},
                       pending_clearance:         {bg:"#fef3c7",color:"#d97706",border:"#fde68a",  label:"Pending clearance"},
                       pending_reconciliation:    {bg:"#fef3c7",color:"#d97706",border:"#fde68a",  label:"Pending reconciliation"},
                       pending_verification:      {bg:"#ede9fe",color:"#7c3aed",border:"#c4b5fd",  label:"Pending verification"},
                       reversed:                  {bg:"#fee2e2",color:"#dc2626",border:"#fca5a5",  label:"Reversed"},
+                      bounced:                   {bg:"#fee2e2",color:"#dc2626",border:"#fca5a5",  label:"Bounced"},
                     };
                     const cfg = STATUS_CFG[p.status] || STATUS_CFG.posted;
                     const METHOD_LABEL: Record<string,string> = {cash:"Cash",bank:"Bank Transfer",online:"Online / UPI",wallet:"Wallet",cheque:"Cheque"};
                     return (
-                      <tr key={p.id} className="fc-row" style={{borderBottom:i<INIT_PAYMENTS.length-1?"1px solid #E8E8EE":"none"}}>
+                      <tr key={p.id} className="fc-row" style={{borderBottom:i<paymentRows.length-1?"1px solid #E8E8EE":"none"}}>
                         <td style={{...TD,fontWeight:600,fontSize:12,color:"#6D4AFF"}}>{p.rcpt}</td>
                         <td style={{...TD,fontSize:12,color:"#A0A3B8",whiteSpace:"nowrap"}}>{p.date||"—"}</td>
                         <td style={{...TD,fontWeight:600}}>{p.student}</td>
                         <td style={{...TD,fontWeight:700,color:"#181B2A"}}>{fmtRs(p.amount)}</td>
-                        <td style={{...TD,fontSize:12}}>{METHOD_LABEL[p.method]||p.method}</td>
+                        <td style={{...TD,fontSize:12}}>{METHOD_LABEL[p.method]||p.method}{p.txRef&&<div style={{color:"#A0A3B8"}}>{p.txRef}</div>}</td>
                         <td style={TD}>
                           <span style={{fontSize:11.5,fontWeight:600,padding:"3px 10px",borderRadius:20,background:cfg.bg,color:cfg.color,border:`1px solid ${cfg.border}`,whiteSpace:"nowrap"}}>
                             {cfg.label}
                           </span>
                         </td>
                         <td style={TD}>
-                          <button style={oBtn(true)} onClick={()=>downloadReceipt(p)}>Receipt</button>
+                          <button style={oBtn(true)} onClick={()=>void printReceipt([p], p, window.open("", "_blank", "width=960,height=800"))}>Receipt</button>
+                          {canCorrect&&p.status.startsWith("pending_")&&(
+                            <button style={{...pBtn(true),marginLeft:6}} onClick={()=>setChange({id:p.id,student:p.student,amount:p.amount,to:"posted"})}>Confirm received</button>
+                          )}
+                          {canCorrect&&!TAKEN_BACK.includes(p.status)&&(
+                            <button style={{...oBtn(true),marginLeft:6,color:"#dc2626"}} onClick={()=>setChange({id:p.id,student:p.student,amount:p.amount,to:p.status==="pending_clearance"?"bounced":"reversed"})}>
+                              {p.status==="pending_clearance"?"Bounced":"Reverse"}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
                   })}
-                  {INIT_PAYMENTS.length===0&&(
-                    <tr><td colSpan={7} style={{...TD,textAlign:"center",color:"#A0A3B8",padding:"48px 0"}}>No payments have been posted yet.</td></tr>
+                  {shownPayments.length===0&&(
+                    <tr><td colSpan={7} style={{...TD,textAlign:"center",color:"#A0A3B8",padding:"48px 0"}}>{INIT_PAYMENTS.length===0?"No payments have been posted yet.":"No payment matches. Try another name or status."}</td></tr>
                   )}
                 </tbody>
               </table>
             )}
+          </div>
+          <PaginationControls
+            currentPage={Math.min(paymentPage,paymentPages)} totalPages={paymentPages} totalItems={shownPayments.length} pageSize={paymentsPerPage} loading={loading}
+            onPageChange={setPaymentPage} onPageSizeChange={size=>{setPaymentsPerPage(size);setPaymentPage(1);}}
+          />
+        </div>
+      )}
+
+      {/* ── Confirm / take back a payment ───────────────────────── */}
+      {change&&(
+        <div role="dialog" aria-modal="true" aria-labelledby="fee-change-title" style={{position:"fixed",inset:0,background:"rgba(14,16,32,0.40)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:24}}>
+          <div style={{background:"#fff",borderRadius:16,width:"100%",maxWidth:460,padding:"22px 24px",boxShadow:"0 24px 64px rgba(0,0,0,0.22)"}}>
+            <div id="fee-change-title" style={{fontSize:17,fontWeight:700,color:"#181B2A",marginBottom:6}}>
+              {change.to==="posted"?"Has this money arrived?":change.to==="bounced"?"Mark this cheque as bounced?":"Reverse this payment?"}
+            </div>
+            <div style={{fontSize:13.5,color:"#5B5E72",marginBottom:16}}>
+              PMT-{change.id} · {change.student} · {fmtRs(change.amount)}. {change.to==="posted"?"It will be counted as collected.":"The amount becomes due again. The payment stays in the records with your reason."}
+            </div>
+            {change.to!=="posted"&&(
+              <textarea value={changeReason} onChange={e=>setChangeReason(e.target.value)} aria-label="Reason" placeholder="Reason (needed)"
+                style={{width:"100%",minHeight:70,border:"1px solid #E8E8EE",borderRadius:9,padding:"10px 12px",fontSize:13.5,boxSizing:"border-box",marginBottom:16}}/>
+            )}
+            <div style={{display:"flex",justifyContent:"flex-end",gap:10}}>
+              <button style={oBtn()} disabled={changing} onClick={()=>{setChange(null);setChangeReason("");}}>Cancel</button>
+              <button style={{...pBtn(),...(change.to==="posted"?{}:{background:"#dc2626"})}} disabled={changing} onClick={()=>void changePayment()}>
+                {changing?"Saving…":change.to==="posted"?"Yes, it has arrived":change.to==="bounced"?"Mark bounced":"Reverse payment"}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1209,7 +1297,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
               <div style={{textAlign:"center",marginBottom:24}}>
                 <div style={{fontSize:12.5,color:"#A0A3B8",marginBottom:8}}>Amount to post</div>
                 <div style={{fontSize:36,fontWeight:700,color:"#6D4AFF",lineHeight:1,marginBottom:8}}>
-                  Rs. {total.toLocaleString("en-IN")}
+                  Rs. {inr(total)}
                 </div>
                 <div style={{fontSize:13,color:"#A0A3B8"}}>{selected.name} · {selected.admNo} · Class {selected.cls}</div>
               </div>
@@ -1219,12 +1307,13 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                 {selDues.map((d,i)=>(
                   <div key={d.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 16px",borderBottom:"1px solid #F0F0F0",background:"#FAFAFF"}}>
                     <span style={{fontSize:12.5,color:"#5B5E72"}}>{d.label}</span>
-                    <span style={{fontSize:12.5,fontWeight:600,color:"#181B2A"}}>{fmtRs(selDues.length===1?(parseInt(amtPaid)||d.amount):d.amount)}</span>
+                    <span style={{fontSize:12.5,fontWeight:600,color:"#181B2A"}}>{fmtRs(selDues.length===1?total:d.amount)}</span>
                   </div>
                 ))}
                 {[
-                  {label:"Receipt No (preview)", value:`RCPT-25-${rcptN}`},
+                  {label:"Receipt No", value:"Given when saved"},
                   {label:"Payment Method",       value:method},
+                  ...(REFERENCE_LABEL[method]?[{label:REFERENCE_LABEL[method], value:reference.trim()}]:[]),
                 ].map((r,i)=>(
                   <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 16px",borderBottom:i===0?"1px solid #F0F0F0":"none"}}>
                     <span style={{fontSize:13,color:"#5B5E72"}}>{r.label}</span>
@@ -1233,11 +1322,17 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                 ))}
               </div>
 
+              {sameReference.length>0&&(
+                <div role="alert" style={{fontSize:12.5,color:"#92400E",background:"#FEF3C7",border:"1px solid #FCD34D",borderRadius:9,padding:"10px 14px",marginBottom:20}}>
+                  This number is already on {sameReference.join(", ")}. Continue only if one payment covers both.
+                </div>
+              )}
+
               {/* Collected By + Counter */}
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:20}}>
                 <div>
                   <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.07em",color:"#A0A3B8",marginBottom:7}}>COLLECTED BY</div>
-                  <input value={collectedBy} onChange={e=>setCollectedBy(e.target.value)}
+                  <input value={collectedBy} placeholder={receivedBy} aria-label="Collected by" onChange={e=>setCollectedBy(e.target.value)}
                     style={{width:"100%",height:40,border:"1px solid #E8E8EE",borderRadius:9,padding:"0 12px",fontSize:13.5,boxSizing:"border-box"}}/>
                 </div>
                 <div>
@@ -1254,10 +1349,6 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                 <label style={{display:"flex",alignItems:"center",gap:10,cursor:"pointer"}}>
                   <input type="checkbox" checked={printNow} onChange={e=>setPrintNow(e.target.checked)} style={{accentColor:"#6D4AFF",width:16,height:16} as React.CSSProperties}/>
                   <span style={{fontSize:13.5,color:"#181B2A"}}>Print receipt now</span>
-                </label>
-                <label style={{display:"flex",alignItems:"center",gap:10,cursor:"pointer"}}>
-                  <input type="checkbox" checked={sendSMS} onChange={e=>setSendSMS(e.target.checked)} style={{accentColor:"#6D4AFF",width:16,height:16} as React.CSSProperties}/>
-                  <span style={{fontSize:13.5,color:"#181B2A"}}>Send receipt to parent via SMS / app</span>
                 </label>
               </div>
             </div>
@@ -1311,7 +1402,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                       <div style={{fontSize:12,color:"#A0A3B8",lineHeight:1.4}}>{e.note}</div>
                     </div>
                     <div style={{fontSize:13.5,fontWeight:600,flexShrink:0,color:e.type==="credit"?"#16a34a":e.type==="charge"?"#dc2626":"#A0A3B8",paddingTop:2}}>
-                      {e.amount!=null?(e.type==="credit"?"−":"")+"Rs. "+e.amount.toLocaleString("en-IN"):"Note"}
+                      {e.amount!=null?(e.type==="credit"?"−":"")+"Rs. "+inr(e.amount):"Note"}
                     </div>
                   </div>
                 ))}
@@ -1320,7 +1411,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
               {/* Ledger balance */}
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"4px 0 20px"}}>
                 <div style={{fontSize:14,color:"#5B5E72"}}>Ledger balance</div>
-                <div style={{fontSize:20,fontWeight:700,color:"#6D4AFF"}}>Rs. {selected.ledgerBalance.toLocaleString("en-IN")}</div>
+                <div style={{fontSize:20,fontWeight:700,color:"#6D4AFF"}}>Rs. {inr(selected.ledgerBalance)}</div>
               </div>
 
               {/* Late Fee Calculator Preview */}
@@ -1338,11 +1429,11 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#181B2A}
                     <div style={{fontSize:12,color:"#A0A3B8",marginBottom:14}}>{selected.lateFeeCalc.dueRule}</div>
                     <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10}}>
                       {[
-                        {label:"OUTSTANDING",   value:"Rs. "+selected.lateFeeCalc.outstanding.toLocaleString("en-IN")},
+                        {label:"OUTSTANDING",   value:"Rs. "+inr(selected.lateFeeCalc.outstanding)},
                         {label:"DAYS OVERDUE",  value:String(selected.lateFeeCalc.daysOverdue)},
                         {label:"CHARGEABLE DAYS",value:String(selected.lateFeeCalc.chargeableDays)},
-                        {label:"RAW PENALTY",   value:"Rs. "+selected.lateFeeCalc.rawPenalty.toLocaleString("en-IN")},
-                        {label:"FINAL DUE",     value:"Rs. "+selected.lateFeeCalc.finalDue.toLocaleString("en-IN")},
+                        {label:"RAW PENALTY",   value:"Rs. "+inr(selected.lateFeeCalc.rawPenalty)},
+                        {label:"FINAL DUE",     value:"Rs. "+inr(selected.lateFeeCalc.finalDue)},
                       ].map(s=>(
                         <div key={s.label} style={{border:"1px solid #E8E8EE",borderRadius:8,padding:"10px 12px"}}>
                           <div style={{fontSize:9.5,fontWeight:700,letterSpacing:"0.07em",color:"#A0A3B8",marginBottom:6}}>{s.label}</div>

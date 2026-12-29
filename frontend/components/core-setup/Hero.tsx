@@ -1,7 +1,5 @@
 "use client";
 
-import { Download } from "lucide-react";
-
 interface HeroProps {
   addLabel: string;
   onAddClick: () => void;
@@ -32,13 +30,6 @@ export default function Hero({ addLabel, onAddClick }: HeroProps) {
 
         {/* Action buttons */}
         <div className="flex items-center gap-2">
-          <button
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] border border-zinc-200 bg-white text-zinc-900 text-[13px] font-medium hover:bg-zinc-50 transition"
-            title="Export setup data"
-          >
-            <Download size={16} />
-            Export
-          </button>
           <button
             onClick={onAddClick}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-violet-600 text-white text-[13px] font-medium hover:bg-violet-700 transition shadow-[0_2px_6px_rgba(124,58,237,.25)]"

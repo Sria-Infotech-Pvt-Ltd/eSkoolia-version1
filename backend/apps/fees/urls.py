@@ -6,6 +6,7 @@ from .views import (
     FeesTypeDetailAPIView,
     FeeAssignmentListCreateAPIView,
     FeeAssignmentDetailAPIView,
+    FeeStudentListAPIView,
     PaymentListCreateAPIView,
     PaymentDetailAPIView,
     FeeAssignmentSummaryAPIView,
@@ -32,6 +33,7 @@ from .views import (
     DuesExportCSVAPIView,
     YearEndReportCSVAPIView,
     YearEndGroupAmountsAPIView,
+    YearEndResolveAPIView,
     YearEndRolloverAPIView,
     TodayFeesSummaryAPIView,
     FeesHomeAPIView,
@@ -40,6 +42,7 @@ from .views import (
 app_name = 'fees'
 
 urlpatterns = [
+    path('students/', FeeStudentListAPIView.as_view(), name='fee-students'),
     # Fee Groups
     path('groups/', FeesGroupListCreateAPIView.as_view(), name='fees-group-list-create'),
     path('groups/<int:pk>/', FeesGroupDetailAPIView.as_view(), name='fees-group-detail'),
@@ -97,6 +100,7 @@ urlpatterns = [
     # Year-End
     path('year-end/report/', YearEndReportCSVAPIView.as_view(), name='year-end-report'),
     path('year-end/group-amounts/', YearEndGroupAmountsAPIView.as_view(), name='year-end-group-amounts'),
+    path('year-end/resolve/', YearEndResolveAPIView.as_view(), name='year-end-resolve'),
     path('year-end/rollover/', YearEndRolloverAPIView.as_view(), name='year-end-rollover'),
     path('today-summary/', TodayFeesSummaryAPIView.as_view(), name='today-fees-summary'),
     path('home/', FeesHomeAPIView.as_view(), name='fees-home'),

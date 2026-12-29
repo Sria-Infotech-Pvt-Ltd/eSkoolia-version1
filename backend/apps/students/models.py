@@ -151,6 +151,7 @@ class Student(models.Model):
             ("active", "Active"),
             ("inactive", "Inactive"),
             ("transferred", "Transferred"),
+            ("passed_out", "Passed out"),
             ("dropped", "Dropped"),
             ("deleted", "Deleted"),
         ],
@@ -275,6 +276,11 @@ class Student(models.Model):
     complexion = models.CharField(max_length=20, blank=True)
     build = models.CharField(max_length=20, blank=True)
 
+    # {"birth_certificate": "2027-01-15"}: the day the parent promised a document that is not here yet.
+    documents_due = models.JSONField(default=dict, blank=True)
+    # Added from a spreadsheet, which carries no photo or papers: the list marks these until both are here.
+    imported_at = models.DateTimeField(null=True, blank=True, editable=False, db_index=True)
+
     is_disabled = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     is_deleted = models.BooleanField(default=False, db_index=True)
@@ -313,6 +319,9 @@ class StudentDocument(models.Model):
         ("aadhaar_card", "Aadhaar Card"),
         ("medical_information", "Medical Information"),
         ("caste_certificate", "Caste Certificate"),
+        ("udid_card", "UDID / Disability Certificate"),
+        ("transfer_certificate", "Transfer Certificate"),
+        ("marksheet", "Marksheet / Report Card"),
         ("consent_form", "Signed Consent Form"),
         ("other", "Other"),
     ]
@@ -361,6 +370,41 @@ class StudentTransferHistory(models.Model):
     class Meta:
         db_table = "student_transfer_history"
         ordering = ["-created_at"]
+
+
+class StudentLeaving(models.Model):
+    """The steps for one student who is leaving the school. See leaving.py."""
+
+    PASSED_OUT, TRANSFER, LEFT = "passed_out", "transfer", "left"
+    KINDS = [(PASSED_OUT, "Passed out"), (TRANSFER, "Transfer to another school"), (LEFT, "Left the school")]
+    OPEN, FINISHED, UNDONE = "open", "finished", "undone"
+    STATUSES = [(OPEN, "In progress"), (FINISHED, "Finished"), (UNDONE, "Came back")]
+
+    school = models.ForeignKey("tenancy.School", on_delete=models.CASCADE, related_name="student_leavings")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="leavings")
+    kind = models.CharField(max_length=12, choices=KINDS)
+    leaving_date = models.DateField()
+    reason = models.CharField(max_length=300, blank=True)
+    new_school = models.CharField(max_length=200, blank=True)
+    # {"id_card": {"by", "at", "note", "seen"}}
+    ticks = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=10, choices=STATUSES, default=OPEN)
+    logins_off = models.JSONField(default=list, blank=True)  # switched off by this, switched on again when undone
+    library_closed = models.BooleanField(default=False)
+    seat_freed = models.BooleanField(default=False)
+    parent_access_kept = models.BooleanField(default=False)
+    started_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    finished_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "student_leavings"
+        constraints = [
+            models.UniqueConstraint(fields=["student"], condition=models.Q(status="open"), name="uq_student_leaving_open"),
+        ]
+        indexes = [models.Index(fields=["school", "status"], name="idx_student_leaving_status")]
 
 
 class StudentMultiClassRecord(models.Model):

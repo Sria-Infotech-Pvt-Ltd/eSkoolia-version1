@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState, useRef } from "react";
+import { ExportButton } from "@/components/common/ExportButton";
+import { fetchAllRows } from "@/lib/csv";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { ToastContainer, toast } from "react-toastify";
 import s from "./VisitorBookPanel.module.css";
@@ -174,19 +176,21 @@ export function VisitorBookPanel() {
 
   const todayDate = useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }, []);
 
+  const filterQuery = (activeSearch: string, activePurpose: string, activeDate: string) => {
+    const params = new URLSearchParams();
+    if (activeSearch.trim()) params.set("search", activeSearch.trim());
+    if (activePurpose) params.set("purpose", purposeOptions.find((o) => o.value === activePurpose)?.label || activePurpose);
+    if (activeDate) params.set("date", activeDate);
+    return params;
+  };
+
   const load = async (targetPage = page, targetPageSize = pageSize, activeSearch = search, activePurpose = filterPurpose, activeDate = filterDate) => {
     try {
       setLoading(true);
       setError("");
-      const params = new URLSearchParams();
+      const params = filterQuery(activeSearch, activePurpose, activeDate);
       params.set("page", String(targetPage));
       params.set("page_size", String(targetPageSize));
-      if (activeSearch.trim()) params.set("search", activeSearch.trim());
-      if (activePurpose) {
-        const purposeLabel = purposeOptions.find(o => o.value === activePurpose)?.label || activePurpose;
-        params.set("purpose", purposeLabel);
-      }
-      if (activeDate) params.set("date", activeDate);
       const [visitorData, setupData] = await Promise.all([
         apiGet<ApiList<VisitorRow>>(`/api/v1/admissions/visitors/?${params.toString()}`),
         apiGet<ApiList<AdminSetupRow>>("/api/v1/admissions/admin-setups/?page_size=1000"),
@@ -586,6 +590,19 @@ export function VisitorBookPanel() {
               <span className={s.stepBadge}>03</span>
               <span className={s.sectionTitle}>Browse Visitor List</span>
               <span className={s.sectionSub}>&mdash; view, edit, or delete existing records.</span>
+              <span style={{ marginLeft: "auto" }}>
+                <ExportButton name="visitors" load={() => fetchAllRows<VisitorRow>(`/api/v1/admissions/visitors/?${filterQuery(search, filterPurpose, filterDate)}`)} columns={[
+                  { header: "Date", value: (r) => r.date },
+                  { header: "Name", value: (r) => r.name },
+                  { header: "Phone", value: (r) => r.phone },
+                  { header: "Purpose", value: (r) => r.purpose },
+                  { header: "Visitor ID", value: (r) => r.visitor_id },
+                  { header: "People", value: (r) => r.no_of_person },
+                  { header: "In", value: (r) => r.in_time },
+                  { header: "Out", value: (r) => r.out_time },
+                  { header: "Entered by", value: (r) => r.created_by_name },
+                ]} />
+              </span>
             </div>
 
             <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: "12px", overflow: "hidden" }}>

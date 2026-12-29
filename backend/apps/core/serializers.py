@@ -457,6 +457,14 @@ class ClassPeriodSerializer(serializers.ModelSerializer):
         fields = ["id", "school", "period", "start_time", "end_time", "period_type", "is_break", "created_at", "updated_at"]
         read_only_fields = ["id", "school", "created_at", "updated_at"]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        start = attrs.get("start_time") or getattr(self.instance, "start_time", None)
+        end = attrs.get("end_time") or getattr(self.instance, "end_time", None)
+        if ("start_time" in attrs or "end_time" in attrs) and start and end and end <= start:
+            raise serializers.ValidationError({"end_time": "End time must be after start time."})
+        return attrs
+
 
 class LevelScheduleConfigSerializer(SameSchoolMixin, serializers.ModelSerializer):
     class Meta:

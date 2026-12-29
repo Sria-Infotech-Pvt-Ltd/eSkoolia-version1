@@ -67,7 +67,12 @@ const STATUS_PILL: Record<RecordDecision['status'], { label: string; bg: string;
   not_promoted: { label: 'Not Promoted', bg: '#FFF1F2', color: '#991B1B', dot: '#DC2626', icon: '✗' },
 };
 
+export type NewSection = { id: number; name: string; school_class: number };
+
 interface Props {
+  /** Every section of the school, to choose where a student goes. */
+  newSections?: NewSection[];
+  onSectionChange?: (record: PromotionRecord, sectionId: number) => void;
   records: PromotionRecord[];
   decisions: Record<number, RecordDecision>;
   selectedIds: Set<number>;
@@ -79,6 +84,8 @@ interface Props {
 }
 
 export default function PromoteStudentTable({
+  newSections = [],
+  onSectionChange = () => {},
   records,
   decisions,
   selectedIds,
@@ -146,7 +153,7 @@ export default function PromoteStudentTable({
           <thead>
             <tr className="bg-[#FAFAFD] border-b border-[#F1F1F5] text-[10.5px] uppercase tracking-wide text-[#9CA0AE]">
               <th className="pl-5 pr-2 py-2.5 text-left font-semibold w-10"></th>
-              <th className="px-3 py-2.5 text-left font-semibold w-20">Roll</th>
+              <th className="px-3 py-2.5 text-left font-semibold w-28">Admission no.</th>
               <th className="px-3 py-2.5 text-left font-semibold">Student name</th>
               <th className="px-3 py-2.5 text-left font-semibold">Class · Section</th>
               <th className="px-3 py-2.5 text-left font-semibold">Promote to</th>
@@ -207,8 +214,25 @@ export default function PromoteStudentTable({
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
                         <path d="M7 17 17 7M9 7h8v8" />
                       </svg>
-                      {toLabel}
+                      {rec.to_class ? toLabel : rec.from_class ? 'Last class: use Leaving School' : 'Give a class first'}
+                      {isReadOnly && rec.to_section_name ? ` · ${rec.to_section_name}` : ''}
                     </span>
+                    {!isReadOnly && rec.to_class && newSections.some((one) => one.school_class === rec.to_class) ? (
+                      <select
+                        aria-label={`New section for ${rec.student_name}`}
+                        value={rec.to_section ?? ''}
+                        onChange={(e) => onSectionChange(rec, Number(e.target.value))}
+                        className={`ml-2 rounded-md border px-1.5 py-1 text-[11px] font-semibold ${rec.to_section ? 'border-[#E6E6EC]' : 'border-[#D97706] bg-[#FFFBEB]'}`}
+                      >
+                        {!rec.to_section && <option value="">Choose section</option>}
+                        {newSections.filter((one) => one.school_class === rec.to_class).map((one) => (
+                          <option key={one.id} value={one.id}>{one.name}</option>
+                        ))}
+                      </select>
+                    ) : null}
+                    {!isReadOnly && rec.to_class && !newSections.some((one) => one.school_class === rec.to_class) ? (
+                      <a href="/academics/core-setup?step=3" className="ml-2 text-[11px] font-semibold text-[#92400E]">Add a section</a>
+                    ) : null}
                   </td>
                   <td className="px-3 py-3">
                     {isReadOnly ? (
@@ -234,7 +258,7 @@ export default function PromoteStudentTable({
                         style={{ background: pill.bg, color: pill.color, border: `1px solid ${pill.dot}33` }}
                       >
                         <option value="pending">⧗ Pending</option>
-                        <option value="promote">✓ Promote</option>
+                        <option value="promote" disabled={!rec.to_class}>✓ Promote</option>
                         <option value="not_promoted">✗ Not Promoted</option>
                       </select>
                     )}

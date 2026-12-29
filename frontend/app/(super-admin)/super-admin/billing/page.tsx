@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
@@ -768,7 +769,7 @@ export default function SuperAdminBillingPage() {
   const handleExport = async () => {
     try {
       const blob = await exportGstr1();
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = toLocalISODate();
       downloadFile(blob, `gstr1-${stamp}.xlsx`);
       toast.success('GSTR-1 exported.');
     } catch (err) {

@@ -1,6 +1,6 @@
 "use client";
 import { useState, useMemo, useEffect } from "react";
-import { feesApi, listData } from "@/lib/fees-api";
+import { feesApi, listData, scheduleTotal } from "@/lib/fees-api";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 type Category  = "Day Scholar" | "Transport Users" | "Full Boarder" | "Unassigned";
@@ -84,21 +84,18 @@ function ModalFooter({ children }: { children:React.ReactNode }) {
 }
 
 // ── Fee schedule table (shared by Assign + Edit modals) ────────────────────────
-function parseConcessionPct(c: string): number {
-  const m = c.match(/(\d+(\.\d+)?)\s*%/);
-  if (m) return parseFloat(m[1]) / 100;
-  if (/full/i.test(c)) return 1;
-  return 0;
-}
+type ConcessionOption = { label: string; pct: number };
+const KEEP = "Keep the agreed amounts";
 
-function FeeScheduleTable({ group, concession, onGroupChange, onConcessionChange, feeSchedules, concessions, groups }: {
+function FeeScheduleTable({ group, concession, onGroupChange, onConcessionChange, feeSchedules, concessions, groups, agreed }: {
   group:string; concession:string;
   onGroupChange:(g:string)=>void; onConcessionChange:(c:string)=>void;
-  feeSchedules: Record<string, any[]>; concessions: string[];
-  groups: any[];
+  feeSchedules: Record<string, any[]>; concessions: ConcessionOption[];
+  groups: any[]; agreed: Record<string, number>;
 }) {
-  const rows  = feeSchedules[group] ?? [];
-  const pct   = parseConcessionPct(concession);
+  // "Keep" shows what the student already agreed to pay for each fee.
+  const rows  = (feeSchedules[group] ?? []).map(r => concession === KEEP && agreed[r.typeId] != null ? { ...r, annual: agreed[r.typeId] } : r);
+  const pct   = concessions.find(c => c.label === concession)?.pct ?? 0;
   const total = rows.reduce((s,r) => s + r.annual * (1 - pct), 0);
   return (
     <div style={{ padding:"14px 20px" }}>
@@ -112,7 +109,7 @@ function FeeScheduleTable({ group, concession, onGroupChange, onConcessionChange
         <div>
           <div style={{ fontSize:10, fontWeight:700, letterSpacing:"0.07em", color:"#A0A3B8", marginBottom:6 }}>CONCESSION</div>
           <select value={concession} onChange={e=>onConcessionChange(e.target.value)} style={{ width:"100%", height:36, border:"1px solid #E8E8EE", borderRadius:8, padding:"0 10px", fontSize:12.5, background:"#fff", cursor:"pointer" }}>
-            {concessions.map(c=><option key={c}>{c}</option>)}
+            {concessions.map(c=><option key={c.label}>{c.label}</option>)}
           </select>
         </div>
       </div>
@@ -152,7 +149,7 @@ function FeeScheduleTable({ group, concession, onGroupChange, onConcessionChange
         </div>
       </div>
       <p style={{ margin:"12px 0 0", fontSize:11.5, color:"#A0A3B8", lineHeight:1.6, fontStyle:"italic" }}>
-        Each fee type&apos;s payment schedule is set in Fee Configuration. To customise a schedule for this student, use the Enroll Student tab → Step 11.
+        Each fee type&apos;s payment schedule is set in Fee Configuration. To customise a schedule for this student, edit the student → Fee plan.
       </p>
     </div>
   );
@@ -166,6 +163,8 @@ export default function FeesAssignmentPanel() {
   const [groups, setGroups] = useState<any[]>([]);
   const [schedules, setSchedules] = useState<any[]>([]);
   const [feeTypes, setFeeTypes] = useState<any[]>([]);
+  const [rules, setRules] = useState<any[]>([]);
+  const [yearFilter, setYearFilter] = useState("");
   const [years, setYears] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -194,8 +193,10 @@ export default function FeesAssignmentPanel() {
         feesApi.listGroups({ academic_year: yearId }),
         feesApi.listSchedules({ academic_year: yearId }),
         feesApi.listTypes({ page_size: 500 }),
+        feesApi.listConcessionRules({ page_size: 200 }),
       ]);
-      const [stRes, clRes, asgnRes, grpRes, schRes, typeRes] = results;
+      const [stRes, clRes, asgnRes, grpRes, schRes, typeRes, ruleRes] = results;
+      if (ruleRes.status === "fulfilled") setRules(listData(ruleRes.value));
 
       if (stRes.status === "fulfilled") {
         let studentsData = listData(stRes.value);
@@ -231,16 +232,7 @@ export default function FeesAssignmentPanel() {
       }
 
       if (asgnRes.status === "fulfilled") {
-        let assignmentsData = listData(asgnRes.value);
-        if ((assignmentsData || []).length === 0) {
-          try {
-            const raw = await feesApi.listAssignments();
-            assignmentsData = listData(raw);
-          } catch (e) {
-            console.warn("Assignments fallback failed", e);
-          }
-        }
-        setAssignments(assignmentsData);
+        setAssignments(listData(asgnRes.value));
       } else {
         console.error("Failed to load fee assignments", asgnRes.reason);
         setAssignments([]);
@@ -255,16 +247,7 @@ export default function FeesAssignmentPanel() {
       }
 
       if (schRes.status === "fulfilled") {
-        let schedulesData = listData(schRes.value);
-        if ((schedulesData || []).length === 0) {
-          try {
-            const raw = await feesApi.listSchedules();
-            schedulesData = listData(raw);
-          } catch (e) {
-            console.warn("Schedules fallback failed", e);
-          }
-        }
-        setSchedules(schedulesData);
+        setSchedules(listData(schRes.value));
       } else {
         console.error("Failed to load fee schedules", schRes.reason);
         setSchedules([]);
@@ -294,14 +277,6 @@ export default function FeesAssignmentPanel() {
     fetchDynamicData();
   }, []);
 
-  const PAYMENT_PLANS = [
-    { id: "2-term",   label: "2-Term Plan",   desc: "Two equal instalments per year"     },
-    { id: "3-term",   label: "3-Term Plan",   desc: "Three equal instalments per year"   },
-    { id: "4-term",   label: "4-Term Plan",   desc: "Four equal instalments per year"    },
-    { id: "monthly",  label: "Monthly Plan",  desc: "12 equal monthly payments"          },
-    { id: "custom",   label: "Custom Plan",   desc: "Admin-defined irregular schedule"   },
-  ];
-
   const FEE_SCHEDULES = useMemo(() => {
     const map: Record<string, FeeRow[]> = {};
     const feeTypeNameById = new Map(
@@ -310,6 +285,7 @@ export default function FeesAssignmentPanel() {
     groups.forEach(g => {
       const gScheds = schedules.filter(s => String(s.fee_group) === String(g.id));
       map[g.name] = gScheds.map(s => ({
+        typeId: String(typeof s.fee_type === "object" && s.fee_type !== null ? (s.fee_type as any).id : s.fee_type),
         type:
           s.fee_type_name ||
           (typeof s.fee_type === "object" && s.fee_type !== null
@@ -317,7 +293,7 @@ export default function FeesAssignmentPanel() {
             : feeTypeNameById.get(String(s.fee_type)) || `Fee Type #${s.fee_type}`),
         schedule: s.collection_frequency || "Term-wise",
         howPaid: "From config",
-        annual: parseFloat(s.amount || "0")
+        annual: scheduleTotal(s)
       }));
     });
     return map;
@@ -331,11 +307,11 @@ export default function FeesAssignmentPanel() {
     return map;
   }, [FEE_SCHEDULES, groups]);
 
-  // Deduped assignments: latest record per student+fees_type (handles stale duplicates in DB).
+  // Deduped assignments: latest record per student + fee + due date (handles stale duplicates in DB).
   const LATEST_ASSIGNMENTS = useMemo(() => {
     const latest: Record<string, any> = {};
     assignments.forEach((a: any) => {
-      const key = `${a.student}-${a.fees_type}`;
+      const key = `${a.student}-${a.fees_type}-${a.due_date}`;
       if (!latest[key] || Number(a.id) > Number(latest[key].id)) {
         latest[key] = a;
       }
@@ -343,23 +319,7 @@ export default function FeesAssignmentPanel() {
     return Object.values(latest);
   }, [assignments]);
 
-  // Inferred concession percentage per student — derived from the first deduped assignment
-  // that carries a non-zero concession_amount. Used so the list total stays consistent
-  // with the modal (which computes from schedule × pct) even when some fee types
-  // did not get their concession_amount saved yet.
-  const STUDENT_CONCESSION_PCT = useMemo(() => {
-    const map: Record<string, number> = {};
-    LATEST_ASSIGNMENTS.forEach((a: any) => {
-      const sid = String(a.student);
-      if (map[sid] != null) return;
-      const concAmt = parseFloat(a.concession_amount || '0');
-      const amt     = parseFloat(a.amount || '0');
-      if (concAmt > 0 && amt > 0) map[sid] = concAmt / amt;
-    });
-    return map;
-  }, [LATEST_ASSIGNMENTS]);
-
-  // Net annual per student from DB (fallback when no schedule rows available).
+  // What each student really has to pay this year, after discount and concession.
   const STUDENT_NET_ANNUAL = useMemo(() => {
     const map: Record<string, number> = {};
     LATEST_ASSIGNMENTS.forEach((a: any) => {
@@ -372,7 +332,13 @@ export default function FeesAssignmentPanel() {
     return map;
   }, [LATEST_ASSIGNMENTS]);
 
-  const CONCESSIONS = ["None", "Staff Ward 50%", "Merit 25%", "Need-Based Full", "Sibling 10%"];
+  // The concessions set up in Fee Configuration, for this year.
+  const CONCESSIONS = useMemo<ConcessionOption[]>(() => [
+    { label: "None", pct: 0 },
+    ...rules
+      .filter(r => (r.status ?? "Active") === "Active" && (!r.academic_year || String(r.academic_year) === yearFilter))
+      .map(r => ({ label: `${r.name} (${parseFloat(r.discount_percentage || "0")}%)`, pct: parseFloat(r.discount_percentage || "0") / 100 })),
+  ], [rules, yearFilter]);
 
   const CLASS_DATA = useMemo(() => {
     const classMap = new Map<string, ClassSection>();
@@ -416,7 +382,6 @@ export default function FeesAssignmentPanel() {
 
   // Filters
   const [search, setSearch]           = useState("");
-  const [yearFilter, setYearFilter]   = useState("");
   const [classFilter, setClassFilter] = useState("all");
   const [groupFilter, setGroupFilter] = useState("all");
   const [tab, setTab]                 = useState<FilterTab>("all");
@@ -432,10 +397,10 @@ export default function FeesAssignmentPanel() {
   const [modalGroup, setModalGroup]           = useState("Day Scholar");
   const [modalConcession, setModalConcession] = useState("None");
 
-  // Change Plan modal
-  const [changePlanModal, setChangePlanModal] = useState<{ student: Student } | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState("3-term");
-  const [planReason, setPlanReason]     = useState("");
+  // Change due date modal
+  const [dueModal, setDueModal]   = useState<Student | null>(null);
+  const [newDueDate, setNewDueDate] = useState("");
+  const [dueReason, setDueReason] = useState("");
 
   // Bulk Assign modal
   const [bulkModal, setBulkModal] = useState<{ clsId: string; clsName: string } | null>(null);
@@ -488,36 +453,16 @@ export default function FeesAssignmentPanel() {
   const openEditModal   = (st: Student, clsName: string) => {
     setAssignModal({student:st,clsName,isEdit:true});
     setModalGroup((overrides[st.id]?.group ?? st.category) as string);
-
-    // If override state has a concession (same session), use it directly.
-    if (overrides[st.id]?.concession) {
-      setModalConcession(overrides[st.id].concession!);
-      return;
-    }
-
-    // After a page refresh the override state is gone.
-    // Infer the concession label from the concession_amount stored in DB:
-    // deduplicate by fees_type (keep highest id), then find the ratio on the
-    // first assignment that has a non-zero concession.
-    const stAsgns = assignments.filter((a: any) => String(a.student) === String(st.id));
-    const latestPerType: Record<string, any> = {};
-    stAsgns.forEach((a: any) => {
-      const k = String(a.fees_type);
-      if (!latestPerType[k] || Number(a.id) > Number(latestPerType[k].id)) latestPerType[k] = a;
-    });
-    let inferred = "None";
-    for (const a of Object.values(latestPerType)) {
-      const concAmt = parseFloat(a.concession_amount || '0');
-      const amt     = parseFloat(a.amount || '0');
-      if (concAmt > 0 && amt > 0) {
-        const pct     = concAmt / amt;
-        const matched = CONCESSIONS.find(c => Math.abs(parseConcessionPct(c) - pct) < 0.01);
-        if (matched && matched !== "None") { inferred = matched; break; }
-      }
-    }
-    setModalConcession(inferred);
+    setModalConcession(KEEP);
   };
-  const openChangePlan  = (st: Student)                   => { setChangePlanModal({student:st}); setSelectedPlan("3-term"); setPlanReason(""); };
+  const openDueModal    = (st: Student)                   => { setDueModal(st); setNewDueDate(""); setDueReason(""); };
+  const agreedFor = (id: string) => {
+    const agreed: Record<string, number> = {};
+    LATEST_ASSIGNMENTS.filter((a: any) => String(a.student) === id).forEach((a: any) => {
+      agreed[a.fees_type] = (agreed[a.fees_type] || 0) + parseFloat(a.amount || "0") - parseFloat(a.discount_amount || "0") - parseFloat(a.concession_amount || "0");
+    });
+    return agreed;
+  };
   const openBulkModal   = (clsId: string, clsName: string) => { const firstGroup = groups[0]?.name ?? ""; setBulkModal({clsId,clsName}); setBulkClass(clsId); setBulkGroup(firstGroup); };
 
   const confirmAssign = async () => {
@@ -546,6 +491,19 @@ export default function FeesAssignmentPanel() {
     // (e.g. two installment rows) don't create duplicate assignments.
     const processedFeeTypes = new Set<number>();
     try {
+      // Moving to another group: the old group's fees come off, or the student is charged for both.
+      const newTypes = new Set(matchingSchedules.map(s => String(typeof s.fee_type === 'object' && s.fee_type !== null ? (s.fee_type as any).id : s.fee_type)));
+      const oldGroup = groups.find(g => g.name === effectiveCat(assignModal.student));
+      if (assignModal.isEdit && oldGroup && String(oldGroup.id) !== String(grp.id)) {
+        for (const old of assignments.filter(a => String(a.student) === String(assignModal.student.id) && !newTypes.has(String(a.fees_type)))) {
+          if (String(feeTypes.find(t => String(t.id) === String(old.fees_type))?.fees_group) !== String(oldGroup.id)) continue;
+          try {
+            await feesApi.deleteAssignment(old.id, `Fee group changed from ${oldGroup.name} to ${grp.name}.`);
+          } catch (e) {
+            errors.push(`${old.fees_type_name || "Old fee"} stays: ${e instanceof Error ? e.message : "could not be removed"}`);
+          }
+        }
+      }
       for (const matchingSchedule of matchingSchedules) {
         const feeTypeId = typeof matchingSchedule.fee_type === 'object' && matchingSchedule.fee_type !== null
           ? (matchingSchedule.fee_type as any).id
@@ -554,22 +512,41 @@ export default function FeesAssignmentPanel() {
         if (processedFeeTypes.has(feeTypeId)) continue;
         processedFeeTypes.add(feeTypeId);
 
-        const existingAsgn = assignments.find(
-          a => String(a.student) === String(assignModal.student.id) &&
+        const existing = LATEST_ASSIGNMENTS.filter(
+          (a: any) => String(a.student) === String(assignModal.student.id) &&
                String(a.fees_type) === String(feeTypeId)
         );
+        const existingAsgn = existing[0];
 
-        const rawAmount = parseFloat(matchingSchedule.amount || '0');
-        const concPct   = parseConcessionPct(modalConcession);
+        if (existingAsgn && modalConcession === KEEP) continue;
+
+        const rawAmount = scheduleTotal(matchingSchedule);
+        const concPct   = CONCESSIONS.find(c => c.label === modalConcession)?.pct ?? 0;
         const concAmt   = (rawAmount * concPct).toFixed(2);
+
+        // A fee split into terms keeps each term's amount; only the concession changes.
+        if (existing.length > 1) {
+          for (const term of existing as any[]) {
+            try {
+              await feesApi.updateAssignment(term.id, {
+                discount_amount: "0.00", concession_amount: (parseFloat(term.amount || "0") * concPct).toFixed(2), reason: `Concession: ${modalConcession}.`,
+              });
+            } catch (itemErr: any) {
+              errors.push(`${term.fees_type_name || feeTypeId}: ${itemErr?.message || String(itemErr)}`);
+            }
+          }
+          continue;
+        }
 
         const payload: Record<string, unknown> = {
           academic_year:     Number(yearFilter),
           student:           Number(assignModal.student.id),
           fees_type:         feeTypeId,
-          amount:            matchingSchedule.amount,
+          amount:            rawAmount.toFixed(2),
           discount_amount:   '0.00',
           concession_amount: concAmt,
+          by_schedule:       true,
+          reason:            modalConcession === "None" || modalConcession === KEEP ? "" : `Concession: ${modalConcession}.`,
         };
         if (matchingSchedule.due_date) payload.due_date = matchingSchedule.due_date;
 
@@ -604,19 +581,38 @@ export default function FeesAssignmentPanel() {
       return;
     }
 
-    // Only update UI after confirmed DB write — store net annual (after concession)
-    const concPctSave = parseConcessionPct(modalConcession);
-    const netTotal    = rows.reduce((s, r) => s + r.annual * (1 - concPctSave), 0);
-    setOverrides(prev=>({...prev,[assignModal.student.id]:{group:modalGroup,annual:netTotal,concession:modalConcession}}));
+    // The list now shows what was saved
+    setOverrides(prev => { const next = { ...prev }; delete next[assignModal.student.id]; return next; });
     setAssignModal(null);
     showToast(`${assignModal.isEdit?"Assignment updated":"Fees assigned"} for ${assignModal.student.name} — ${modalGroup}.`);
   };
 
-  const confirmPlanSwitch = () => {
-    if(!changePlanModal) return;
-    const plan = PAYMENT_PLANS.find(p=>p.id===selectedPlan);
-    setChangePlanModal(null);
-    showToast(`Payment plan switched to ${plan?.label} for ${changePlanModal.student.name}.`);
+  // Gives this student more (or less) time for everything not fully paid yet.
+  const confirmDueDate = async () => {
+    if (!dueModal || saving) return;
+    if (!newDueDate) { showToast("Choose the new due date."); return; }
+    if (!dueReason.trim()) { showToast("Enter the reason."); return; }
+    const unpaid = LATEST_ASSIGNMENTS.filter((a: any) => String(a.student) === dueModal.id && a.status !== "paid");
+    if (unpaid.length === 0) { showToast("Everything is already paid."); return; }
+    // More time for what is due before the new date; later months and terms keep their own dates.
+    const earlier = unpaid.filter((a: any) => String(a.due_date) < newDueDate);
+    const open = earlier.length > 0 ? earlier : unpaid;
+    setSaving(true);
+    let failed = "";
+    for (const a of open) {
+      try {
+        await feesApi.updateAssignment(a.id, { due_date: newDueDate, reason: dueReason.trim() });
+      } catch (e) {
+        failed = `${a.fees_type_name || "A fee"} was not changed: ${e instanceof Error ? e.message : "please try again"}`;
+      }
+    }
+    try {
+      setAssignments(listData(await feesApi.listAssignments({ academic_year: Number(yearFilter) })));
+    } catch { /* the list refreshes on the next load */ }
+    setSaving(false);
+    if (failed) { showToast(failed); return; }
+    setDueModal(null);
+    showToast(`New due date saved for ${dueModal.name}: ${open.length} fee${open.length === 1 ? "" : "s"}.`);
   };
 
   const confirmBulkAssign = async () => {
@@ -686,9 +682,10 @@ export default function FeesAssignmentPanel() {
             student:           Number(st.id),
             fees_type:         feeTypeId,
             due_date:          matchingSchedule.due_date,
-            amount:            matchingSchedule.amount,
+            amount:            scheduleTotal(matchingSchedule).toFixed(2),
             discount_amount:   '0.00',
             concession_amount: '0.00',
+            by_schedule:       true,
           };
 
           try {
@@ -858,19 +855,7 @@ export default function FeesAssignmentPanel() {
                         const ov      = overrides[st.id];
                         const asgnd   = isAssigned(st);
                         const eCat    = effectiveCat(st);
-                        // Annual total: use schedule amounts × inferred concession % so the
-                        // list always matches the Edit Assignment modal, even when some
-                        // concession_amounts haven't been persisted to DB yet.
-                        const annual  = (() => {
-                          if (!asgnd) return ANNUAL_FEE[st.category as Category] ?? null;
-                          if (ov) return ov.annual;
-                          const schedRows = FEE_SCHEDULES[eCat] ?? [];
-                          if (schedRows.length > 0) {
-                            const pct = STUDENT_CONCESSION_PCT[st.id] ?? 0;
-                            return schedRows.reduce((s, r) => s + r.annual * (1 - pct), 0);
-                          }
-                          return STUDENT_NET_ANNUAL[st.id] ?? ANNUAL_FEE[st.category as Category] ?? null;
-                        })();
+                        const annual  = asgnd ? STUDENT_NET_ANNUAL[st.id] ?? ov?.annual ?? null : null;
                         const isSel   = selected.has(st.id);
                         return (
                           <tr key={st.id} className="fa-row" style={{borderBottom:ri<cls.students.length-1?"1px solid #E8E8EE":"none",background:isSel?"#F5F3FF":"#fff"}}>
@@ -904,7 +889,7 @@ export default function FeesAssignmentPanel() {
                               ) : (
                                 <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
                                   <button style={outlineBtn(true)} onClick={()=>openEditModal(st,cls.name)}>Edit Assignment</button>
-                                  <button style={outlineBtn(true)} onClick={()=>openChangePlan(st)}>Change Plan</button>
+                                  <button style={outlineBtn(true)} onClick={()=>openDueModal(st)}>Change Due Date</button>
                                 </div>
                               )}
                             </td>
@@ -938,8 +923,8 @@ export default function FeesAssignmentPanel() {
           <FeeScheduleTable
             group={modalGroup} concession={modalConcession}
             onGroupChange={setModalGroup} onConcessionChange={setModalConcession}
-            feeSchedules={FEE_SCHEDULES} concessions={CONCESSIONS}
-            groups={groups}
+            feeSchedules={FEE_SCHEDULES} concessions={assignModal.isEdit ? [{ label: KEEP, pct: 0 }, ...CONCESSIONS] : CONCESSIONS}
+            groups={groups} agreed={agreedFor(assignModal.student.id)}
           />
           <ModalFooter>
             <button style={{...outlineBtn(),minWidth:90}} onClick={()=>setAssignModal(null)}>Cancel</button>
@@ -951,49 +936,25 @@ export default function FeesAssignmentPanel() {
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* MODAL 2 — Change Payment Plan                                   */}
+      {/* MODAL 2 — Change Due Date                                       */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {changePlanModal&&(
-        <ModalShell onClose={()=>setChangePlanModal(null)}>
-          <ModalHeader
-            title="Change Payment Plan"
-            subtitle={`${changePlanModal.student.name} · current: 3-Term Plan`}
-            onClose={()=>setChangePlanModal(null)}
-          />
+      {dueModal&&(
+        <ModalShell onClose={()=>setDueModal(null)}>
+          <ModalHeader title="Change Due Date" subtitle={`${dueModal.name} · ${dueModal.admNo}`} onClose={()=>setDueModal(null)}/>
           <div style={{padding:"14px 20px"}}>
             <p style={{margin:"0 0 16px",fontSize:12.5,color:"#5B5E72",lineHeight:1.6}}>
-              Switching plans takes effect from the next due date. A plan-change record is logged automatically.
+              Applies to every fee this student has not fully paid. The change and the reason are kept in the audit trail.
             </p>
-            <div style={{display:"flex",flexDirection:"column",gap:2,marginBottom:18}}>
-              {PAYMENT_PLANS.map((plan,i)=>{
-                const isChosen  = selectedPlan===plan.id;
-                const isCurrent = plan.id==="3-term";
-                return (
-                  <label key={plan.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 14px",border:"1px solid",borderColor:isChosen?"#6D4AFF":"#E8E8EE",borderRadius:9,cursor:"pointer",background:isChosen?"#F5F3FF":"#fff",marginBottom:i<PAYMENT_PLANS.length-1?6:0}}>
-                    <input type="radio" name="plan" checked={isChosen} onChange={()=>setSelectedPlan(plan.id)} style={{accentColor:"#6D4AFF",width:15,height:15,flexShrink:0}}/>
-                    <div style={{flex:1}}>
-                      <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:2}}>
-                        <span style={{fontSize:13,fontWeight:600,color:"#181B2A"}}>{plan.label}</span>
-                        {isCurrent&&<span style={{fontSize:11,fontWeight:600,padding:"2px 8px",borderRadius:20,background:"#dcfce7",color:"#15803d",border:"1px solid #86efac"}}>Current</span>}
-                      </div>
-                      <div style={{fontSize:12,color:"#A0A3B8"}}>{plan.desc}</div>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-            <div>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.08em",color:"#A0A3B8",marginBottom:6}}>REASON FOR CHANGE</div>
-              <textarea
-                value={planReason} onChange={e=>setPlanReason(e.target.value)}
-                placeholder="e.g. Parent requested monthly billing from June 2026"
-                style={{width:"100%",minHeight:70,border:"1px solid #E8E8EE",borderRadius:8,padding:"10px 12px",fontSize:12.5,resize:"vertical",boxSizing:"border-box",fontFamily:"inherit"}}
-              />
-            </div>
+            <label htmlFor="fa-due" style={{display:"block",fontSize:10,fontWeight:700,letterSpacing:"0.08em",color:"#A0A3B8",marginBottom:6}}>NEW DUE DATE</label>
+            <input id="fa-due" type="date" value={newDueDate} onChange={e=>setNewDueDate(e.target.value)}
+              style={{width:"100%",height:38,border:"1px solid #E8E8EE",borderRadius:8,padding:"0 12px",fontSize:13,boxSizing:"border-box",marginBottom:14}}/>
+            <label htmlFor="fa-due-reason" style={{display:"block",fontSize:10,fontWeight:700,letterSpacing:"0.08em",color:"#A0A3B8",marginBottom:6}}>REASON FOR CHANGE</label>
+            <textarea id="fa-due-reason" value={dueReason} onChange={e=>setDueReason(e.target.value)} placeholder="e.g. Parent asked for time until 15 June"
+              style={{width:"100%",minHeight:70,border:"1px solid #E8E8EE",borderRadius:8,padding:"10px 12px",fontSize:12.5,resize:"vertical",boxSizing:"border-box",fontFamily:"inherit"}}/>
           </div>
           <ModalFooter>
-            <button style={{...outlineBtn(),minWidth:90}} onClick={()=>setChangePlanModal(null)}>Cancel</button>
-            <button style={{...primaryBtn(),minWidth:160}} onClick={confirmPlanSwitch}>Confirm Plan Switch</button>
+            <button style={{...outlineBtn(),minWidth:90}} onClick={()=>setDueModal(null)}>Cancel</button>
+            <button style={{...primaryBtn(),minWidth:140,opacity:saving?0.7:1}} onClick={()=>void confirmDueDate()} disabled={saving}>{saving?"Saving…":"Save Due Date"}</button>
           </ModalFooter>
         </ModalShell>
       )}

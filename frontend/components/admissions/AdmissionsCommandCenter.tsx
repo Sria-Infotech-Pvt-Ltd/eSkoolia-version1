@@ -1,15 +1,16 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
-import { X, RefreshCw, Plus, Search, Send, Phone, MessageSquare, FileCheck, Copy, CheckCircle2, Sparkles, BarChart2 } from "lucide-react";
+import { X, Download, RefreshCw, Plus, Search, Send, Phone, MessageSquare, FileCheck, Copy, CheckCircle2, Sparkles, BarChart2 } from "lucide-react";
 import { AnimatePresence } from "framer-motion";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import type { ApiInquiry, ApiSchoolClass, ApiAdminSetup, ApiList, ClassConfig, DrawerForm, LogForm, MorningBriefData, StageTab } from "@/types/admissions";
 import { MorningBrief } from "./command-center/MorningBrief";
 import { ClassPortfolioGrid } from "./command-center/ClassPortfolioGrid";
-import { ClassWorkspace } from "./command-center/ClassWorkspace";
+import { ClassWorkspace, exportCSV } from "./command-center/ClassWorkspace";
 import AIMessageComposer from "./AIMessageComposer";
 
 function listData<T>(value: ApiList<T> | undefined | null): T[] {
@@ -25,7 +26,7 @@ function formatDate(value?: string | null) {
 }
 
 function initialDrawerForm(today: string): DrawerForm {
-  const tomorrow = new Date(new Date(today + "T00:00:00").getTime() + 864e5).toISOString().slice(0, 10);
+  const tomorrow = toLocalISODate(new Date(new Date(today + "T00:00:00").getTime() + 864e5));
   return { full_name: "", phone: "", email: "", school_class: "", no_of_child: "1", source: "", reference: "", query_date: today, next_follow_up_date: today, assigned: "", description: "", active_status: "1", note: "", child_name: "", child_dob: "", child_gender: "", parent_occupation: "", previous_school: "", reason_for_change: "", budget_range: "", preferred_contact_time: "", sibling_count: "0", specific_requirements: "", relationship: "", alternate_phone: "", home_area: "", has_sibling_enrolled: "", sibling_name: "", sibling_class_name: "", referred_by: "", preferred_visit_date: tomorrow, preferred_visit_time: "" };
 }
 
@@ -186,7 +187,7 @@ const btnGhost: React.CSSProperties = { height: 36, background: "transparent", b
 const overlay: React.CSSProperties = { position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" };
 
 export function AdmissionsCommandCenter() {
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => toLocalISODate(), []);
   const searchParams = useSearchParams();
 
   const [inquiries, setInquiries] = useState<ApiInquiry[]>([]);
@@ -201,7 +202,7 @@ export function AdmissionsCommandCenter() {
   const [showAdmissionModal, setShowAdmissionModal] = useState(false);
   const [admissionSection, setAdmissionSection] = useState(0);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [drawerForm, setDrawerForm] = useState<DrawerForm>(initialDrawerForm(new Date().toISOString().slice(0, 10)));
+  const [drawerForm, setDrawerForm] = useState<DrawerForm>(initialDrawerForm(toLocalISODate()));
   const [drawerErrors, setDrawerErrors] = useState<Record<string, string>>({});
   const [drawerSaving, setDrawerSaving] = useState(false);
   const [quickAddMode, setQuickAddMode] = useState(true);
@@ -273,7 +274,7 @@ export function AdmissionsCommandCenter() {
   useEffect(() => {
     const prefillPhone = searchParams?.get("prefill_phone");
     if (!prefillPhone) return;
-    const t = new Date().toISOString().slice(0, 10);
+    const t = toLocalISODate();
     setEditingId(null);
     setDrawerForm({ ...initialDrawerForm(t), phone: prefillPhone });
     setDrawerErrors({});
@@ -285,7 +286,7 @@ export function AdmissionsCommandCenter() {
   const stats = useMemo(() => {
     const total    = inquiries.length;
     const enrolled = inquiries.filter((i) => i.status === "enrolled").length;
-    const weekAgo  = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+    const weekAgo  = toLocalISODate(new Date(Date.now() - 7 * 864e5));
     const newThisWeek = inquiries.filter((i) => i.query_date && i.query_date >= weekAgo).length;
     const overdue  = inquiries.filter((i) => i.active_status === 1 && i.next_follow_up_date && i.next_follow_up_date < today).length;
     return { total, enrolled, newThisWeek, overdue };
@@ -373,7 +374,7 @@ export function AdmissionsCommandCenter() {
   };
 
   const openEditAdmission = (inq: ApiInquiry) => {
-    const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+    const tomorrow = toLocalISODate(new Date(Date.now() + 864e5));
     const legacy = parseLegacyInquiryDescription(inq.description || "");
     setEditingId(inq.id);
     setDrawerForm({
@@ -517,7 +518,7 @@ export function AdmissionsCommandCenter() {
   };
 
   const openLogModal = (inq: ApiInquiry) => {
-    const nextDate = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+    const nextDate = toLocalISODate(new Date(Date.now() + 2 * 864e5));
     setLogInquiry(inq); setLogForm({ outcome: "", note: "", next_follow_up_date: nextDate, status: inq.status || "contacted" }); setShowLogModal(true);
   };
 
@@ -571,9 +572,13 @@ export function AdmissionsCommandCenter() {
     if (!waInquiry?.phone) return;
     window.open(`https://wa.me/91${waInquiry.phone}?text=${encodeURIComponent(waEdited)}`, "_blank");
     setShowWAModal(false);
-    const nextDate = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+    const nextDate = toLocalISODate(new Date(Date.now() + 2 * 864e5));
     setLogInquiry(waInquiry); setLogForm({ outcome: "whatsapp_sent", note: "WhatsApp sent via Command Center", next_follow_up_date: nextDate, status: "contacted" }); setShowLogModal(true);
   };
+
+  const shownInquiries = globalSearch
+    ? inquiries.filter((i) => i.full_name.toLowerCase().includes(globalSearch.toLowerCase()) || i.phone.includes(globalSearch))
+    : inquiries;
 
   return (
     <div style={{ fontFamily: "inherit" }}>
@@ -611,6 +616,7 @@ export function AdmissionsCommandCenter() {
                 </div>
                 <button onClick={() => void loadAll()} title="Refresh" className="border border-gray-200 rounded-lg p-2 text-gray-400 hover:text-gray-700 transition-colors"><RefreshCw size={14} /></button>
                 {/* <button onClick={() => { setBroadcastMsg(""); setBroadcastDone(0); setShowBroadcastModal(true); }} className="flex items-center gap-1.5 border border-indigo-200 bg-indigo-50 text-indigo-700 rounded-lg px-3 py-1.5 text-sm hover:bg-indigo-100 transition-colors"><Send size={12} /> Broadcast</button> */}
+                <button onClick={() => exportCSV(shownInquiries, "all_enquiries.csv")} disabled={shownInquiries.length === 0} className="flex items-center gap-1.5 border border-gray-200 text-gray-700 rounded-lg px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 transition-colors"><Download size={13} /> Export</button>
                 <button onClick={openNewAdmission} className="flex items-center gap-1.5 bg-indigo-600 text-white rounded-lg px-4 py-1.5 text-sm font-semibold shadow-sm hover:bg-indigo-700 transition-colors"><Plus size={13} /> New Enquiry</button>
               </div>
             </div>
@@ -629,7 +635,7 @@ export function AdmissionsCommandCenter() {
                 <ClassWorkspace
                   selectedClassId={selectedClassId ?? null}
                   classes={classes}
-                  allInquiries={globalSearch ? inquiries.filter((i) => i.full_name.toLowerCase().includes(globalSearch.toLowerCase()) || i.phone.includes(globalSearch)) : inquiries}
+                  allInquiries={shownInquiries}
                   today={today}
                   onOpenLog={openLogModal}
                   onOpenCall={openCallModal}
@@ -696,7 +702,7 @@ export function AdmissionsCommandCenter() {
               </div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {[{ label: "+1 day", days: 1 }, { label: "+2 days", days: 2 }, { label: "+1 week", days: 7 }, { label: "+2 weeks", days: 14 }].map(({ label, days }) => (
-                  <button key={days} onClick={() => setLogForm((f) => ({ ...f, next_follow_up_date: new Date(Date.now() + days * 864e5).toISOString().slice(0, 10) }))} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--line, #e5e7eb)", background: "transparent", cursor: "pointer" }}>{label}</button>
+                  <button key={days} onClick={() => setLogForm((f) => ({ ...f, next_follow_up_date: toLocalISODate(new Date(Date.now() + days * 864e5)) }))} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--line, #e5e7eb)", background: "transparent", cursor: "pointer" }}>{label}</button>
                 ))}
               </div>
             </div>
@@ -806,7 +812,7 @@ export function AdmissionsCommandCenter() {
           onClose={() => setShowAIComposer(false)}
           onSent={() => {
             setShowAIComposer(false);
-            const nextDate = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+            const nextDate = toLocalISODate(new Date(Date.now() + 2 * 864e5));
             setLogInquiry(waInquiry);
             setLogForm({ outcome: "whatsapp_sent", note: "AI-composed WhatsApp sent via Command Center", next_follow_up_date: nextDate, status: "contacted" });
             setShowLogModal(true);
@@ -1035,7 +1041,7 @@ export function AdmissionsCommandCenter() {
                       <input value={drawerForm.next_follow_up_date} onChange={(e) => setDf("next_follow_up_date", e.target.value)} style={inp(Boolean(drawerErrors.next_follow_up_date))} type="date" />
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" as const }}>
                         {[{ label: "+1 day", days: 1 }, { label: "+2 days", days: 2 }, { label: "+1 week", days: 7 }].map(({ label, days }) => (
-                          <button key={days} type="button" onClick={() => setDf("next_follow_up_date", new Date(Date.now() + days * 864e5).toISOString().slice(0, 10))} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--line, #e5e7eb)", background: "transparent", cursor: "pointer" }}>{label}</button>
+                          <button key={days} type="button" onClick={() => setDf("next_follow_up_date", toLocalISODate(new Date(Date.now() + days * 864e5)))} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--line, #e5e7eb)", background: "transparent", cursor: "pointer" }}>{label}</button>
                         ))}
                       </div>
                     </div>

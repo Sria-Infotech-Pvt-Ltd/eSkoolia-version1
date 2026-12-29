@@ -10,11 +10,15 @@ import calendar
 from datetime import date, timedelta
 from decimal import Decimal
 
+from apps.attendance.rates import attended_percent
 from django.db.models import Count, DecimalField, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
+
+from apps.students.leaving import visible_to_parent
 
 from .permissions import IsParentPortalUser
 
@@ -41,7 +45,7 @@ def _resolve_child(request):
 
     try:
         return Student.objects.select_related("current_class", "current_section", "school").get(
-            id=child_id, guardian=guardian, status="active",
+            visible_to_parent(), id=child_id, guardian=guardian,
         )
     except (Student.DoesNotExist, ValueError):
         raise NotFound("Not found.")
@@ -72,7 +76,7 @@ class ParentMeView(APIView):
 
         children = (
             guardian.students.select_related("current_class", "current_section")
-            .filter(status="active")
+            .filter(visible_to_parent())
             .order_by("first_name", "last_name")
         )
 
@@ -122,7 +126,7 @@ class ChildrenListView(APIView):
 
         children = (
             guardian.students.select_related("current_class", "current_section")
-            .filter(status="active")
+            .filter(visible_to_parent())
             .order_by("first_name", "last_name")
         )
 
@@ -142,6 +146,7 @@ class ChildrenListView(APIView):
             .annotate(
                 present=Count("id", filter=Q(attendance_type="P")),
                 late=Count("id", filter=Q(attendance_type="L")),
+                half_day=Count("id", filter=Q(attendance_type="F")),
                 total=Count("id", filter=~Q(attendance_type="H")),
             )
         }
@@ -150,7 +155,7 @@ class ChildrenListView(APIView):
         for s in children:
             att = att_map.get(s.id)
             if att and att["total"] > 0:
-                pct = round((att["present"] + att["late"]) / att["total"] * 100, 1)
+                pct = attended_percent(att["present"], att["late"], att["half_day"], att["total"] - att["present"] - att["late"] - att["half_day"])
             else:
                 pct = None
 
@@ -194,7 +199,7 @@ class ChildDetailView(APIView):
         try:
             student = Student.objects.select_related(
                 "current_class", "current_section"
-            ).get(id=pk, guardian=guardian, status="active")
+            ).get(visible_to_parent(), id=pk, guardian=guardian)
         except Student.DoesNotExist:
             return Response({"detail": "Not found."}, status=404)
 
@@ -216,38 +221,16 @@ class ChildDetailView(APIView):
 
         att_pct = None
         if att["total"]:
-            att_pct = round((att["present"] + att["late"]) / att["total"] * 100, 1)
+            att_pct = attended_percent(**att)
 
         # ── Recent exam marks ─────────────────────────────────────────────────
-        from apps.exams.models import ExamMark
+        from apps.exams.marks import results_of
 
-        marks_qs = ExamMark.objects.select_related(
-            "exam", "exam__exam_type", "schedule__subject"
-        ).filter(
-            student=student,
-            school=student.school,
-        ).order_by("exam__exam_type__title", "schedule__exam_date")
-
-        marks_data = []
-        for m in marks_qs:
-            try:
-                marks_data.append(
-                    {
-                        "subject": m.schedule.subject.name if (m.schedule and m.schedule.subject) else "",
-                        "exam_name": m.exam.name if m.exam else "",
-                        "term": m.exam.exam_type.title if (m.exam and m.exam.exam_type) else "",
-                        "obtained": float(m.obtained_marks) if m.obtained_marks is not None else 0.0,
-                        "full_marks": float(m.schedule.full_marks) if (m.schedule and m.schedule.full_marks) else 100.0,
-                        "pass_marks": float(m.schedule.pass_marks) if (m.schedule and m.schedule.pass_marks) else 33.0,
-                        "absent": m.absent,
-                        "exam_date": m.schedule.exam_date.isoformat() if (m.schedule and m.schedule.exam_date) else None,
-                    }
-                )
-            except Exception:
-                continue
+        marks_data = results_of(student, published_only=True)
 
         # ── Behaviour points ──────────────────────────────────────────────────
         from apps.behaviour.models import AssignedIncident
+        from apps.students.subjects import subjects_of
 
         beh = AssignedIncident.objects.filter(
             student=student,
@@ -308,6 +291,7 @@ class ChildDetailView(APIView):
                 },
                 "recent_marks": marks_data,
                 "behaviour_points": behaviour_points,
+                "subjects": subjects_of(student),
                 # ── Onboarding-captured profile data (as recorded at admission) ──
                 "contact": {
                     "phone": student.phone,
@@ -397,7 +381,7 @@ class ChildAttendanceCalendarView(APIView):
 
         try:
             student = Student.objects.get(
-                id=child_id, guardian=guardian, status="active"
+                visible_to_parent(), id=child_id, guardian=guardian
             )
         except Student.DoesNotExist:
             return Response({"detail": "Not found."}, status=404)
@@ -500,7 +484,7 @@ class ChildFeesView(APIView):
 
         try:
             student = Student.objects.get(
-                id=child_id, guardian=guardian, status="active"
+                visible_to_parent(), id=child_id, guardian=guardian
             )
         except Student.DoesNotExist:
             return Response({"detail": "Not found."}, status=404)
@@ -509,7 +493,7 @@ class ChildFeesView(APIView):
 
         # Aggregate paid per assignment in one query
         paid_sub = (
-            Payment.objects.filter(assignment=OuterRef("pk"))
+            Payment.objects.filter(assignment=OuterRef("pk"), status="posted")
             .values("assignment")
             .annotate(total=Sum("amount_paid"))
             .values("total")
@@ -524,14 +508,14 @@ class ChildFeesView(APIView):
 
         # Build grouped structure
         groups: dict[str, list] = {}
-        total_billed = 0
-        total_paid_sum = 0
+        total_billed = total_paid_sum = total_due = Decimal("0.00")
 
         for a in assignments:
-            net = float(a.amount) - float(a.discount_amount)
-            net = max(net, 0)
-            paid = float(a.paid_total or 0)
-            due = max(net - paid, 0)
+            off = a.discount_amount + a.concession_amount
+            net = max(a.amount - off, Decimal("0.00"))
+            paid = a.paid_total
+            due = max(net - paid, Decimal("0.00"))
+            total_due += due
             total_billed += net
             total_paid_sum += paid
 
@@ -541,10 +525,10 @@ class ChildFeesView(APIView):
                     "id": a.id,
                     "fee_name": a.fees_type.name if a.fees_type else "—",
                     "amount": float(a.amount),
-                    "discount": float(a.discount_amount),
-                    "net_amount": round(net, 2),
-                    "paid_amount": round(paid, 2),
-                    "due_amount": round(due, 2),
+                    "discount": float(off),
+                    "net_amount": float(net),
+                    "paid_amount": float(paid),
+                    "due_amount": float(due),
                     "due_date": str(a.due_date),
                     "status": a.status,
                 }
@@ -555,9 +539,9 @@ class ChildFeesView(APIView):
                 "child_id": student.id,
                 "child_name": f"{student.first_name} {student.last_name}".strip(),
                 "summary": {
-                    "total_billed": round(total_billed, 2),
-                    "total_paid": round(total_paid_sum, 2),
-                    "total_due": round(max(total_billed - total_paid_sum, 0), 2),
+                    "total_billed": float(total_billed),
+                    "total_paid": float(total_paid_sum),
+                    "total_due": float(total_due),
                 },
                 "groups": [
                     {"group_name": name, "items": items}
@@ -609,7 +593,115 @@ class ParentNoticesView(APIView):
         return Response(result)
 
 
+class ParentClassUpdatesView(APIView):
+    """GET /api/v1/parent/updates/?child_id=<id> — what the teachers told this child's class."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsParentPortalUser]
+
+    def get(self, request):
+        from apps.communication.class_updates import updates_for
+
+        student = _resolve_child(request)
+        return Response(updates_for(student.school_id, [(student.current_class_id, student.current_section_id)]))
+
+
+class ParentAbsencesView(APIView):
+    """
+    GET  /api/v1/parent/absences/?child_id=<id>  the child's reported absences, newest first
+    POST /api/v1/parent/absences/?child_id=<id>  {from_date, to_date, reason, note}
+    """
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsParentPortalUser]
+
+    def get(self, request):
+        from apps.attendance.absence import as_row, mark_reported_absences
+
+        student = _resolve_child(request)
+        mark_reported_absences(student.school_id)
+        rows = student.absence_reports.filter(cancelled_at__isnull=True).select_related("reported_by")[:20]
+        return Response([as_row(r) for r in rows])
+
+    def post(self, request):
+        from apps.attendance.absence import as_row, mark_reported_absences
+        from apps.communication import events
+        from .serializers import AbsenceReportSerializer
+
+        student = _resolve_child(request)
+        if student.status != "active":
+            return Response({"detail": f"{student.first_name} is no longer in this school."}, status=400)
+        serializer = AbsenceReportSerializer(data=request.data, context={"student": student})
+        serializer.is_valid(raise_exception=True)
+        report = serializer.save(student=student, school=student.school, reported_by=request.user)
+        mark_reported_absences(student.school_id)
+        events.absence_reported(report)
+        return Response(as_row(report), status=201)
+
+
+class ParentAbsenceWithdrawView(APIView):
+    """DELETE /api/v1/parent/absences/<id>/ — the child will come after all."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsParentPortalUser]
+
+    def delete(self, request, pk):
+        from rest_framework.exceptions import NotFound, ValidationError
+
+        from apps.attendance.absence import take_back
+        from apps.attendance.models import AbsenceReport
+        from apps.communication import events
+
+        report = AbsenceReport.objects.filter(
+            pk=pk, student__guardian=request.user.guardian_profile, cancelled_at__isnull=True,
+        ).select_related("student", "school").first()
+        if not report:
+            raise NotFound("Not found.")
+        if report.to_date < timezone.localdate():
+            raise ValidationError({"detail": "This absence is already over."})
+        take_back(report)
+        events.absence_reported(report, withdrawn=True)
+        return Response(status=204)
+
+
 # ── Item 5: Academics — Timetable, Homework, Syllabus ──────────────────────────
+
+def class_timetable(student):
+    """The week of the student's class and section, in day and time order."""
+    from apps.academics.models import ClassRoutineSlot
+
+    if not student.current_class_id:
+        return []
+
+    year = _current_academic_year(student.school)
+    qs = ClassRoutineSlot.objects.select_related("subject", "teacher", "period").filter(
+        school=student.school,
+        school_class_id=student.current_class_id,
+        section_id=student.current_section_id,
+        active_status=True,
+        is_break=False,
+    )
+    if year:
+        qs = qs.filter(academic_year=year)
+
+    slots = [
+        {
+            "day_of_week": slot.day,
+            "period_number": slot.period.period if slot.period else slot.class_period_id,
+            "subject": slot.subject.name if slot.subject else "",
+            "teacher": (
+                f"{slot.teacher.first_name} {slot.teacher.last_name}".strip()
+                if slot.teacher else ""
+            ),
+            "start_time": slot.start_time.strftime("%H:%M") if slot.start_time else None,
+            "end_time": slot.end_time.strftime("%H:%M") if slot.end_time else None,
+            "room": slot.room or "",
+        }
+        for slot in qs
+    ]
+    slots.sort(key=lambda s: (WEEKDAY_ORDER.get(s["day_of_week"], 99), s["start_time"] or ""))
+    return slots
+
 
 class ParentTimetableView(APIView):
     """
@@ -624,41 +716,8 @@ class ParentTimetableView(APIView):
     permission_classes = [IsParentPortalUser]
 
     def get(self, request):
-        from apps.academics.models import ClassRoutineSlot
-
         student = _resolve_child(request)
-        if not student.current_class_id:
-            return Response({"child_id": student.id, "slots": []})
-
-        year = _current_academic_year(student.school)
-        qs = ClassRoutineSlot.objects.select_related("subject", "teacher").filter(
-            school=student.school,
-            school_class_id=student.current_class_id,
-            section_id=student.current_section_id,
-            active_status=True,
-            is_break=False,
-        )
-        if year:
-            qs = qs.filter(academic_year=year)
-
-        slots = [
-            {
-                "day_of_week": slot.day,
-                "period_number": slot.period.period if slot.period else slot.class_period_id,
-                "subject": slot.subject.name if slot.subject else "",
-                "teacher": (
-                    f"{slot.teacher.first_name} {slot.teacher.last_name}".strip()
-                    if slot.teacher else ""
-                ),
-                "start_time": slot.start_time.strftime("%H:%M") if slot.start_time else None,
-                "end_time": slot.end_time.strftime("%H:%M") if slot.end_time else None,
-                "room": slot.room or "",
-            }
-            for slot in qs
-        ]
-        slots.sort(key=lambda s: (WEEKDAY_ORDER.get(s["day_of_week"], 99), s["start_time"] or ""))
-
-        return Response({"child_id": student.id, "slots": slots})
+        return Response({"child_id": student.id, "slots": class_timetable(student)})
 
 
 class ParentHomeworkView(APIView):
@@ -787,38 +846,19 @@ class ParentResultsView(APIView):
     GET /api/v1/parent/results/?child_id=<id>
 
     Returns the child's exam marks, grouped by exam type (term).
-    Only marks belonging to a published exam (exam.is_result_published)
-    are returned — unpublished results stay invisible to parents.
+    Only marks whose result the school has published are returned — unpublished results stay invisible to parents.
     """
 
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsParentPortalUser]
 
     def get(self, request):
-        from apps.exams.models import ExamMark
+        from apps.exams.marks import results_of
 
         student = _resolve_child(request)
-
-        marks_qs = ExamMark.objects.select_related(
-            "exam", "exam__exam_type", "schedule__subject",
-        ).filter(
-            student=student,
-            school=student.school,
-            exam__is_result_published=True,
-        ).order_by("exam__exam_type__title", "schedule__subject__name")
-
         groups: dict = {}
-        for m in marks_qs:
-            term = m.exam.exam_type.title if (m.exam and m.exam.exam_type) else ""
-            groups.setdefault(term, []).append({
-                "subject": m.schedule.subject.name if (m.schedule and m.schedule.subject) else "",
-                "exam_name": m.exam.name if m.exam else "",
-                "obtained": float(m.obtained_marks) if m.obtained_marks is not None else 0.0,
-                "full_marks": float(m.schedule.full_marks) if (m.schedule and m.schedule.full_marks) else 100.0,
-                "pass_marks": float(m.schedule.pass_marks) if (m.schedule and m.schedule.pass_marks) else 33.0,
-                "absent": m.absent,
-                "exam_date": m.schedule.exam_date.isoformat() if (m.schedule and m.schedule.exam_date) else None,
-            })
+        for row in results_of(student, published_only=True):
+            groups.setdefault(row["term"], []).append(row)
 
         return Response({
             "child_id": student.id,
@@ -839,52 +879,11 @@ class ParentReportCardView(APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsParentPortalUser]
 
-    def _grade_for(self, scales, percent):
-        for scale in scales:
-            if scale.min_percent <= percent <= scale.max_percent:
-                return scale.name
-        return ""
-
     def get(self, request):
-        from apps.exams.models import ExamGradeScale, ExamMark
+        from apps.exams.marks import results_of
 
         student = _resolve_child(request)
-
-        scales = list(ExamGradeScale.objects.filter(school=student.school).order_by("-min_percent"))
-
-        marks_qs = ExamMark.objects.select_related(
-            "exam", "exam__exam_type", "schedule__subject",
-        ).filter(
-            student=student,
-            school=student.school,
-            exam__is_result_published=True,
-        ).order_by("exam__exam_type__title", "schedule__subject__name")
-
-        rows = []
-        for m in marks_qs:
-            full_marks = float(m.schedule.full_marks) if (m.schedule and m.schedule.full_marks) else 100.0
-            pass_marks = float(m.schedule.pass_marks) if (m.schedule and m.schedule.pass_marks) else 33.0
-            obtained = float(m.obtained_marks) if m.obtained_marks is not None else 0.0
-            percent = (obtained / full_marks * 100) if full_marks else 0.0
-
-            if m.absent:
-                pass_fail = "Absent"
-            elif obtained >= pass_marks:
-                pass_fail = "Pass"
-            else:
-                pass_fail = "Fail"
-
-            rows.append({
-                "subject": m.schedule.subject.name if (m.schedule and m.schedule.subject) else "",
-                "term": m.exam.exam_type.title if (m.exam and m.exam.exam_type) else "",
-                "obtained": obtained,
-                "full_marks": full_marks,
-                "pass_marks": pass_marks,
-                "grade": self._grade_for(scales, percent) if not m.absent else "",
-                "pass_fail": pass_fail,
-            })
-
-        return Response({"child_id": student.id, "rows": rows})
+        return Response({"child_id": student.id, "rows": results_of(student, published_only=True)})
 
 
 # ── Item 7: Messages (Two-Way) ───────────────────────────────────────────────────
@@ -924,6 +923,8 @@ class ParentMessagesView(APIView):
         serializer.is_valid(raise_exception=True)
         message = serializer.save(sender=user, school=guardian.school)
         push_new_message(message)
+        from apps.communication import events
+        events.message_received(message)
         return Response(
             InAppMessageSerializer(message, context={"request": request}).data, status=201,
         )
@@ -957,7 +958,7 @@ class ParentBehaviourView(APIView):
                 "id": ai.id,
                 "incident_title": ai.incident.title if ai.incident else "",
                 "point": ai.point,
-                "date": ai.created_at.date().isoformat(),
+                "date": timezone.localtime(ai.created_at).date().isoformat(),
                 "note": ai.incident.description if ai.incident else "",
             }
             for ai in incidents_qs
@@ -1020,27 +1021,17 @@ class ChildTeachersView(APIView):
 
     def get(self, request):
         from django.db.models import Q
-        from apps.academics.models import ClassSubjectAssignment, ClassTeacherAssignment
+        from apps.academics.class_teachers import class_teachers_of
+        from apps.academics.models import ClassSubjectAssignment
 
         student = _resolve_child(request)
         if not student.current_class_id:
             return Response([])
 
-        teachers: dict = {}
-
-        ct_qs = ClassTeacherAssignment.objects.select_related("teacher").filter(
-            school_class_id=student.current_class_id,
-            section_id=student.current_section_id,
-            school=student.school,
-            active_status=True,
-        )
-        for ct in ct_qs:
-            if ct.teacher_id and ct.teacher_id not in teachers:
-                teachers[ct.teacher_id] = {
-                    "id": ct.teacher_id,
-                    "name": f"{ct.teacher.first_name} {ct.teacher.last_name}".strip() or ct.teacher.username,
-                    "role": "Class Teacher",
-                }
+        teachers: dict = {
+            t.pk: {"id": t.pk, "name": t.get_full_name() or t.username, "role": "Class Teacher"}
+            for t in class_teachers_of(student)
+        }
 
         subj_qs = ClassSubjectAssignment.objects.select_related("teacher", "subject").filter(
             Q(section_id__isnull=True) | Q(section_id=student.current_section_id),

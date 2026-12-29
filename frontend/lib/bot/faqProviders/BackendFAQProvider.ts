@@ -62,7 +62,8 @@ export class BackendFAQProvider implements FAQProvider {
     let best: { topicKey: string; len: number } | null = null;
     for (const entry of this.entries) {
       for (const kw of entry.keywords) {
-        if (norm.includes(kw.toLowerCase()) && (!best || kw.length > best.len)) {
+        // From the start of a word, so "holiday" also answers "holidays" but not a name that merely contains it.
+        if (` ${norm}`.includes(` ${kw.toLowerCase()}`) && (!best || kw.length > best.len)) {
           best = { topicKey: entry.topic_key, len: kw.length };
         }
       }

@@ -12,7 +12,6 @@ interface Props {
   onError: (msg: string) => void;
 }
 
-const DEFAULT_PASSWORD = '123456';
 
 export function SetInitialPasswordModal({ user, onClose, onSuccess, onError }: Props) {
   const [mode, setMode] = useState<'default' | 'manual' | null>(null);
@@ -30,8 +29,8 @@ export function SetInitialPasswordModal({ user, onClose, onSuccess, onError }: P
         setValidationError('Please enter a password.');
         return;
       }
-      if (manualPwd.trim().length < 6) {
-        setValidationError('Password must be at least 6 characters.');
+      if (manualPwd.trim().length < 8) {
+        setValidationError('Password must be at least 8 characters.');
         return;
       }
     }
@@ -47,7 +46,7 @@ export function SetInitialPasswordModal({ user, onClose, onSuccess, onError }: P
         onError(res.message || 'Failed to set password.');
         return;
       }
-      setResult(res.passwordBackup || (mode === 'default' ? DEFAULT_PASSWORD : manualPwd));
+      setResult(res.passwordBackup);
       onSuccess(res.message, res.passwordBackup || '');
     } catch {
       onError('Unexpected error. Please try again.');
@@ -147,14 +146,14 @@ export function SetInitialPasswordModal({ user, onClose, onSuccess, onError }: P
                   <div className="flex items-center gap-2 mb-0.5">
                     <ShieldCheck size={14} className="text-[var(--pu,#3b5bdb)] shrink-0" />
                     <span className="text-sm font-medium text-[var(--ink-1,#0f172a)]">
-                      Use Default Password
+                      Create a Password for Me
                     </span>
                     <span className="ml-auto text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[var(--pu-soft,#e0eaff)] text-[var(--pu,#3b5bdb)]">
                       Quick
                     </span>
                   </div>
                   <p className="text-xs text-[var(--ink-3,#64748b)] pl-5">
-                    Sets the password to <span className="font-mono font-semibold">{DEFAULT_PASSWORD}</span>. User must change it on first login.
+                    Makes a random password and shows it to you once, to hand over. Must change on first login.
                   </p>
                 </button>
 
@@ -194,7 +193,7 @@ export function SetInitialPasswordModal({ user, onClose, onSuccess, onError }: P
                       type={showPwd ? 'text' : 'password'}
                       value={manualPwd}
                       onChange={e => { setManualPwd(e.target.value); setValidationError(''); }}
-                      placeholder="Min. 6 characters"
+                      placeholder="At least 8 characters"
                       className={[
                         'w-full h-10 px-3 pr-10 rounded-lg border text-sm font-mono outline-none transition-colors',
                         validationError

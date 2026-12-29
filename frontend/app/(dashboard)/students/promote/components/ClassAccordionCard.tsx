@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import type { PromotionRecord } from '@/lib/promotion-api';
 import PromoteCircularProgress from './PromoteCircularProgress';
 import PromoteSectionTabs, { type SectionTabItem } from './PromoteSectionTabs';
-import PromoteStudentTable, { type RecordDecision } from './PromoteStudentTable';
+import PromoteStudentTable, { type NewSection, type RecordDecision } from './PromoteStudentTable';
 import BulkActionFooter from './BulkActionFooter';
 
 export type ClassGroup = {
@@ -29,15 +29,8 @@ interface Props {
   onPromoteAll?: (records: PromotionRecord[]) => void;
   onNotPromotedAll?: (records: PromotionRecord[]) => void;
   onResetAll?: (records: PromotionRecord[]) => void;
-  // additional props used by StudentPromotePanel
-  batchStatus?: string;
-  batchIsEditable?: boolean;
-  recordDecisions?: Record<number, unknown>;
-  aiLoadingId?: number | null;
-  onDecisionChange?: (...args: any[]) => void;
-  onAskAi?: (recordId: number) => void;
-  fieldStyle?: unknown;
-  renderStatusBadge?: (status: any) => React.ReactNode;
+  newSections?: NewSection[];
+  onSectionChange?: (record: PromotionRecord, sectionId: number) => void;
 }
 
 export default function ClassAccordionCard({
@@ -54,6 +47,8 @@ export default function ClassAccordionCard({
   onPromoteAll = () => {},
   onNotPromotedAll = () => {},
   onResetAll = () => {},
+  newSections,
+  onSectionChange,
 }: Props) {
   const [activeKey, setActiveKey] = useState<string>(group.sections[0]?.key ?? '');
 
@@ -185,6 +180,8 @@ export default function ClassAccordionCard({
             />
           )}
           <PromoteStudentTable
+            newSections={newSections}
+            onSectionChange={onSectionChange}
             records={sectionRecords}
             decisions={decisions}
             selectedIds={sectionSelectedIds}

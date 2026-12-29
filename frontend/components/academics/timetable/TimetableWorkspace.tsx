@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { printElement } from "@/lib/document-branding";
 import {
   autoGenerateRoutine,
   clearSlot,
@@ -417,6 +418,13 @@ function ClassTimetableTab({
     } finally { setGenerating(false); }
   };
 
+  const gridRef = useRef<HTMLDivElement>(null);
+  const printTimetable = async () => {
+    if (!gridRef.current || !section) return;
+    const opened = await printElement(gridRef.current, `Class Timetable: ${section.className} - Section ${section.name}`, { landscape: true });
+    if (!opened) showToast("Allow pop-ups for this site to print the timetable.", "error");
+  };
+
   const clashCount  = teacherClashes.length;
   const sectionMeta = LEVEL_GROUPS.find((lg) => lg.code === section?.level);
 
@@ -457,7 +465,7 @@ function ClassTimetableTab({
         <button onClick={() => { void refetch(); void refetchClashes(); }} className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#E2E8F0] text-[#5B5E72] text-[13px] font-semibold hover:bg-[#F8FAFC] transition-colors">
           <RefreshCw size={14} /> Refresh
         </button>
-        <button onClick={() => window.print()} className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#E2E8F0] text-[#5B5E72] text-[13px] font-semibold hover:bg-[#F8FAFC] transition-colors ml-auto">
+        <button disabled={!sectionId} onClick={() => void printTimetable()} className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#E2E8F0] text-[#5B5E72] text-[13px] font-semibold hover:bg-[#F8FAFC] transition-colors ml-auto disabled:opacity-40">
           <Printer size={14} /> Print
         </button>
       </div>
@@ -537,7 +545,7 @@ function ClassTimetableTab({
         </div>
       ) : (
         /* ══ TIMETABLE GRID ══ */
-        <div className="overflow-x-auto rounded-2xl shadow-xl border border-[#E2E8F0]" style={{ background: "#fff" }}>
+        <div ref={gridRef} className="overflow-x-auto rounded-2xl shadow-xl border border-[#E2E8F0]" style={{ background: "#fff" }}>
           <table className="w-full border-collapse" style={{ minWidth: `${72 + columns.length * 108}px` }}>
             <thead>
               <tr>
@@ -638,7 +646,7 @@ function ClassTimetableTab({
                               </div>
                             </div>
                           ) : (
-                            <div className="min-h-[44px] flex items-center justify-center">
+                            <div className="no-print min-h-[44px] flex items-center justify-center">
                               <span className="text-[22px] font-light opacity-40 select-none">＋</span>
                             </div>
                           )}
@@ -767,7 +775,7 @@ function SlotModal({
         <h3 className="text-[15px] font-bold text-[#15172A] mb-0.5">{section.className} – Sec {section.name}</h3>
         <p className="text-[12px] text-[#6B7280] mb-4">{DAY_LABEL[day] ?? day} · {startTime.slice(0, 5)} – {endTime.slice(0, 5)}</p>
         <div className="rounded-lg bg-[#EEEAFF] text-[#4F35CC] text-[11px] px-3 py-2 mb-4">
-          💡 The teacher assigned to this subject (via Staff Assignment) is picked by default. If they're busy or on leave, choose a substitute below.
+          💡 The teacher assigned to this subject (via Staff Assignment) is picked by default. If they&apos;re busy or on leave, choose a substitute below.
         </div>
         <label className="text-[11px] font-semibold text-[#5B5E72] block mb-1">Subject</label>
         <select value={subjectId ?? ""} onChange={(e) => { setSubjectId(e.target.value ? +e.target.value : null); setTeacherId(null); }} className="input mb-4" disabled={classSubjectsLoading}>
@@ -907,7 +915,7 @@ function TeacherPicker({
               </button>
             ))}
             {filtered.length === 0 && (
-              <p className="px-3 py-3 text-[12px] text-[#9EA2C4]">No teachers match "{query}".</p>
+              <p className="px-3 py-3 text-[12px] text-[#9EA2C4]">No teachers match &quot;{query}&quot;.</p>
             )}
           </div>
         </div>

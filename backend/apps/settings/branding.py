@@ -22,18 +22,27 @@ Six generated styles (all designed to look good in black-and-white print):
   banner      — solid dark band header with white text, details below
 """
 import io
+import logging
 import os
 
 from django.conf import settings as django_settings
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+logger = logging.getLogger(__name__)
 
 HEADER_WIDTH = 1600
 
-_SIZE_HEIGHTS = {
-    "compact": 220,
-    "standard": 300,
-    "tall": 380,
+# Text and logo sizes per "Header size" choice. The image height is not fixed:
+# it is whatever the content needs plus an even margin, so no size or style
+# leaves an empty band between the text and the divider.
+_SIZES = {
+    "compact": {"name": 54, "sub": 27, "small": 25, "logo": 110, "pad": 18},
+    "standard": {"name": 68, "sub": 32, "small": 29, "logo": 150, "pad": 24},
+    "tall": {"name": 84, "sub": 38, "small": 33, "logo": 200, "pad": 32},
 }
+_SIDE_MARGIN = 40
+_DIVIDER_SPACE = 20
+_MIN_ASPECT = 5.2  # width / height
 
 
 # ---------------------------------------------------------------------------
@@ -46,6 +55,7 @@ def _load_font(size, bold=False):
     without common system fonts installed."""
     candidates = [
         "arialbd.ttf" if bold else "arial.ttf",
+        "Arial Bold.ttf" if bold else "Arial.ttf",
         "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold
         else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -58,7 +68,20 @@ def _load_font(size, bold=False):
             return ImageFont.truetype(name, size)
         except Exception:
             continue
-    return ImageFont.load_default()
+    # A slim server image usually has no system fonts at all. ReportLab ships
+    # Vera with the package, so the header keeps its real sizes there instead
+    # of dropping to PIL's tiny built-in font.
+    try:
+        import reportlab
+
+        path = os.path.join(os.path.dirname(reportlab.__file__), "fonts", "VeraBd.ttf" if bold else "Vera.ttf")
+        return ImageFont.truetype(path, size)
+    except Exception:
+        pass
+    try:
+        return ImageFont.load_default(size)
+    except TypeError:  # Pillow < 10.1
+        return ImageFont.load_default()
 
 
 # ---------------------------------------------------------------------------
@@ -108,21 +131,77 @@ def _resolve_local_logo(logo_url):
 # Drawing helpers
 # ---------------------------------------------------------------------------
 
-def _draw_centered(draw, cx, y, text, font, color):
-    if not text:
-        return
-    bbox = draw.textbbox((0, 0), text, font=font)
-    w = bbox[2] - bbox[0]
-    draw.text((cx - w // 2, y), text, font=font, fill=color)
+def _text_width(font, text):
+    left, _top, right, _bottom = font.getbbox(text)
+    return right - left
+
+
+def _fit(text, size, bold, max_width, min_size):
+    """The largest font, up to `size`, at which `text` fits in `max_width`;
+    text that is still too wide at `min_size` is cut with an ellipsis."""
+    while True:
+        font = _load_font(size, bold)
+        if _text_width(font, text) <= max_width:
+            return text, font
+        if size <= min_size:
+            break
+        size = max(min_size, size - 2)
+    while text and _text_width(font, text + "…") > max_width:
+        text = text[:-1]
+    return text.rstrip() + "…", font
+
+
+class _TextBlock:
+    """Lines of text measured together, so a style can centre the block in
+    the space it has instead of drawing from a fixed offset."""
+
+    def __init__(self, max_width):
+        self.max_width = max_width
+        self.lines = []
+
+    def add_name(self, name, size, color):
+        """The school name. A name too long for one line at a readable size
+        goes onto two, because a letterhead must never cut it short."""
+        _text, font = _fit(name, size, True, self.max_width, 1)
+        words = name.split()
+        if font.size >= size * 0.7 or len(words) < 2:
+            return self.add(name, size, color, bold=True, min_size=20)
+        font = _load_font(size, True)
+        cut = min(
+            range(1, len(words)),
+            key=lambda i: max(_text_width(font, " ".join(words[:i])), _text_width(font, " ".join(words[i:]))),
+        )
+        self.add(" ".join(words[:cut]), int(size * 0.8), color, bold=True)
+        return self.add(" ".join(words[cut:]), int(size * 0.8), color, bold=True, gap=0)
+
+    def add(self, text, size, color, bold=False, gap=8, min_size=20):
+        if not text:
+            return self
+        text, font = _fit(text, size, bold, self.max_width, min_size)
+        ascent, descent = font.getmetrics()
+        self.lines.append((text, font, color, ascent + descent, gap if self.lines else 0))
+        return self
+
+    @property
+    def height(self):
+        return sum(h + gap for _t, _f, _c, h, gap in self.lines)
+
+    def draw(self, draw, y, left=None, center=None):
+        for text, font, color, h, gap in self.lines:
+            y += gap
+            x = left if left is not None else center - _text_width(font, text) // 2
+            draw.text((x, y), text, font=font, fill=color)
+            y += h
+        return y
 
 
 def _draw_divider(draw, width: int, height: int, style: str, color_rgb: tuple) -> None:
     """Draw a bottom-edge decorative divider on the header image.
 
-    Placed 14 px from the bottom so it sits cleanly inside the image bounds
+    Placed 9 px from the bottom so it sits cleanly inside the image bounds
     while still appearing as a 'closing rule' for the header area.
     """
-    y = height - 14
+    y = height - 9
     if style == "solid":
         draw.line([(0, y), (width, y)], fill=color_rgb, width=2)
     elif style == "double":
@@ -140,268 +219,255 @@ def _draw_divider(draw, width: int, height: int, style: str, color_rgb: tuple) -
 
 
 def _add_watermark(img: Image.Image, text: str, color_hex: str) -> Image.Image:
-    """Composite a faint diagonal watermark over the header image.
+    """Composite one faint line of text, slightly tilted, behind the header.
 
-    Uses 22/255 alpha so it is subtle on screen but still catches the eye on
-    a B&W printout — the slight contrast difference survives grayscale output
-    without making the header feel 'busy'.
+    Sized to the strip so the whole text shows whatever the header's height.
+    Uses 22/255 alpha: subtle on screen, still visible on a B&W printout.
     """
     r, g, b = _hex_to_rgb(color_hex)
-    wm_layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    wm_draw = ImageDraw.Draw(wm_layer)
-    wm_font = _load_font(160, bold=True)
-    bbox = wm_draw.textbbox((0, 0), text, font=wm_font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    x = (img.width - tw) // 2
-    y = (img.height - th) // 2
-    wm_draw.text((x, y), text, font=wm_font, fill=(r, g, b, 22))
-    rotated = wm_layer.rotate(-25, resample=Image.BICUBIC, expand=False)
-    base = img.convert("RGBA")
-    composited = Image.alpha_composite(base, rotated)
-    return composited.convert("RGB")
+    text, font = _fit(text, int(img.height * 0.5), True, int(img.width * 0.8), 24)
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).text((img.width // 2, img.height // 2), text, font=font, fill=(r, g, b, 22), anchor="mm")
+    layer = layer.rotate(4, resample=Image.BICUBIC)
+    return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
 
 # ---------------------------------------------------------------------------
-# Style renderers (private)
+# Style renderers (private) — each returns a finished RGB image sized to its
+# own content.
 # ---------------------------------------------------------------------------
 
-def _render_classic(draw, img, name, motto, address, contact, logo, color, name_font, sub_font, small_font, height, logo_pos):
-    cx = HEADER_WIDTH // 2
-    y = 18
-    if logo:
-        if logo_pos == "left":
-            img.paste(logo, (30, (height - logo.height) // 2), logo)
-            cx = (30 + logo.width + HEADER_WIDTH) // 2
-        elif logo_pos == "right":
-            img.paste(logo, (HEADER_WIDTH - logo.width - 30, (height - logo.height) // 2), logo)
-            cx = (HEADER_WIDTH - logo.width - 30) // 2
-        else:  # center
-            img.paste(logo, (cx - logo.width // 2, y), logo)
-            y += logo.height + 8
-    _draw_centered(draw, cx, y, name, name_font, color)
-    y += 62
-    if motto:
-        _draw_centered(draw, cx, y, motto, sub_font, color)
-        y += 36
-    if address:
-        _draw_centered(draw, cx, y, address, small_font, color)
-        y += 28
-    if contact:
-        _draw_centered(draw, cx, y, contact, small_font, color)
+def _canvas(height):
+    # A tall header (logo above the name) gets a wider canvas, so that on
+    # paper it still spans the page instead of shrinking to a narrow block.
+    width = max(HEADER_WIDTH, round(height * _MIN_ASPECT))
+    img = Image.new("RGB", (width, int(height)), "white")
+    return img, ImageDraw.Draw(img)
 
 
-def _render_modern(draw, img, name, motto, address, contact, affiliation, logo, color, name_font, sub_font, small_font, height):
-    x = 50
-    if logo:
-        img.paste(logo, (x, (height - logo.height) // 2), logo)
-        x += logo.width + 50
-    draw.text((x, 46), name, font=name_font, fill=color)
-    y = 46 + 70
-    if motto:
-        draw.text((x, y), motto, font=sub_font, fill=color)
-        y += 38
-    if address:
-        draw.text((x, y), address, font=small_font, fill=color)
-        y += 30
-    if contact:
-        draw.text((x, y), contact, font=small_font, fill=color)
-        y += 30
-    if affiliation:
-        draw.text((x, y), f"Affiliation No: {affiliation}", font=small_font, fill=color)
+def _details(block, d, sz, color, affiliation_label="Affiliation No"):
+    block.add(d["motto"], sz["sub"], color)
+    block.add(d["address"], sz["small"], color)
+    block.add(d["contact"], sz["small"], color)
+    if d["affiliation"]:
+        block.add(f"{affiliation_label}: {d['affiliation']}", sz["small"], color)
+    return block
 
 
-def _render_minimal(draw, img, name, address, contact, logo, color, name_font, small_font, height):
-    x = 40
-    if logo:
-        img.paste(logo, (x, (height - logo.height) // 2), logo)
-        x += logo.width + 30
-    draw.text((x, max(20, height // 2 - 50)), name, font=name_font, fill=color)
-    line2 = "  ·  ".join(p for p in [address, contact] if p)
-    draw.text((x, max(20, height // 2 - 50) + 68), line2, font=small_font, fill=color)
+def _render_stacked(d, sz, logo, color, logo_pos, frame):
+    """Classic (logo left, centre or right) and Letterpress (framed)."""
+    pad = sz["pad"] + (14 if frame else 0)
+    side_logo = logo if logo is not None and logo_pos in ("left", "right") else None
+    reserved = (logo.width + 40) if side_logo else 0
+    # Keep the text centred on the page itself, as printed letterheads do.
+    block = _TextBlock(HEADER_WIDTH - 2 * (_SIDE_MARGIN + reserved))
+    block.add_name(d["name"], sz["name"], color)
+    _details(block, d, sz, color)
+
+    top_logo = logo if logo is not None and side_logo is None else None
+    stack = block.height + ((top_logo.height + 12) if top_logo else 0)
+    inner = max(stack, side_logo.height if side_logo else 0)
+    img, draw = _canvas(inner + 2 * pad)
+    y = pad + (inner - stack) // 2
+    if top_logo:
+        img.paste(top_logo, ((img.width - top_logo.width) // 2, y), top_logo)
+        y += top_logo.height + 12
+    if side_logo:
+        x = _SIDE_MARGIN if logo_pos == "left" else img.width - _SIDE_MARGIN - side_logo.width
+        img.paste(side_logo, (x, (img.height - side_logo.height) // 2), side_logo)
+    block.draw(draw, y, center=img.width // 2)
+    return img
 
 
-def _render_executive(draw, img, name, motto, address, contact, affiliation, logo, color, color_rgb, accent_rgb, name_font, sub_font, small_font, height):
-    """Left logo → thick vertical separator → right-aligned text block.
-    Inspired by executive/corporate letterhead. Crisp B&W contrast."""
-    x = 40
-    if logo:
-        img.paste(logo, (x, (height - logo.height) // 2), logo)
-        x += logo.width + 28
-    # Vertical rule
-    sep_x = x + 8
-    draw.rectangle([(sep_x, 24), (sep_x + 3, height - 24)], fill=accent_rgb)
-    x = sep_x + 22
-    # School name — large and bold
-    draw.text((x, 36), name, font=name_font, fill=color)
-    y = 36 + 70
-    if motto:
-        draw.text((x, y), motto, font=sub_font, fill=color)
-        y += 36
-    if address:
-        draw.text((x, y), address, font=small_font, fill=color)
-        y += 28
-    if contact:
-        draw.text((x, y), contact, font=small_font, fill=color)
-        y += 28
-    if affiliation:
-        draw.text((x, y), f"Affiliation: {affiliation}", font=small_font, fill=color)
+def _frame(img, color_rgb):
+    draw = ImageDraw.Draw(img)
+    left, right, h = _SIDE_MARGIN, img.width - _SIDE_MARGIN, img.height
+    for y, width in ((8, 3), (15, 1), (h - 16, 1), (h - 9, 3)):
+        draw.line([(left, y), (right, y)], fill=color_rgb, width=width)
+    return img
 
 
-def _render_letterpress(draw, img, name, motto, address, contact, affiliation, logo, color, color_rgb, name_font, sub_font, small_font, height):
-    """Double-rule top and bottom borders, centered stack.
-    Evokes the classic letterpress aesthetic — prints beautifully in B&W."""
-    margin = 40
-    # Top double line: thick outer, thin inner
-    draw.line([(margin, 10), (HEADER_WIDTH - margin, 10)], fill=color_rgb, width=3)
-    draw.line([(margin, 17), (HEADER_WIDTH - margin, 17)], fill=color_rgb, width=1)
-
-    cx = HEADER_WIDTH // 2
-    y = 28
-    if logo:
-        img.paste(logo, (cx - logo.width // 2, y), logo)
-        y += logo.height + 10
-    _draw_centered(draw, cx, y, name, name_font, color)
-    y += 62
-    if motto:
-        _draw_centered(draw, cx, y, motto, sub_font, color)
-        y += 36
-    if address:
-        _draw_centered(draw, cx, y, address, small_font, color)
-        y += 28
-    if contact:
-        _draw_centered(draw, cx, y, contact, small_font, color)
-        y += 28
-    if affiliation:
-        _draw_centered(draw, cx, y, f"Affiliation No: {affiliation}", small_font, color)
-
-    # Bottom double line: thin inner, thick outer
-    draw.line([(margin, height - 17), (HEADER_WIDTH - margin, height - 17)], fill=color_rgb, width=1)
-    draw.line([(margin, height - 10), (HEADER_WIDTH - margin, height - 10)], fill=color_rgb, width=3)
+def _render_side(d, sz, logo, color, rule_rgb=None, one_line=False):
+    """Modern, Executive (with a vertical rule) and Minimal (one detail line)."""
+    x = _SIDE_MARGIN + ((logo.width + 36) if logo is not None else 0)
+    rule_x = x if rule_rgb else None
+    if rule_rgb:
+        x += 28
+    block = _TextBlock(HEADER_WIDTH - _SIDE_MARGIN - x)
+    block.add_name(d["name"], sz["name"], color)
+    if one_line:
+        block.add("  ·  ".join(p for p in (d["address"], d["contact"]) if p), sz["small"], color)
+    else:
+        _details(block, d, sz, color)
+    inner = max(block.height, logo.height if logo is not None else 0)
+    img, draw = _canvas(inner + 2 * sz["pad"])
+    if logo is not None:
+        img.paste(logo, (_SIDE_MARGIN, (img.height - logo.height) // 2), logo)
+    if rule_rgb:
+        draw.rectangle([(rule_x, sz["pad"]), (rule_x + 4, img.height - sz["pad"])], fill=rule_rgb)
+    block.draw(draw, (img.height - block.height) // 2, left=x)
+    return img
 
 
-def _render_banner(draw, img, name, motto, address, contact, affiliation, logo, color, color_rgb, name_font, sub_font, small_font, height):
-    """Solid dark band occupying ~58 % of the header height, school name in
-    white within the band, details on a clean white strip below.
-    Excellent B&W contrast — the dark fill becomes solid black in print."""
-    band_h = int(height * 0.58)
-    draw.rectangle([(0, 0), (HEADER_WIDTH, band_h)], fill=color_rgb)
-
-    # Logo inside the band, left side
-    text_x = 50
-    if logo:
-        logo_y = (band_h - logo.height) // 2
-        img.paste(logo, (text_x, logo_y), logo)
-        text_x += logo.width + 40
-
-    # School name + motto centered within the band text area
-    band_cx = (text_x + HEADER_WIDTH) // 2
-    name_y = max(10, (band_h - 65) // 2 - (16 if motto else 0))
-    _draw_centered(draw, band_cx, name_y, name, name_font, "#FFFFFF")
-    if motto:
-        _draw_centered(draw, band_cx, name_y + 68, motto, sub_font, "rgba(255,255,255,200)")
-
-    # Details below the band
-    y = band_h + 14
-    _draw_centered(draw, HEADER_WIDTH // 2, y, address, small_font, color)
-    if contact:
-        _draw_centered(draw, HEADER_WIDTH // 2, y + 28, contact, small_font, color)
-    if affiliation:
-        _draw_centered(draw, HEADER_WIDTH // 2, y + 56, f"Affiliation No: {affiliation}", small_font, color)
+def _render_banner(d, sz, logo, color, color_rgb):
+    """School name in white on a solid band, details on white below it."""
+    pad = sz["pad"]
+    reserved = (logo.width + 40) if logo is not None else 0
+    head = _TextBlock(HEADER_WIDTH - 2 * (_SIDE_MARGIN + reserved))
+    head.add_name(d["name"], sz["name"], "#FFFFFF")
+    head.add(d["motto"], sz["sub"], "#FFFFFF")
+    band = max(head.height, logo.height if logo is not None else 0) + 2 * pad
+    details = _details(_TextBlock(HEADER_WIDTH - 2 * _SIDE_MARGIN), {**d, "motto": ""}, sz, color)
+    img, draw = _canvas(band + (details.height + 24 if details.lines else 0))
+    draw.rectangle([(0, 0), (img.width, band)], fill=color_rgb)
+    if logo is not None:
+        img.paste(logo, (_SIDE_MARGIN, (band - logo.height) // 2), logo)
+    head.draw(draw, (band - head.height) // 2, center=img.width // 2)
+    details.draw(draw, band + 12, center=img.width // 2)
+    return img
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
-def render_generated_header_png(school, branding_override=None) -> bytes:
+def _join_address(*parts):
+    """Comma-joined address that does not repeat a city, state or PIN the
+    school already typed into the address line."""
+    out = ""
+    for part in parts:
+        part = str(part or "").strip().strip(",")
+        if part and part.lower() not in out.lower():
+            out = f"{out}, {part}" if out else part
+    return out
+
+
+def school_identity(school):
+    """The school details printed on documents (Settings > School Info)."""
     from apps.tenancy.models import SchoolTenant
 
-    from .models import DocumentBrandingSettings
-
     tenant = SchoolTenant.objects.filter(school_id=school.id).first()
+
+    def first(*names):
+        return next((str(v).strip() for v in (getattr(tenant, n, None) for n in names) if v), "")
+
+    return {
+        "name": first("name") or school.name,
+        "motto": first("motto"),
+        "address": _join_address(first("campus_address"), first("city"), first("state"), first("pin_code")),
+        "phone": first("school_phone", "principal_phone"),
+        "email": first("school_email", "principal_email"),
+        "website": first("website"),
+        "affiliation": first("affiliation_number"),
+        "logo_url": first("logo_url"),
+    }
+
+
+def render_generated_header_png(school, branding_override=None) -> bytes:
+    from .models import DocumentBrandingSettings as DBS
+
     branding = branding_override if branding_override is not None else getattr(school, "document_branding", None)
+    if branding is None:
+        branding = DBS()
 
-    name = (getattr(tenant, "name", "") or school.name)
-    address = ", ".join(
-        p for p in [
-            getattr(tenant, "campus_address", None),
-            getattr(tenant, "city", None),
-            getattr(tenant, "pin_code", None),
-        ] if p
-    )
-    contact = "  |  ".join(
-        p for p in [
-            getattr(tenant, "school_phone", None) or getattr(tenant, "principal_phone", None),
-            getattr(tenant, "school_email", None) or getattr(tenant, "principal_email", None),
-            getattr(tenant, "website", None),
-        ] if p
-    )
-    motto = getattr(tenant, "motto", "") or ""
-    affiliation = getattr(tenant, "affiliation_number", "") or ""
+    d = school_identity(school)
+    d["contact"] = "  |  ".join(p for p in (d["phone"], d["email"], d["website"]) if p)
 
-    style = branding.header_style if branding else DocumentBrandingSettings.STYLE_CLASSIC
-    color = branding.header_text_color if branding else "#1A1A2E"
-    accent = (branding.accent_color if branding and branding.accent_color else color)
-    header_size = branding.header_size if branding else DocumentBrandingSettings.SIZE_STANDARD
-    logo_pos = branding.logo_position if branding else DocumentBrandingSettings.LOGO_CENTER
-    show_div = branding.show_divider if branding is not None else True
-    div_style = branding.divider_style if branding else DocumentBrandingSettings.DIVIDER_SOLID
-    show_wm = branding.show_watermark if branding is not None else False
-    wm_text = (branding.watermark_text if branding and branding.watermark_text else name) or name
-
-    height = _SIZE_HEIGHTS.get(header_size, 300)
+    style = branding.header_style
+    color = "#%02X%02X%02X" % _hex_to_rgb(branding.header_text_color)
     color_rgb = _hex_to_rgb(color)
-    accent_rgb = _hex_to_rgb(accent)
+    accent_rgb = _hex_to_rgb(branding.accent_color or color)
+    sz = _SIZES.get(branding.header_size, _SIZES["standard"])
 
-    logo = _resolve_local_logo(getattr(tenant, "logo_url", None))
-    show_logo = branding.show_logo if branding is not None else True
-    if logo and show_logo:
-        logo = logo.copy()
-        max_logo_dim = max(60, height // 3)
-        logo.thumbnail((max_logo_dim, max_logo_dim))
-    else:
-        logo = None
+    logo = _resolve_local_logo(d["logo_url"]) if branding.show_logo else None
+    if logo is not None:
+        # Fit the box in both directions: a small logo is enlarged too.
+        scale = min(sz["logo"] * 2 / logo.width, sz["logo"] / logo.height)
+        logo = logo.resize((max(1, round(logo.width * scale)), max(1, round(logo.height * scale))), Image.LANCZOS)
 
-    img = Image.new("RGB", (HEADER_WIDTH, height), "white")
-    draw = ImageDraw.Draw(img)
-
-    name_font_sz = max(38, min(56, height // 5))
-    sub_font_sz = max(22, height // 11)
-    small_font_sz = max(18, height // 15)
-    name_font = _load_font(name_font_sz, bold=True)
-    sub_font = _load_font(sub_font_sz)
-    small_font = _load_font(small_font_sz)
-
-    if style == DocumentBrandingSettings.STYLE_BANNER:
-        _render_banner(draw, img, name, motto, address, contact, affiliation, logo, color, color_rgb, name_font, sub_font, small_font, height)
-    elif style == DocumentBrandingSettings.STYLE_EXECUTIVE:
-        _render_executive(draw, img, name, motto, address, contact, affiliation, logo, color, color_rgb, accent_rgb, name_font, sub_font, small_font, height)
-    elif style == DocumentBrandingSettings.STYLE_LETTERPRESS:
-        _render_letterpress(draw, img, name, motto, address, contact, affiliation, logo, color, color_rgb, name_font, sub_font, small_font, height)
-    elif style == DocumentBrandingSettings.STYLE_MINIMAL:
-        _render_minimal(draw, img, name, address, contact, logo, color, name_font, small_font, height)
-    elif style == DocumentBrandingSettings.STYLE_MODERN:
-        _render_modern(draw, img, name, motto, address, contact, affiliation, logo, color, name_font, sub_font, small_font, height)
+    if style == DBS.STYLE_BANNER:
+        img = _render_banner(d, sz, logo, color, color_rgb)
+    elif style == DBS.STYLE_EXECUTIVE:
+        img = _render_side(d, sz, logo, color, rule_rgb=accent_rgb)
+    elif style == DBS.STYLE_LETTERPRESS:
+        img = _frame(_render_stacked(d, sz, logo, color, branding.logo_position, frame=True), color_rgb)
+    elif style == DBS.STYLE_MINIMAL:
+        img = _render_side(d, sz, logo, color, one_line=True)
+    elif style == DBS.STYLE_MODERN:
+        img = _render_side(d, sz, logo, color)
     else:  # classic (default / fallback)
-        _render_classic(draw, img, name, motto, address, contact, logo, color, name_font, sub_font, small_font, height, logo_pos)
+        img = _render_stacked(d, sz, logo, color, branding.logo_position, frame=False)
 
-    # Divider is skipped for letterpress (it has its own rules) and banner
-    # (the band edge already acts as a visual separator).
-    if show_div and div_style != DocumentBrandingSettings.DIVIDER_NONE and style not in (
-        DocumentBrandingSettings.STYLE_LETTERPRESS,
-        DocumentBrandingSettings.STYLE_BANNER,
+    # Letterpress has its own rules and Banner its band edge, so neither
+    # takes the extra divider.
+    if branding.show_divider and branding.divider_style != DBS.DIVIDER_NONE and style not in (
+        DBS.STYLE_LETTERPRESS, DBS.STYLE_BANNER,
     ):
-        _draw_divider(draw, HEADER_WIDTH, height, div_style, accent_rgb)
+        taller = Image.new("RGB", (img.width, img.height + _DIVIDER_SPACE - sz["pad"] // 2), "white")
+        taller.paste(img, (0, 0))
+        _draw_divider(ImageDraw.Draw(taller), taller.width, taller.height, branding.divider_style, accent_rgb)
+        img = taller
 
-    if show_wm:
-        img = _add_watermark(img, wm_text.upper(), color)
+    if branding.show_watermark:
+        img = _add_watermark(img, (branding.watermark_text or d["name"]).upper(), color)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
 
 
-def rasterize_pdf_first_page(file_bytes: bytes, dpi: int = 150) -> bytes:
+def crop_letterhead(png_bytes: bytes) -> bytes:
+    """Cut an uploaded letterhead down to its header strip.
+
+    Schools usually upload a whole A4 page: the header, then blank paper,
+    then perhaps a footer. Used whole, it shrinks to a postage stamp on every
+    document. The header is the first run of printed rows; it ends at the
+    first blank gap taller than 7% of the page (smaller gaps, such as the one
+    under a coloured bar at the very top, are part of the header). It ends
+    earlier at a rule drawn across the page with clear space under it: what
+    follows is the letter itself ("Ref. No. ... Date ..."), which must not
+    print on every receipt. A page with no such gap (a full-page border or
+    background) keeps its top quarter.
+    """
+    img = Image.open(io.BytesIO(png_bytes))
+    if img.mode != "RGB":
+        rgba = img.convert("RGBA")
+        img = Image.new("RGB", rgba.size, "white")
+        img.paste(rgba, (0, 0), rgba)
+
+    ink = ImageOps.invert(img.convert("L")).point(lambda v: 255 if v > 14 else 0)
+    box = ink.getbbox()
+    if box is None:
+        raise ValueError("The letterhead is blank.")
+    top, bottom = box[1], box[3]
+    if img.height > img.width * 0.5:
+        gap_limit, gap, end = max(12, int(img.height * 0.07)), 0, None
+        rule_gap, first_rule_row = int(img.height * 0.025), top + int(img.height * 0.05)
+        start, wide = top, False  # the run of printed rows being read
+        for y in range(top, bottom):
+            row = ink.crop((0, y, img.width, y + 1))
+            has_ink = row.getbbox() is not None
+            if has_ink:
+                if gap:
+                    start, wide = y, False
+                wide = wide or row.histogram()[255] >= img.width * 0.7
+            gap = 0 if has_ink else gap + 1
+            after_rule = wide and start >= first_rule_row and y - gap - start < img.height * 0.01
+            if gap >= gap_limit or (after_rule and gap >= rule_gap):
+                end = y - gap + 1
+                break
+        limit = top + int(img.height * 0.35)
+        bottom = end if end is not None and end <= limit else min(bottom, top + img.height // 4)
+    margin = max(4, img.width // 200)
+    img = img.crop((0, max(0, top - margin), img.width, min(img.height, bottom + margin)))
+    if img.width > 2000:
+        img = img.resize((2000, max(1, round(img.height * 2000 / img.width))), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def rasterize_pdf_first_page(file_bytes: bytes, dpi: int = 240) -> bytes:
     """Render the first page of an uploaded letterhead PDF to a PNG using
     PyMuPDF — no external system binaries (e.g. poppler) required, so this
     works the same on every deployment target without extra setup."""
@@ -445,8 +511,49 @@ def get_header_image_bytes(school) -> bytes:
     ):
         branding.letterhead_rendered_image.open("rb")
         try:
-            return branding.letterhead_rendered_image.read()
+            data = branding.letterhead_rendered_image.read()
         finally:
             branding.letterhead_rendered_image.close()
+        # Letterheads uploaded before cropping existed were stored as the
+        # whole page; cut those down here too.
+        with Image.open(io.BytesIO(data)) as stored:
+            whole_page = stored.height > stored.width * 0.5
+        return crop_letterhead(data) if whole_page else data
     return render_generated_header_png(school)
 
+
+def reportlab_header(school, max_width, max_height=None):
+    """The school header as ReportLab flowables, for PDFs built on the
+    server. Returns [] if it cannot be built, so a branding problem never
+    stops someone downloading their document."""
+    if school is None:
+        return []
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image as PdfImage
+    from reportlab.platypus import Spacer
+
+    try:
+        image = PdfImage(
+            io.BytesIO(get_header_image_bytes(school)),
+            width=max_width, height=max_height or 46 * mm, kind="proportional",
+        )
+    except Exception:
+        logger.exception("Could not build the document header for school %s", school.pk)
+        return []
+    return [image, Spacer(1, 10)]
+
+
+def declaration_text(school, kind, fallback, **names):
+    """The school's own declaration for a document (Settings > Document
+    Branding), or the fallback, ready for a ReportLab Paragraph. `names` fills
+    placeholders like {staffName}."""
+    import re
+    from xml.sax.saxutils import escape
+
+    from .models import DocumentBrandingSettings
+
+    branding = DocumentBrandingSettings.objects.filter(school=school).first() if school else None
+    text = (getattr(branding, f"declaration_{kind}", "") or "").strip() or fallback
+    for key, value in names.items():
+        text = re.sub(r"\{\s*%s\s*\}" % key, lambda _m, v=value: v, text, flags=re.IGNORECASE)
+    return escape(text).replace("\r\n", "\n").replace("\n", "<br/>")

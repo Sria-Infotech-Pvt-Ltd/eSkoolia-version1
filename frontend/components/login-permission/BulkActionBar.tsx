@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCheck, ShieldOff, KeyRound, X } from 'lucide-react';
+import { CheckCheck, Mail, ShieldOff, KeyRound, X } from 'lucide-react';
 import type { BulkAction } from '@/lib/login-permission/types';
 
 interface Props {
@@ -8,6 +8,8 @@ interface Props {
   onEnable: () => void;
   onDisable: () => void;
   onReset: () => void;
+  /** Parents only: email them how to sign in. */
+  onShare?: () => void;
   onClear: () => void;
 }
 
@@ -16,6 +18,7 @@ export function BulkActionBar({
   onEnable,
   onDisable,
   onReset,
+  onShare,
   onClear,
 }: Props) {
   if (selectedCount === 0) return null;
@@ -66,6 +69,16 @@ export function BulkActionBar({
           <KeyRound size={14} />
           Reset Passwords
         </button>
+
+        {onShare && (
+          <button
+            onClick={onShare}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--pu)] bg-[var(--pu-soft)] hover:opacity-80 font-medium transition-opacity"
+          >
+            <Mail size={14} />
+            Email sign-in details
+          </button>
+        )}
 
         <span className="w-px h-5 bg-[var(--bd,#dbe4f0)]" />
 

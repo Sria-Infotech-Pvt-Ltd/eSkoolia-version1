@@ -11,6 +11,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
+from apps.core.deletion import KeepsRecords
 from apps.access_control.models import UserRole
 from apps.core.models import Class as SchoolClass, ClassPeriod, LevelScheduleConfig, Section, Subject
 from apps.core.portal_scoping import scope_to_school, PortalScopeFilterBackend
@@ -55,7 +56,7 @@ from .serializers import (
 )
 
 
-from apps.access_control.permission_classes import CodeByMethod  # noqa: E402
+from apps.access_control.permission_classes import CodeByMethod, user_may  # noqa: E402
 
 
 class TenantScopedModelViewSet(viewsets.ModelViewSet):
@@ -78,7 +79,7 @@ class TenantScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):
@@ -263,15 +264,15 @@ class ClassSubjectEntryViewSet(TenantScopedModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        school = request.user.school or getattr(request, "school", None)
-        if not school:
-            first_cls = SchoolClass.objects.filter(pk=class_ids[0]).select_related("school").first()
-            school = first_cls.school if first_cls else None
+        school = request.user.school
         if not school:
             return Response(
-                {"success": False, "message": "Could not determine school for this user"},
+                {"success": False, "message": "Your account is not linked to a school."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        wanted = {int(one) for one in class_ids if str(one).isdigit()}
+        if len(wanted) != len(class_ids) or SchoolClass.objects.filter(pk__in=wanted, school=school).count() != len(wanted):
+            return Response({"success": False, "message": "One of these classes was not found."}, status=status.HTTP_400_BAD_REQUEST)
         name = (request.data.get("name") or "").strip()
         code = (request.data.get("code") or "").strip().upper()
 
@@ -387,10 +388,9 @@ class ClassSubjectEntryViewSet(TenantScopedModelViewSet):
                 {"success": False, "message": "class_id is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        school = request.user.school or getattr(request, "school", None)
+        school = request.user.school
         if not school:
-            cls_obj = SchoolClass.objects.filter(pk=class_id).select_related("school").first()
-            school = cls_obj.school if cls_obj else None
+            return Response({"success": False, "message": "Your account is not linked to a school."}, status=status.HTTP_400_BAD_REQUEST)
         count, _ = ClassSubjectEntry.objects.filter(school=school, school_class_id=class_id).delete()
         return Response({"success": True, "message": f"{count} subject(s) removed from class"})
 
@@ -769,7 +769,7 @@ class ClassRoutineSlotViewSet(TenantScopedModelViewSet):
                         candidate = roster[roster_cursor % roster_len]
                         roster_cursor += 1
                         teacher_busy = ClassRoutineSlot.objects.filter(
-                            school_id=user.school_id, day=day, start_time=period.start_time,
+                            school_id=user.school_id, academic_year_id=academic_year_id, day=day, start_time=period.start_time,
                             teacher_id=candidate.teacher_id,
                         ).exclude(section=section).exists()
                         if teacher_busy:
@@ -823,7 +823,8 @@ class OptionalSubjectAssignmentViewSet(TenantScopedModelViewSet):
         serializer.save()
 
 
-class HomeworkViewSet(TenantScopedModelViewSet):
+class HomeworkViewSet(KeepsRecords, TenantScopedModelViewSet):
+    instead = "The students' work must stay."
     model = Homework
     serializer_class = HomeworkSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -943,7 +944,10 @@ class HomeworkSubmissionViewSet(TenantScopedModelViewSet):
         return base_qs
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
+        serializer.save(created_by=self.request.user).homework.close_if_marked(self.request.user)
+
+    def perform_update(self, serializer):
+        serializer.save().homework.close_if_marked(self.request.user)
 
 
 class UploadedContentViewSet(TenantScopedModelViewSet):
@@ -1059,7 +1063,9 @@ class UploadedContentViewSet(TenantScopedModelViewSet):
         return Response({"success": True, "message": "Content deleted successfully."}, status=status.HTTP_200_OK)
 
 
-class LessonViewSet(TenantScopedModelViewSet):
+class LessonViewSet(KeepsRecords, TenantScopedModelViewSet):
+    deletes_with = ("academics.LessonTopic", "academics.LessonTopicDetail")
+    instead = "Delete its lesson plans first."
     model = Lesson
     serializer_class = LessonSerializer
     permission_codes = {
@@ -1274,13 +1280,17 @@ class LessonViewSet(TenantScopedModelViewSet):
             from reportlab.lib import colors
             from reportlab.lib.pagesizes import A4
             from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-            from reportlab.lib.units import cm
+            from reportlab.lib.units import cm, inch
             from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, PageBreak
         except ImportError:
             return Response(
                 {"success": False, "message": "PDF export is unavailable on this server (reportlab not installed)."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+
+        from xml.sax.saxutils import escape
+
+        from apps.settings.branding import reportlab_header
 
         user = request.user
         class_id = request.query_params.get("class_id")
@@ -1311,7 +1321,8 @@ class LessonViewSet(TenantScopedModelViewSet):
             if idx > 0:
                 story.append(PageBreak())
 
-            story.append(Paragraph(school_name, styles["Title"]))
+            header = reportlab_header(user.school, A4[0] - 2 * inch)
+            story.extend(header or [Paragraph(escape(school_name), styles["Title"])])
             story.append(Paragraph(f"Academic Syllabus — {school_class.name}", styles["Heading2"]))
             story.append(Spacer(1, 10))
 
@@ -1358,11 +1369,15 @@ class LessonViewSet(TenantScopedModelViewSet):
             subject_id=subject_id,
         )
         deleted_count = queryset.count()
-        queryset.delete()
+        with transaction.atomic():
+            for lesson in queryset:
+                self.perform_destroy(lesson)
         return Response({"deleted": deleted_count}, status=status.HTTP_200_OK)
 
 
-class LessonTopicViewSet(TenantScopedModelViewSet):
+class LessonTopicViewSet(KeepsRecords, TenantScopedModelViewSet):
+    deletes_with = ("academics.LessonTopicDetail",)
+    instead = "Delete its lesson plans first."
     model = LessonTopic
     serializer_class = LessonTopicSerializer
     permission_codes = {
@@ -2014,11 +2029,12 @@ class StaffTeachersView(viewsets.ViewSet):
 
         busy_teacher_ids = set()
         if day and start_time:
-            busy_teacher_ids = set(
-                ClassRoutineSlot.objects.filter(
-                    school_id=school_id, day=day, start_time=start_time, teacher__isnull=False,
-                ).values_list("teacher_id", flat=True)
-            )
+            booked = ClassRoutineSlot.objects.filter(school_id=school_id, day=day, start_time=start_time, teacher__isnull=False)
+            if academic_year_id:
+                booked = booked.filter(academic_year_id=academic_year_id)
+            if class_id and section_id:
+                booked = booked.exclude(school_class_id=class_id, section_id=section_id)  # the period being edited itself
+            busy_teacher_ids = set(booked.values_list("teacher_id", flat=True))
 
         today = timezone.localdate()
         on_leave_teacher_ids = set(

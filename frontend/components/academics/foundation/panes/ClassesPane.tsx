@@ -296,7 +296,7 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
         setPendingDelete(null);
         onRefresh();
       } else {
-        showToast("Failed to delete.", "error");
+        showToast(msg || "Failed to delete.", "error");
       }
     }
     finally { setDelId(null); }

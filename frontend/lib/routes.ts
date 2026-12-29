@@ -57,6 +57,7 @@ import {
   Navigation,
   UserX,
   IdCard,
+  LogOut,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -65,7 +66,8 @@ export interface SubRoute {
   label: string;
   path: string;
   icon?: LucideIcon;
-  permission?: string;
+  /** One code or module prefix, or several of which any one is enough. */
+  permission?: string | string[];
 }
 
 export interface ModuleRoute {
@@ -76,7 +78,8 @@ export interface ModuleRoute {
   bg: string;
   ic: string;
   sub: SubRoute[];
-  permission?: string;
+  /** One code or module prefix, or several of which any one is enough. */
+  permission?: string | string[];
   /** If true, only shown to users with is_superuser=true */
   superuserOnly?: boolean;
   /** If true, hides the module label and tab icons in ModuleSubNav for a clean tab-only look */
@@ -91,6 +94,7 @@ export const MODULES: ModuleRoute[] = [
     icon: LayoutGrid,
     bg: '#EEF2FF',
     ic: '#4F46E5',
+    permission: 'dashboard',
     sub: [],
   },
   // ─── Super Admin (superuser only) ────────────────────────────────────────
@@ -117,7 +121,7 @@ export const MODULES: ModuleRoute[] = [
     icon: ShieldCheck,
     bg: '#F5F3FF',
     ic: '#6D28D9',
-    permission: 'access_control',
+    permission: ['access_control.role.manage', 'access_control.user_role.manage'],
     sub: [
       // "Assign Permissions" used to be a separate nav entry here, but its
       // target page requires ?roleId=<id> (see roles/assign-permission/page.tsx)
@@ -127,8 +131,8 @@ export const MODULES: ModuleRoute[] = [
       // this "Roles" entry (same path), which breaks React's list key and
       // permanently mis-highlights "Roles" as active instead. Removed - the
       // Roles page itself is the correct entry point for assigning permissions.
-      { label: 'Roles', path: '/roles', icon: ShieldCheck, permission: 'access_control.assign_permission.view' },
-      { label: 'Login Permission', path: '/roles/login-permission', icon: LogIn, permission: 'access_control.due_fees_login_permission.view' },
+      { label: 'Roles', path: '/roles', icon: ShieldCheck, permission: 'access_control.role.manage' },
+      { label: 'Login Permission', path: '/roles/login-permission', icon: LogIn, permission: 'access_control.user_role.manage' },
     ],
   },
   {
@@ -153,7 +157,7 @@ export const MODULES: ModuleRoute[] = [
     icon: UserPlus,
     bg: '#ECFDF5',
     ic: '#047857',
-    permission: 'admissions',
+    permission: ['admin_section.admission_query', 'admin_section.campaign'],
     sub: [
       { label: 'Command Center', path: '/admissions/command-center', icon: LayoutGrid },
       { label: 'Analytics', path: '/admissions/analytics', icon: BarChart2 },
@@ -172,6 +176,7 @@ export const MODULES: ModuleRoute[] = [
       { label: 'Multi Subject Assignment', path: '/students/multi-class', icon: GraduationCap, permission: 'student_info.multi_class_student.view' },
       { label: 'Student Group', path: '/student-groups', icon: UserCheck, permission: 'student_info.student_group.view' },
       { label: 'Student Promote', path: '/students/promote', icon: Star, permission: 'student_info.student_promote.view' },
+      { label: 'Leaving School', path: '/students/leaving', icon: LogOut, permission: 'student_info.student_list.view' },
     ],
   },
   {
@@ -181,7 +186,7 @@ export const MODULES: ModuleRoute[] = [
     icon: UserCheck,
     bg: '#FFFBEB',
     ic: '#B45309',
-    permission: 'attendance',
+    permission: ['student_info.student_attendance', 'student_info.subject_wise_attendance'],
     sub: [
       { label: 'Student Attendance', path: '/attendance/student', icon: UserCheck, permission: 'student_info.student_attendance.view' },
     ],
@@ -199,6 +204,7 @@ export const MODULES: ModuleRoute[] = [
       { label: 'Foundation',      path: '/academics/core-setup',         icon: LayoutGrid,   permission: 'academics.core_setup.view' },
       { label: 'Staff Assignment', path: '/academics/staff-workspace',    icon: Users,        permission: 'academics' },
       { label: 'Timetable',       path: '/academics/timetable',          icon: Calendar,     permission: 'academics' },
+      { label: 'Calendar',        path: '/academics/calendar',         icon: Calendar,      permission: 'academics' },
       { label: 'Planning Studio', path: '/academics/planning-studio',    icon: BookOpen,     permission: 'academics' },
       { label: 'Reports',         path: '/academics/academic-reports',   icon: FileBarChart, permission: 'academics' },
 
@@ -249,17 +255,17 @@ export const MODULES: ModuleRoute[] = [
     bg: '#FFF1F2',
     ic: '#BE123C',
     sub: [
-      { label: 'Student List', path: '/reports/students/list', icon: Users },
-      { label: 'Student Attendance', path: '/reports/students/attendance', icon: UserCheck },
-      { label: 'Exam Result', path: '/reports/examination/marks', icon: ClipboardList },
-      { label: 'Staff List', path: '/hr/directory', icon: UserCog },
-      { label: 'Staff Attendance', path: '/reports/hr/staff-attendance', icon: UserCheck },
-      { label: 'Fees Collection', path: '/reports/accounts/fee-collection', icon: HandCoins },
-      { label: 'Fees Due', path: '/fees/dues-reminders', icon: AlertCircle },
-      { label: 'Library Issue', path: '/reports/library/issue-return', icon: BookmarkCheck },
-      { label: 'Transport', path: '/reports/transport/student', icon: Bus },
-      { label: 'Inventory Stock', path: '/reports/inventory/stock', icon: Package },
-      { label: 'Student Export', path: '/students/export', icon: FileBarChart },
+      { label: 'Student List', path: '/reports/students/list', icon: Users, permission: 'student_info.student_list' },
+      { label: 'Student Attendance', path: '/reports/students/attendance', icon: UserCheck, permission: 'student_info.student_attendance' },
+      { label: 'Exam Result', path: '/reports/examination/marks', icon: ClipboardList, permission: 'examination.marks_register' },
+      { label: 'Staff List', path: '/hr/directory', icon: UserCog, permission: 'human_resource.staff' },
+      { label: 'Staff Attendance', path: '/reports/hr/staff-attendance', icon: UserCheck, permission: 'human_resource.staff_attendance' },
+      { label: 'Fees Collection', path: '/reports/accounts/fee-collection', icon: HandCoins, permission: ['fees.fees_collection', 'accounts.ledger_entries'] },
+      { label: 'Fees Due', path: '/fees/dues-reminders', icon: AlertCircle, permission: 'fees' },
+      { label: 'Library Issue', path: '/reports/library/issue-return', icon: BookmarkCheck, permission: 'library.reports' },
+      { label: 'Transport', path: '/reports/transport/student', icon: Bus, permission: ['transport.student_report', 'transport.report'] },
+      { label: 'Inventory Stock', path: '/reports/inventory/stock', icon: Package, permission: 'inventory.item' },
+      { label: 'Student Export', path: '/students/export', icon: FileBarChart, permission: 'student_info.student_export' },
     ],
   },
   {
@@ -367,13 +373,13 @@ export const MODULES: ModuleRoute[] = [
     icon: UserCog,
     bg: '#FEF2F2',
     ic: '#DC2626',
-    permission: 'human_resource',
+    permission: ['departments', 'designations', 'leave_type', 'leave_define', 'approval_chain', 'staff', 'apply_leave', 'staff_attendance'].map((f) => `human_resource.${f}`),
     sub: [
-      { label: 'Setup',        path: '/hr/setup',        icon: Building2,    permission: 'human_resource' },
-      { label: 'Staff list & Onboarding',    path: '/hr/directory',    icon: Users,        permission: 'human_resource' },
-      { label: 'Leave',        path: '/hr/leave',        icon: Calendar,     permission: 'human_resource' },
-      { label: 'Attendance',   path: '/hr/attendance',   icon: UserCheck,    permission: 'human_resource' },
-      { label: 'Offboarding',  path: '/hr/offboarding',  icon: LogIn,        permission: 'human_resource' },
+      { label: 'Setup',        path: '/hr/setup',        icon: Building2,    permission: ['human_resource.departments', 'human_resource.designations', 'human_resource.leave_type', 'human_resource.leave_define', 'human_resource.approval_chain'] },
+      { label: 'Staff list & Onboarding',    path: '/hr/directory',    icon: Users,        permission: 'human_resource.staff' },
+      { label: 'Leave',        path: '/hr/leave',        icon: Calendar,     permission: 'human_resource.apply_leave' },
+      { label: 'Attendance',   path: '/hr/attendance',   icon: UserCheck,    permission: 'human_resource.staff_attendance' },
+      { label: 'Offboarding',  path: '/hr/offboarding',  icon: LogIn,        permission: 'human_resource.staff' },
     ],
   },
   // HIDDEN - no backend yet
@@ -384,7 +390,7 @@ export const MODULES: ModuleRoute[] = [
     icon: Landmark,
     bg: '#F0F9FF',
     ic: '#0369A1',
-    permission: 'finance',
+    permission: 'accounts',
     sub: [
       { label: 'Chart of Accounts', path: '/finance/chart-of-accounts', icon: ChartBar },
       { label: 'Bank Accounts', path: '/finance/bank-accounts', icon: Building2 },
@@ -416,10 +422,11 @@ export const MODULES: ModuleRoute[] = [
     ic: '#475569',
     permission: 'settings',
     sub: [
+      { label: 'School Setup',      path: '/settings/setup',             icon: ClipboardList, permission: 'settings.school_info' },
       { label: 'School Info',       path: '/settings/school-info',       icon: Building2,     permission: 'settings.school_info' },
       { label: 'Leave Policy',      path: '/settings/leave-policy',      icon: ClipboardList, permission: 'settings.leave_policy' },
       { label: 'Holiday Calendar',  path: '/settings/holidays',          icon: Calendar,      permission: 'settings.holidays' },
-      { label: 'SMTP Settings',     path: '/settings/smtp',              icon: Mail,          permission: 'settings.smtp' },
+      { label: 'Email & SMS',       path: '/settings/smtp',              icon: Mail,          permission: 'settings.smtp' },
       { label: 'Audit Log',         path: '/settings/audit-log',         icon: ShieldCheck,   permission: 'settings.audit_log' },
       { label: 'Attendance Rules',  path: '/settings/attendance-rules',  icon: UserCheck,     permission: 'settings.attendance_rules' },
       { label: 'Documents',         path: '/settings/documents',         icon: FileText,      permission: 'settings.documents' },
@@ -430,7 +437,8 @@ export const MODULES: ModuleRoute[] = [
 ];
 
 /** Flat list: module + all sub-routes — used by ⌘K and AI bot */
-export const FLAT_INDEX = MODULES.flatMap((m) => [
+/** Every module and page as one flat list, for search. */
+export const flattenModules = (modules: ModuleRoute[]) => modules.flatMap((m) => [
   { modId: m.id, label: m.name, path: m.path, icon: m.icon, bg: m.bg, ic: m.ic, permission: m.permission },
   ...m.sub.map((s) => ({
     modId: m.id,
@@ -442,3 +450,5 @@ export const FLAT_INDEX = MODULES.flatMap((m) => [
     permission: s.permission ?? m.permission,
   })),
 ]);
+
+export const FLAT_INDEX = flattenModules(MODULES);

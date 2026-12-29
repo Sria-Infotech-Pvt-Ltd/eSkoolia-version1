@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAdminTabScrollReset } from "@/components/administration/useAdminTabScrollReset";
 import { UserSearch, AlertCircle, Phone } from "lucide-react";
 import { VisitorBookPanel } from "@/components/administration/VisitorBookPanel";
@@ -18,6 +18,12 @@ type TabId = (typeof TABS)[number]["id"];
 export default function CommunicationHubPage() {
   const [active, setActive] = useState<TabId>("visitors");
   const contentRef = useAdminTabScrollReset(active);
+
+  // Notifications open the tab they are about.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    if (TABS.some((t) => t.id === wanted)) setActive(wanted as TabId);
+  }, []);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>

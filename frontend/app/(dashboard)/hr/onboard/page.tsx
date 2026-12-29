@@ -3,6 +3,7 @@
  * HR Onboard — 10-step wizard matching the mockup design.
  * Layout: page header → QR banner → [252px grouped sidebar | step card] → sticky footer bar
  */
+import { toLocalISODate } from "@/lib/local-date";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -20,6 +21,8 @@ import {
   OnboardDropdown as HrDropdown,
 } from "@/components/hr/OnboardFieldUi";
 import SearchableSelect from "@/components/hr/SearchableSelect";
+import { LoginSlips } from "@/components/login-permission/LoginSlips";
+import type { LoginSlip } from "@/lib/login-permission/api";
 import { BackButton } from "@/components/common/BackButton";
 import {
   useAllDepartments, useDesignations, useStaffList, createStaff, updateStaff,
@@ -31,9 +34,12 @@ import {
 import type { OnboardDraft } from "@/hooks/useHrApi";
 import { HrApiError } from "@/hooks/useHrApi";
 import { apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { openUploadedFile } from "@/lib/open-uploaded-file";
+import { statutoryDeductions } from "@/lib/staff-pay";
 import type { Staff, StaffDocument } from "@/types/hr";
 import { isValidEmail, isValidPhoneDigits, isValidPin, hasAlphanumeric, isGibberishAddress, isGibberishPlaceName, isValidIndianMobile, isValidPersonName, PERSON_NAME_ERR, isValidBankAccountName, BANK_ACCOUNT_NAME_ERR } from "@/lib/hrValidation";
 import { ScanFillModal } from "@/components/students/ScanFillModal";
+import { matchBloodGroup, matchGender, matchOption, parseFormDate } from "@/lib/admission-form";
 import { STAFF_FIELD_GROUPS } from "@/components/hr/staffScanFields";
 import { StaffVerificationForm } from "@/components/hr/StaffVerificationForm";
 
@@ -308,7 +314,7 @@ function addYears(dateStr: string, years: number): string {
     d.setDate(28);
     d.setFullYear(d.getFullYear() + years);
   }
-  return d.toISOString().split("T")[0];
+  return toLocalISODate(d);
 }
 
 // --- Per-step required-field validation ---
@@ -890,8 +896,8 @@ function StepContact({
     ? "Mobile number is required."
     : mobileRaw && !/^\d+$/.test(mobileRaw)
       ? "Enter digits only."
-      : mobileRaw && mobileDigits.length !== 10
-        ? "Enter a valid 10-digit mobile number."
+      : mobileRaw && !isValidIndianMobile(mobileDigits)
+        ? "Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
         : null;
 
   const emailRaw = (f.personal_email ?? "").trim();
@@ -914,8 +920,8 @@ function StepContact({
 
   const altMobRaw    = (f.alternate_mobile ?? "").trim();
   const altMobDigits = altMobRaw.replace(/\D/g, "");
-  const altMobErr = altMobRaw && altMobDigits.length !== 10
-    ? "Enter a valid 10-digit mobile number."
+  const altMobErr = altMobRaw && !isValidIndianMobile(altMobDigits)
+    ? "Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
     : null;
 
   const commErr = !f.preferred_communication && showErrors
@@ -1585,6 +1591,23 @@ function StepFamily({ f, set, showErrors, validatorRef }: {
 type IfscLookupStatus = "idle" | "loading" | "found" | "error";
 type IfscApiResponse = { BANK?: string; BRANCH?: string; CENTRE?: string; DISTRICT?: string; STATE?: string };
 
+/** Government ID formats, the same as StaffSerializer's: used for the message under each box and to stop the step. */
+const GOV_ID_RULES = {
+  nin: [/^\d{12}$/, "Please enter a valid 12-digit Aadhaar number."],
+  pan: [/^[A-Z]{5}\d{4}[A-Z]$/, "Please enter a valid PAN number."],
+  passport_no: [/^[A-Z]\d{7}$/, "Please enter a valid passport number."],
+  driving_licence: [/^[A-Z0-9]{15,18}$/, "Please enter a valid Driving Licence number."],
+  uan: [/^\d{12}$/, "Please enter a valid 12-digit UAN number."],
+  esi_no: [/^\d{17}$/, "Please enter a valid ESI number."],
+  pt_registration: [/^[A-Z0-9]{8,20}$/i, "Please enter a valid PT Registration number."],
+} as const satisfies Record<string, readonly [RegExp, string]>;
+
+function govIdError(field: keyof typeof GOV_ID_RULES, value: string | undefined): string | null {
+  const text = (value ?? "").trim();
+  const [format, message] = GOV_ID_RULES[field];
+  return text && !format.test(text) ? message : null;
+}
+
 function StepGovId({ f, set, showErrors, apiFieldErrors }: { f: FormData; set: (k: string, v: string) => void; showErrors: boolean; apiFieldErrors?: Record<string, string> }) {
   const errTxt = (msg: string | null) =>
     msg ? <p className="mt-1 text-[11px] text-[var(--red)] font-[500]">{msg}</p> : null;
@@ -1633,23 +1656,16 @@ function StepGovId({ f, set, showErrors, apiFieldErrors }: { f: FormData; set: (
 
   // ── Validation errors ────────────────────────────────────────────────────
   const IFSC_FMT_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-  const ninRaw      = (f.nin             ?? "").trim();
-  const panRaw      = (f.pan             ?? "").trim();
-  const passportRaw = (f.passport_no     ?? "").trim();
-  const dlRaw       = (f.driving_licence ?? "").trim();
-  const uanRaw      = (f.uan             ?? "").trim();
-  const esiRaw      = (f.esi_no          ?? "").trim();
-  const ptRaw       = (f.pt_registration ?? "").trim();
   const accNoRaw    = (f.bank_account_no ?? "").trim();
   const ifscRaw     = (f.ifsc_code       ?? "").trim();
 
-  const ninErr      = ninRaw      && !/^\d{12}$/.test(ninRaw)           ? "Please enter a valid 12-digit Aadhaar number." : null;
-  const panErr      = panRaw      && !/^[A-Z]{5}\d{4}[A-Z]$/.test(panRaw) ? "Please enter a valid PAN number." : null;
-  const passportErr = passportRaw && !/^[A-Z]\d{7}$/.test(passportRaw)  ? "Please enter a valid passport number." : null;
-  const dlErr       = dlRaw       && !/^[A-Z0-9]{15,18}$/.test(dlRaw)   ? "Please enter a valid Driving Licence number." : null;
-  const uanErr      = uanRaw      && !/^\d{12}$/.test(uanRaw)           ? "Please enter a valid 12-digit UAN number." : null;
-  const esiErr      = esiRaw      && !/^\d{17}$/.test(esiRaw)           ? "Please enter a valid ESI number." : null;
-  const ptErr       = ptRaw       && !/^[A-Z0-9]{8,20}$/i.test(ptRaw)  ? "Please enter a valid PT Registration number." : null;
+  const ninErr      = govIdError("nin", f.nin);
+  const panErr      = govIdError("pan", f.pan);
+  const passportErr = govIdError("passport_no", f.passport_no);
+  const dlErr       = govIdError("driving_licence", f.driving_licence);
+  const uanErr      = govIdError("uan", f.uan);
+  const esiErr      = govIdError("esi_no", f.esi_no);
+  const ptErr       = govIdError("pt_registration", f.pt_registration);
   const accNoErr    = apiFieldErrors?.bank_account_no
     ? apiFieldErrors.bank_account_no
     : !accNoRaw && showErrors
@@ -1685,7 +1701,7 @@ function StepGovId({ f, set, showErrors, apiFieldErrors }: { f: FormData; set: (
   return (
     <div className="flex flex-col gap-8">
       <TipBox type="warn">
-        <strong>Documents verified by HR</strong> · Aadhaar, PAN &amp; bank details are mandatory for payroll processing and statutory compliance. Ensure information matches government records exactly.
+        <strong>Documents verified by HR</strong> · Bank details are needed now. Aadhaar and PAN can be added later, but payroll, PF and TDS need them. They must match the government records exactly.
       </TipBox>
 
       {/* 01 · Identity documents */}
@@ -1693,14 +1709,14 @@ function StepGovId({ f, set, showErrors, apiFieldErrors }: { f: FormData; set: (
         <div className="grid grid-cols-2 gap-6">
           <div className="flex flex-col gap-[9px]">
             <label className="text-[11px] uppercase tracking-[0.07em] text-[#64748b] font-[850]">
-              Aadhaar Number <span className="text-[var(--red)]">*</span>
+              Aadhaar Number
             </label>
             <HrInput value={f.nin ?? ""} onChange={(e) => set("nin", e.target.value.replace(/\D/g, "").slice(0, 12))} maxLength={12} placeholder="12-digit number" />
             {errTxt(ninErr)}
           </div>
           <div className="flex flex-col gap-[9px]">
             <label className="text-[11px] uppercase tracking-[0.07em] text-[#64748b] font-[850]">
-              PAN Number <span className="text-[var(--red)]">*</span>
+              PAN Number
             </label>
             <HrInput value={f.pan ?? ""} onChange={(e) => { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10); set("pan", v); }} maxLength={10} placeholder="e.g. ABCDE1234F" />
             {errTxt(panErr)}
@@ -1969,9 +1985,9 @@ function StepQualifications({ f, set, validatorRef }: { f: FormData; set: (k: st
     if (/^(\d)\1+(\.\1+)?$/.test(t)) return "Salary cannot contain repeated digits only.";
     return null;
   }
-  const todayIso = new Date().toISOString().split("T")[0];
+  const todayIso = toLocalISODate();
   const dob18Min = f.date_of_birth
-    ? (() => { const d = new Date(f.date_of_birth!); d.setFullYear(d.getFullYear() + 18); return d.toISOString().split("T")[0]; })()
+    ? (() => { const d = new Date(f.date_of_birth!); d.setFullYear(d.getFullYear() + 18); return toLocalISODate(d); })()
     : "";
 
   function fromDateErr(from: string, employer: string): string | null {
@@ -2230,13 +2246,13 @@ function StepMedical({
   set: (k: string, v: string) => void;
   validatorRef?: React.MutableRefObject<() => string | null>;
 }) {
-  const todayIso = new Date().toISOString().split("T")[0];
+  const todayIso = toLocalISODate();
   const dob = f.date_of_birth ?? "";
 
   function addYears(isoDate: string, years: number): string {
     const d = new Date(isoDate);
     d.setFullYear(d.getFullYear() + years);
-    return d.toISOString().split("T")[0];
+    return toLocalISODate(d);
   }
   const [medCertFile,     setMedCertFile]     = useState<File | null>(null);
   const [medCertFileErr,  setMedCertFileErr]  = useState<string>("");
@@ -2283,7 +2299,7 @@ function StepMedical({
     if (t.length < 5 || t.length > 30) return "Enter a valid Medical Fitness Certificate Number.";
     if (!/^[A-Za-z0-9/\-]+$/.test(t)) return "Enter a valid Medical Fitness Certificate Number.";
     if (!/[A-Za-z]/.test(t)) return "Enter a valid Medical Fitness Certificate Number.";
-    if (/(.)\1{2,}/i.test(t)) return "Enter a valid Medical Fitness Certificate Number.";
+    if (/([a-z])\1{2,}/i.test(t)) return "Enter a valid Medical Fitness Certificate Number."; // 0001 is a normal serial number
     if (isAllSame(t)) return "Enter a valid Medical Fitness Certificate Number.";
     return null;
   }
@@ -2319,7 +2335,7 @@ function StepMedical({
     if (t.length < 5 || t.length > 30) return "Enter a valid Disability Certificate Number.";
     if (!/^[A-Za-z0-9/\-]+$/.test(t)) return "Enter a valid Disability Certificate Number.";
     if (!/[A-Za-z]/.test(t)) return "Enter a valid Disability Certificate Number.";
-    if (/(.)\1{2,}/i.test(t)) return "Enter a valid Disability Certificate Number.";
+    if (/([a-z])\1{2,}/i.test(t)) return "Enter a valid Disability Certificate Number."; // 0001 is a normal serial number
     if (isAllSame(t)) return "Enter a valid Disability Certificate Number.";
     return null;
   }
@@ -2758,9 +2774,7 @@ function StepPayroll({
 
   const gross = basic + hra + da + ta + med + special +
     customEarnings.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
-  const pf       = Math.round(basic * 0.12);
-  const esi      = gross <= 21000 ? Math.round(gross * 0.0075) : 0;
-  const pt       = gross > 15000 ? 200 : 0;
+  const { pf, esi, pt } = statutoryDeductions(basic, gross);
   const tds      = 0;
   const totalDed = pf + esi + pt + tds +
     customDeductions.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
@@ -3140,7 +3154,7 @@ function StepDocuments({
       // uses its own legacy names for them (e.g. "aadhar_card" vs "aadhaar") —
       // translate those back so already-uploaded staff documents are recognized.
       const key = STAFF_DOCUMENT_TYPE_TO_ONBOARD_KEY[rawKey] ?? rawKey;
-      lookup[key] = d;
+      if (!lookup[key]) lookup[key] = d; // newest first
     }
     externalDocMapRef.current = lookup;
     setUploads((prev) => {
@@ -3236,7 +3250,7 @@ function StepDocuments({
         // external staff document — open file_url in new tab when available
         const ext = externalDocMapRef.current[doc.key];
         if (ext?.file_url) {
-          window.open(ext.file_url, "_blank");
+          if (!(await openUploadedFile(ext.file_url))) toast("The file could not be opened.", "error");
           return;
         }
         toast("Preview not available.", "error");
@@ -3525,7 +3539,7 @@ export default function HrOnboardPage(props: any) {
   const [form,                 setForm]                 = useState<FormData>({ status: "active" });
   const [saving,               setSaving]               = useState(false);
   const [done,                 setDone]                 = useState(false);
-  const [showQrBanner,         setShowQrBanner]         = useState(true);
+  const [newLogin, setNewLogin] = useState<LoginSlip[] | null>(null);
   const [photoPreview,         setPhotoPreview]         = useState<string | null>(null);
   const [photoFile,            setPhotoFile]            = useState<File | null>(null);
   const [showCameraModal,      setShowCameraModal]      = useState(false);
@@ -3551,10 +3565,12 @@ export default function HrOnboardPage(props: any) {
   const [filledFormDownloading, setFilledFormDownloading] = useState(false);
   // Scan & fill modal state
   const [scanFillOpen, setScanFillOpen] = useState(false);
+  const [showQrBanner, setShowQrBanner] = useState(true);
   // Verification form preview state (shown before any PDF is actually downloaded)
   const [verificationFormOpen, setVerificationFormOpen] = useState(false);
   // Signed onboarding acknowledgment upload state
   const [signedFormUploading, setSignedFormUploading] = useState(false);
+  const [signedFormUploads, setSignedFormUploads] = useState(0); // reloads the Documents step
   const signedFormInputRef = useRef<HTMLInputElement>(null);
 
   // Publish the fixed footer's height so the floating AI and notes buttons sit above it, not on Next/Submit.
@@ -3686,6 +3702,9 @@ export default function HrOnboardPage(props: any) {
                   else if (g) mapped.gender = String(json.gender).trim(); // fallback to raw value
                 }
                 if (json?.nationality && !mapped.nationality) mapped.nationality = json.nationality;
+
+                // Saved as a number; the Role step's box works with text.
+                if (mapped.probation_value != null) mapped.probation_value = String(mapped.probation_value);
 
                 // Blood group: map from backend 'blood_group' to frontend 'blood_group_input'
                 if ((json as any).blood_group && !mapped.blood_group_input) mapped.blood_group_input = String((json as any).blood_group).trim();
@@ -3824,7 +3843,7 @@ export default function HrOnboardPage(props: any) {
     });
   };
 
-  const { data: staffDocumentsData } = useStaffDocuments(Number(editingStaffId ?? 0));
+  const { data: staffDocumentsData, refetch: refetchStaffDocuments } = useStaffDocuments(Number(editingStaffId ?? 0));
 
   // Wire camera stream to video element when modal opens
   useEffect(() => {
@@ -3931,15 +3950,15 @@ export default function HrOnboardPage(props: any) {
   const maxDobDate = (() => {
     const d = new Date();
     d.setFullYear(d.getFullYear() - 18);
-    return d.toISOString().split("T")[0];
+    return toLocalISODate(d);
   })();
   // Staff age must not exceed 70 years
   const minDobDate = (() => {
     const d = new Date();
     d.setFullYear(d.getFullYear() - 70);
-    return d.toISOString().split("T")[0];
+    return toLocalISODate(d);
   })();
-  const todayDate = new Date().toISOString().split("T")[0];
+  const todayDate = toLocalISODate();
 
   // Pre-compute which steps show a green checkmark
   const completedSteps = new Set<number>();
@@ -3967,8 +3986,9 @@ export default function HrOnboardPage(props: any) {
    * (`attemptNavigate`) — and the final Submit safety net — share one source of truth
    * instead of the sidebar silently skipping validation the Next button enforces.
    * Returns true when the step is NOT complete (guard fails, caller should stop).
+   * `wrongValuesOnly` lets empty boxes through and stops only at values that break a rule.
    */
-  const stepGuardFails = (n: number): boolean => {
+  const stepGuardFails = (n: number, wrongValuesOnly = false): boolean => {
     if (n === 1) {
       const dob = form.date_of_birth ?? "";
       if (dob && dob >= todayDate) {
@@ -4008,30 +4028,36 @@ export default function HrOnboardPage(props: any) {
     }
     if (n === 3) {
       const mob = (form.mobile ?? "").trim();
-      if (mob && !/^\d+$/.test(mob)) { setShowErrors(true); toast("Enter a valid mobile number.", "error"); return true; }
-      if (mob && mob.length < 10)    { setShowErrors(true); toast("Enter a valid mobile number.", "error"); return true; }
+      if (mob && !isValidIndianMobile(mob)) {
+        setShowErrors(true); toast("Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.", "error"); return true;
+      }
+      const alt = (form.alternate_mobile ?? "").trim();
+      if (alt && !isValidIndianMobile(alt)) { setShowErrors(true); toast("Enter a valid alternate mobile number.", "error"); return true; }
       const wa  = (form.whatsapp ?? "").trim();
-      if (wa && (!/^\d+$/.test(wa) || wa.replace(/\D/g,"").length < 10)) {
+      if (wa && !isValidIndianMobile(wa)) {
         setShowErrors(true); toast("Enter a valid WhatsApp number.", "error"); return true;
       }
       const pe = (form.personal_email ?? "").trim();
       if (pe && !isValidEmail(pe)) { setShowErrors(true); toast("Enter a valid email address.", "error"); return true; }
+      if ([form.current_pin, form.permanent_pin].some((pin) => pin?.trim() && !isValidPin(pin))) {
+        setShowErrors(true); toast("Enter a valid PIN code.", "error"); return true;
+      }
     }
     if (n === 4) {
       const ecName   = (form.emergency_name     ?? "").trim();
       const ecRel    = (form.emergency_relation  ?? "").trim();
       const ecMobile = (form.emergency_phone     ?? "").trim();
-      if (!ecName || !ecRel || !ecMobile) {
+      if (!wrongValuesOnly && (!ecName || !ecRel || !ecMobile)) {
         setShowErrors(true);
         toast("Please fill in required emergency contact fields (name, relationship, mobile).", "error");
         return true;
       }
-      if (!isValidPersonName(ecName)) {
+      if (ecName && !isValidPersonName(ecName)) {
         setShowErrors(true);
         toast(PERSON_NAME_ERR, "error");
         return true;
       }
-      if (!isValidIndianMobile(ecMobile.replace(/\D/g, ""))) {
+      if (ecMobile && !isValidIndianMobile(ecMobile)) {
         setShowErrors(true);
         toast("Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.", "error");
         return true;
@@ -4052,6 +4078,12 @@ export default function HrOnboardPage(props: any) {
       }
     }
     if (n === 5) {
+      const idErr = (Object.keys(GOV_ID_RULES) as (keyof typeof GOV_ID_RULES)[]).map((field) => govIdError(field, form[field])).find(Boolean);
+      if (idErr) {
+        setShowErrors(true);
+        toast(idErr, "error");
+        return true;
+      }
       const missing: string[] = [];
       // IFSC is required because the backend requires the bank Branch, which is
       // only filled from a valid IFSC lookup (otherwise submit fails at the end).
@@ -4059,18 +4091,18 @@ export default function HrOnboardPage(props: any) {
       if (!(form.bank_account_no ?? "").trim())   missing.push("Account Number");
       if (!(form.bank_name ?? "").trim())         missing.push("Bank Name");
       if (!(form.bank_account_name ?? "").trim()) missing.push("Account Holder Name");
-      if (missing.length > 0) {
+      if (!wrongValuesOnly && missing.length > 0) {
         setShowErrors(true);
         toast(`Please fill in required bank details: ${missing.join(", ")}.`, "error");
         return true;
       }
       const ifsc = (form.ifsc_code ?? "").trim();
-      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+      if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
         setShowErrors(true);
         toast("Please enter a valid IFSC code.", "error");
         return true;
       }
-      if (!(form.bank_branch ?? "").trim()) {
+      if (!wrongValuesOnly && !(form.bank_branch ?? "").trim()) {
         setShowErrors(true);
         toast("Branch is required: enter a valid IFSC code to fill it, or type the branch name.", "error");
         return true;
@@ -4127,10 +4159,12 @@ export default function HrOnboardPage(props: any) {
       toast("Staff photo is required.", "error");
       return true;
     }
-    if (n <= 3 && !isStepComplete(n, form, todayDate, maxDobDate, minDobDate, highestStep)) {
+    // "Inactive" only stops a new hire; an existing member of staff can be saved as inactive.
+    const checkedForm: FormData = editingStaffId ? { ...form, status: "active" } : form;
+    if (!wrongValuesOnly && n <= 3 && !isStepComplete(n, checkedForm, todayDate, maxDobDate, minDobDate, highestStep)) {
       setShowErrors(true);
       // Give a specific message when inactive status is the only blocker
-      if (n === 1 && form.status === "inactive" && step1Missing({ ...form, status: "active" }).size === 0) {
+      if (n === 1 && checkedForm.status === "inactive" && step1Missing({ ...form, status: "active" }).size === 0) {
         toast("Inactive staff cannot continue onboarding. Change status to Active.", "error");
       } else {
         toast("Please fill in all required fields before continuing.", "error");
@@ -4370,7 +4404,13 @@ export default function HrOnboardPage(props: any) {
         toast((errJson.message as string) || "Upload failed.", "error");
         return;
       }
-      toast("Signed acknowledgment uploaded.", "success");
+      setSignedFormUploads((n) => n + 1);
+      if (editingStaffId) {
+        await refetchStaffDocuments();
+        toast("Signed copy saved in this staff member's documents.", "success");
+      } else {
+        toast("Signed copy uploaded. It is filed with the staff member when you submit.", "success");
+      }
     } catch {
       toast("Upload failed. Please try again.", "error");
     } finally {
@@ -4404,7 +4444,16 @@ export default function HrOnboardPage(props: any) {
       toast(`Fill in required fields: ${labelsForStep.join(", ")}`, "error");
       return;
     }
+    // Every step again: a value changed on an earlier step may never have been checked by Next.
+    for (let n = 1; n < TOTAL; n += 1) {
+      if (stepGuardFails(n, true)) {
+        setHighestStep((h) => Math.max(h, n));
+        setStep(n);
+        return;
+      }
+    }
     setSaving(true);
+    let login: { username: string; password: string } | null = null;
     try {
       // Auto-allocate staff_no for create flow using the joining date year
       // (format: ST-YYYY-####). This keeps year/sequence consistent even when
@@ -4470,6 +4519,8 @@ export default function HrOnboardPage(props: any) {
         basic_salary: form.basic_salary_input ? Number(form.basic_salary_input) : 0,
         num_children: numChildren,
       };
+      // On an edit this is the saved photo's address; the server only takes a file, sent separately when a new one is picked.
+      delete payload.staff_photo;
 
       // Pull uploaded onboarding docs and surface signature filename via other_document,
       // which the backend requires as the "Signature upload". Scoped to this staff
@@ -4496,8 +4547,9 @@ export default function HrOnboardPage(props: any) {
         await updateStaff(editingStaffId, payload as Partial<Staff>, photoFile ?? undefined);
         toast("Staff updated successfully!");
       } else {
-        await createStaff(payload as Partial<Staff>, photoFile ?? undefined);
+        const created = await createStaff(payload as Partial<Staff>, photoFile ?? undefined);
         toast("Staff onboarded successfully!");
+        login = created.credentials ?? null;
       }
       // The saved draft this onboarding came from is now complete: remove only
       // that draft and refresh the Drafts count. Drafts are kept when the save
@@ -4514,7 +4566,10 @@ export default function HrOnboardPage(props: any) {
       try { window.localStorage.removeItem(HR_ONBOARD_LOCAL_DRAFT_KEY); } catch { /* ignore */ }
       suppressNavGuardRef.current = true;
 
-      if (onClose) {
+      if (login) {
+        // The first password is shown only now; the page closes with the window that shows it.
+        setNewLogin([{ name: [form.first_name, form.last_name].filter(Boolean).join(" "), ...(login as { username: string; password: string }) }]);
+      } else if (onClose) {
         onClose();
       } else {
         router.push("/hr/directory");
@@ -4570,6 +4625,8 @@ export default function HrOnboardPage(props: any) {
       </div>
     );
   }
+
+  if (newLogin) return <LoginSlips slips={newLogin} onClose={() => { if (onClose) onClose(); else router.push("/hr/directory"); }} />;
 
   // Success screen
   if (done) {
@@ -4864,16 +4921,6 @@ export default function HrOnboardPage(props: any) {
 
             <button
               type="button"
-              className="onboard-hero-action-btn onboard-hero-action-ai"
-              onClick={() => toast("AI Assist coming soon", "info")}
-              title="Get AI-powered help & suggestions"
-            >
-              <Sparkles size={14} />
-              <span>AI Assist</span>
-            </button>
-
-            <button
-              type="button"
               className="onboard-hero-action-btn onboard-hero-action-pdf"
               onClick={() => setVerificationFormOpen(true)}
               title="Preview & download the staff verification PDF"
@@ -4900,7 +4947,7 @@ export default function HrOnboardPage(props: any) {
       </div>
 
       {/* QR Scan banner */}
-      {showQrBanner && (
+      {showQrBanner && !editingStaffId && (
         <div className="onboard-scan-banner">
           <div className="onboard-scan-left">
             <div className="onboard-scan-icon-wrap">
@@ -4908,14 +4955,12 @@ export default function HrOnboardPage(props: any) {
             </div>
             <div>
               <p className="onboard-scan-title">Scan to pre-fill <span className="onboard-badge-new">NEW</span></p>
-              <p className="onboard-scan-copy">
-                Got Aadhaar QR, PAN, previous employment record, or joining form? Scan it once and staff onboarding fields will be prepared.
-              </p>
+              <p className="onboard-scan-copy">Got their Aadhaar card or a filled joining form? Scan it once and we&apos;ll fill in what it says.</p>
             </div>
           </div>
           <div className="onboard-scan-actions">
-            <button type="button" className="onboard-scan-now" onClick={() => toast("QR scanner coming soon", "info")}>Scan now</button>
-            <button type="button" className="onboard-scan-dismiss" onClick={() => setShowQrBanner(false)}>X</button>
+            <button type="button" className="onboard-scan-now" onClick={() => setScanFillOpen(true)}>Scan now</button>
+            <button type="button" className="onboard-scan-dismiss" aria-label="Hide this" onClick={() => setShowQrBanner(false)}>X</button>
           </div>
         </div>
       )}
@@ -4982,7 +5027,7 @@ export default function HrOnboardPage(props: any) {
             {step === 6 && <StepQualifications f={form} set={setField} validatorRef={prevDateValidatorRef} />}
             {step === 7 && <StepMedical f={form} set={setField} validatorRef={medValidatorRef} />}
             {step === 8 && <StepPayroll f={form} set={setField} validatorRef={payrollValidatorRef} />}
-            {step === 9 && <StepDocuments validatorRef={docValidatorRef} externalDocs={staffDocumentsData?.results} editingStaffId={editingStaffId} />}
+            {step === 9 && <StepDocuments key={signedFormUploads} validatorRef={docValidatorRef} externalDocs={staffDocumentsData?.results} editingStaffId={editingStaffId} />}
             {step === 10 && <StepReview f={form} set={setField} departments={departments} designations={designations} />}
 
           </div>
@@ -5140,7 +5185,12 @@ export default function HrOnboardPage(props: any) {
           onClose={() => setScanFillOpen(false)}
           onApply={(results) => {
             Object.entries(results).forEach(([key, value]) => {
-              if (value) setField(key, value);
+              // The date box and the lists below only accept their own spelling.
+              const usable = key === "date_of_birth" ? parseFormDate(value)
+                : key === "blood_group_input" ? matchBloodGroup(value)
+                : key === "gender" ? matchOption(GENDERS, matchGender(value))
+                : value;
+              if (usable) setField(key, usable);
             });
           }}
         />

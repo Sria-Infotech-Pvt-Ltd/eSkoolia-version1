@@ -114,8 +114,8 @@ export default function AcademicYearPanel({ years, loading, onRefresh, showToast
       await apiRequestWithRefresh(`/api/v1/core/academic-years/${y.id}/`, { method: "DELETE" });
       showToast(`"${y.name}" deleted.`);
       onRefresh();
-    } catch {
-      showToast("Failed to delete academic year.", "error");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to delete academic year.", "error");
     } finally {
       setDeletingId(null);
     }

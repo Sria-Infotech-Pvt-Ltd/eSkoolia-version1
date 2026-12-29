@@ -30,6 +30,7 @@ import {
   Bell,
   Award,
   BookMarked,
+  CalendarOff,
 } from 'lucide-react';
 import type { ModuleRoute } from '@/lib/routes';
 
@@ -65,6 +66,7 @@ export const TEACHER_MODULES: ModuleRoute[] = [
     // No permission guard — every teacher always sees their timetable
     sub: [
       { label: 'Weekly View', path: '/teacher/timetable', icon: Calendar },
+      { label: 'Academic Calendar', path: '/teacher/calendar', icon: Calendar },
     ],
   },
   {
@@ -75,6 +77,16 @@ export const TEACHER_MODULES: ModuleRoute[] = [
     bg: '#FFFBEB',
     ic: '#B45309',
     // No permission guard — core teacher function
+    sub: [],
+  },
+  {
+    id: 'teacher-leave',
+    name: 'My Leave',
+    path: '/teacher/leave',
+    icon: CalendarOff,
+    bg: '#FEF3F2',
+    ic: '#B42318',
+    // No permission guard — every teacher may ask for leave
     sub: [],
   },
   {
@@ -112,6 +124,8 @@ export const TEACHER_MODULES: ModuleRoute[] = [
     permission: 'utilities', // backend prefix: utilities.*
     sub: [
       { label: 'Parent Messages', path: '/teacher/messages', icon: MessageSquare },
+      { label: 'Class Updates',   path: '/teacher/updates',  icon: Bell },
+      { label: 'Parent Grievances', path: '/teacher/grievances', icon: ClipboardList },
     ],
   },
   {

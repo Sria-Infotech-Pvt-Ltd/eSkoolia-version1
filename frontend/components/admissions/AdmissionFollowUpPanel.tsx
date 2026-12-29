@@ -1,5 +1,6 @@
 "use client";
 
+import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
@@ -179,11 +180,11 @@ export function AdmissionFollowUpPanel({ inquiryId }: { inquiryId: number }) {
   const [followUpsTotalCount, setFollowUpsTotalCount] = useState(0);
   const [followUpsLoading, setFollowUpsLoading] = useState(false);
 
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => toLocalISODate(), []);
   const sevenDaysAgo = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - 7);
-    return d.toISOString().slice(0, 10);
+    return toLocalISODate(d);
   }, []);
 
   const askDateConfirmation = (title: string, message: string) =>

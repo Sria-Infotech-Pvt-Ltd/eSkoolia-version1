@@ -1,5 +1,6 @@
 from calendar import monthrange
 
+from apps.access_control.permission_classes import user_may
 from rest_framework import permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -34,7 +35,7 @@ class SubjectAttendanceTenantMixin:
         if user.is_superuser:
             return
         code = self._required_permission_code()
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def school_filter(self, request):

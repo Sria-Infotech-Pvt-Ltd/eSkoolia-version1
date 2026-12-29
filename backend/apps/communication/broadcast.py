@@ -5,10 +5,23 @@ send) and Celery (scheduled send) paths call the exact same logic.
 """
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from .models import BroadcastMessage, CommunicationNotification, CommunicationPreference, EmailSmsLog
+
+
+def parents_without_login(school, audience_type, class_ids):
+    """Active students whose parent cannot be reached because there is no parent login."""
+    from apps.students.models import Student
+
+    students = Student.objects.filter(school=school, status="active", guardian__user__isnull=True)
+    if audience_type == BroadcastMessage.AUDIENCE_CLASS_PARENTS:
+        students = students.filter(current_class_id__in=class_ids or [])
+    elif audience_type != BroadcastMessage.AUDIENCE_ALL_PARENTS:
+        return 0
+    return students.count()
 
 
 def resolve_recipient_user_ids(school, audience_type, class_ids):
@@ -70,14 +83,21 @@ def dispatch_broadcast(broadcast_id):
     except BroadcastMessage.DoesNotExist:
         return
 
+    # Only one caller may send it: the queue can hand over the same scheduled message more than once.
+    claimed = BroadcastMessage.objects.filter(pk=broadcast_id, status=BroadcastMessage.STATUS_SCHEDULED)
+    if not claimed.update(status=BroadcastMessage.STATUS_SENT, sent_at=timezone.now()):
+        return
+
     try:
         user_ids = resolve_recipient_user_ids(broadcast.school, broadcast.audience_type, broadcast.audience_class_ids)
 
         title = TEMPLATE_TITLES.get(broadcast.template, "School announcement")
 
         User = get_user_model()
-        recipients = list(User.objects.filter(id__in=user_ids))
+        recipients = list(User.objects.filter(id__in=user_ids, school=broadcast.school, is_active=True))
 
+        muted = set(CommunicationPreference.objects.filter(user__in=recipients).filter(
+            Q(allow_in_app=False) | Q(allow_notifications=False) | Q(mute_all=True)).values_list("user_id", flat=True))
         notifications = [
             CommunicationNotification(
                 school=broadcast.school,
@@ -87,9 +107,9 @@ def dispatch_broadcast(broadcast_id):
                 body=broadcast.message,
                 notification_type=CommunicationNotification.TYPE_ANNOUNCEMENT,
             )
-            for user in recipients
+            for user in recipients if "push" in broadcast.channels and user.pk not in muted
         ]
-        CommunicationNotification.objects.bulk_create(notifications)
+        CommunicationNotification.objects.bulk_create(notifications, batch_size=500)
 
         if "email" in broadcast.channels:
             from .school_mail import mail_address
@@ -101,27 +121,39 @@ def dispatch_broadcast(broadcast_id):
                                  created_by=broadcast.created_by, dedupe_key=f"broadcast:{broadcast.pk}")
 
         if "sms" in broadcast.channels:
-            # No SMS provider is wired up for general broadcast — log intent
-            # only, don't claim delivery. (apps.admissions has its own
-            # Twilio adapter, scoped to admissions follow-ups only.)
-            for user in recipients:
-                EmailSmsLog.objects.create(
-                    school=broadcast.school,
-                    created_by=broadcast.created_by,
-                    title=title,
-                    description=broadcast.message,
-                    send_through="S",
-                    send_to=EmailSmsLog.SEND_TO_INDIVIDUAL,
-                    send_date=timezone.now().date(),
-                    target_data={"user_id": user.id, "phone": getattr(user, "phone", "") or ""},
-                )
+            from .school_mail import run_in_background
+            from .tasks import send_broadcast_sms_task
+
+            people = [user.pk for user in recipients]
+            transaction.on_commit(lambda: run_in_background(send_broadcast_sms_task, broadcast.pk, people))
 
         broadcast.status = BroadcastMessage.STATUS_SENT
         broadcast.sent_at = timezone.now()
-        broadcast.recipient_count = len(user_ids)
+        broadcast.recipient_count = len(recipients)
         broadcast.save(update_fields=["status", "sent_at", "recipient_count"])
     except Exception as exc:
         broadcast.status = BroadcastMessage.STATUS_FAILED
         broadcast.error = str(exc)[:2000]
         broadcast.save(update_fields=["status", "error"])
         raise
+
+
+def send_broadcast_sms(broadcast_id, user_ids):
+    """One SMS per person, each with its real outcome in EmailSmsLog."""
+    from apps.communication.sms import send_sms
+
+    broadcast = BroadcastMessage.objects.select_related("school", "created_by").get(pk=broadcast_id)
+    done = set()
+    for user in get_user_model().objects.filter(id__in=user_ids, school=broadcast.school).select_related("guardian_profile"):
+        guardian = getattr(user, "guardian_profile", None)
+        phone = (user.phone or (guardian.phone if guardian else "") or "").strip()
+        if phone in done and phone:
+            continue
+        done.add(phone)
+        status, _, error = send_sms(phone, broadcast.message, school=broadcast.school) if phone else ("skipped", "", "No mobile number")
+        EmailSmsLog.objects.create(
+            school=broadcast.school, created_by=broadcast.created_by,
+            title=TEMPLATE_TITLES.get(broadcast.template, "School announcement"), description=broadcast.message,
+            send_through="S", send_to=EmailSmsLog.SEND_TO_INDIVIDUAL, send_date=timezone.localdate(),
+            target_data={"broadcast": broadcast.pk, "user_id": user.pk, "phone": phone, "status": status, "error": error},
+        )

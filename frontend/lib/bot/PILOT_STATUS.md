@@ -14,8 +14,8 @@
   `/api/v1/admissions/inquiries/`.
 - **admissions/phone lookup** (`phone-lookup` intent) — same endpoint, by phone.
 - **bus/lunch/emergency issue reporting** (`report-bus`/`report-lunch`/
-  `report-emergency` intents) — launches `IssueFlow.tsx`; these don't persist
-  to a backend today (pre-existing gap, not introduced by this pass).
+  `report-emergency` intents) — launches `IssueFlow.tsx`; saved to the
+  complaint register (`/api/v1/admissions/complaints/`).
 - **planner-task** and **compose-message** are generic (not tied to a specific
   REST entity) and stay as direct intents by design — see
   `lib/bot/calendarEventsApi.ts` and `lib/bot/draftProviders/`.

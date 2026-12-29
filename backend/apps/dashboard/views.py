@@ -1,19 +1,26 @@
 from datetime import date, timedelta
-from zoneinfo import ZoneInfo
 
+from apps.attendance.rates import attended_percent, count_types
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 
-from apps.access_control.permission_classes import CodeByMethod
+from apps.access_control.permission_classes import CodeByMethod, user_may
+from apps.fees.services import SCHOOL_TZ, paid_between
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-# Django's TIME_ZONE setting is "UTC" (server/infra convention — see
-# config/settings/base.py), but this app only serves Indian schools, so
-# anything shown to a user as a wall-clock time or "today" must be
-# converted to India's actual local time rather than left in UTC.
-SCHOOL_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def _indian_commas(amount) -> str:
+    """5073550 -> 50,73,550"""
+    digits = str(int(amount or 0))
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while head:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    return ",".join(groups + [tail])
 
 
 class DashboardKPIView(APIView):
@@ -25,7 +32,7 @@ class DashboardKPIView(APIView):
         if not school:
             return Response({})
 
-        today = date.today()
+        today = timezone.now().astimezone(SCHOOL_TZ).date()
         week_end = today + timedelta(days=(6 - today.weekday()))
 
         from apps.academics.models import Homework
@@ -38,13 +45,8 @@ class DashboardKPIView(APIView):
         from apps.students.models import Student
 
         att_qs = StudentAttendance.objects.filter(school=school, attendance_date=today)
-        att_counts = att_qs.aggregate(
-            total=Count("id"),
-            present=Count("id", filter=Q(attendance_type="P")),
-        )
-        total_att = att_counts.get("total", 0)
-        present_att = att_counts.get("present", 0)
-        attendance_today = f"{round(present_att * 100 / total_att)}%" if total_att > 0 else "—"
+        attended = attended_percent(**att_qs.aggregate(**count_types()), digits=0)
+        attendance_today = "—" if attended is None else f"{attended}%"
 
         totals = Student.objects.filter(school=school).aggregate(
             total_students=Count("id", filter=Q(status="active")),
@@ -53,13 +55,14 @@ class DashboardKPIView(APIView):
 
         fees_raw = (
             Payment.objects.filter(
-                student__school=school,
-                paid_at__year=today.year,
-                paid_at__month=today.month,
+                paid_between(today.replace(day=1), None), student__school=school, status="posted",
             ).aggregate(total=Sum("amount_paid"))["total"]
             or 0
         )
-        fees_collected_mtd = f"₹{int(fees_raw):,}"
+        # Money is shown only to people who work with fees or accounts.
+        codes = set() if request.user.is_school_admin else request.user.get_permission_codes()
+        sees_money = request.user.is_school_admin or any(c == "*" or c.startswith(("fees.", "accounts.")) for c in codes)
+        fees_collected_mtd = f"₹{_indian_commas(fees_raw)}" if sees_money else None
 
         open_admissions = AdmissionInquiry.objects.filter(school=school, active_status=1).count()
         total_staff = Staff.objects.filter(school=school, status="active").count()
@@ -93,7 +96,10 @@ class AttentionCountView(APIView):
     DashboardKPIView / AIBriefView — no invented metric:
     - open admission inquiries awaiting a decision
     - homework submitted but not yet evaluated
-    - fee assignments past their due date and not fully paid
+    - students with a fee past its due date and not fully paid
+
+    Each part is counted only for people who work on it: a teacher sees their own homework,
+    not the school's unpaid fees.
     """
 
     permission_classes = [IsAuthenticated]
@@ -103,23 +109,26 @@ class AttentionCountView(APIView):
         if not school:
             return Response({"count": 0})
 
-        today = date.today()
+        today = timezone.now().astimezone(SCHOOL_TZ).date()
 
         from apps.academics.models import Homework
         from apps.admissions.models import AdmissionInquiry
         from apps.fees.models import FeeAssignment
 
-        open_admissions = AdmissionInquiry.objects.filter(school=school, active_status=1).count()
-        pending_homework = Homework.objects.filter(
-            school=school, active_status=True, evaluation_date__isnull=True
-        ).count()
+        count = 0
+        if user_may(request, "admin_section.admission_query.view"):
+            count += AdmissionInquiry.objects.filter(school=school, active_status=1).count()
 
-        overdue_assignments = FeeAssignment.objects.filter(
-            academic_year__school=school, due_date__lt=today
-        ).prefetch_related("payments")
-        overdue_fees = sum(1 for a in overdue_assignments if a.status != "paid")
+        homework = Homework.objects.filter(school=school, active_status=True, evaluation_date__isnull=True)
+        if not user_may(request, "academics.homework_list.view") or request.user.resolve_portal_type() == "teacher":
+            homework = homework.filter(created_by=request.user)
+        count += homework.count()
 
-        return Response({"count": open_admissions + pending_homework + overdue_fees})
+        if user_may(request, ("fees.fees_collection.view", "fees.fees_due.view")):
+            overdue = FeeAssignment.objects.filter(academic_year__school=school, due_date__lt=today).prefetch_related("payments")
+            count += len({a.student_id for a in overdue if a.status != "paid"})
+
+        return Response({"count": count})
 
 
 def _fmt_inr(amount) -> str:
@@ -159,16 +168,13 @@ class AIBriefView(APIView):
         from apps.students.models import Student
 
         att_qs = StudentAttendance.objects.filter(school=school, attendance_date=today)
-        att_counts = att_qs.aggregate(
-            total=Count("id"),
-            present=Count("id", filter=Q(attendance_type="P")),
-        )
-        total_att = att_counts.get("total", 0)
-        present_att = att_counts.get("present", 0)
+        att_counts = att_qs.aggregate(**count_types())
+        total_att = sum(att_counts.values()) - att_counts["holiday"]
+        attended = attended_percent(**att_counts, digits=0)
         active_students = Student.objects.filter(school=school, status="active").count()
 
         fees_today = (
-            Payment.objects.filter(student__school=school, paid_at__date=today)
+            Payment.objects.filter(paid_between(today, today), student__school=school, status="posted")
             .aggregate(total=Sum("amount_paid"))["total"]
             or 0
         )
@@ -189,14 +195,15 @@ class AIBriefView(APIView):
         bullets = []
 
         if total_att > 0:
-            pct = round(present_att * 100 / total_att)
             unmarked = max(active_students - total_att, 0)
             marked_note = f" · {unmarked} students not yet marked" if unmarked > 0 else ""
-            bullets.append(f"Attendance at {pct}% today ({present_att}/{total_att} marked){marked_note}")
+            bullets.append(f"Attendance at {attended}% today ({total_att} marked, {att_counts['absent']} absent){marked_note}")
         else:
             bullets.append("Attendance hasn't been marked for today yet")
 
-        bullets.append(f"{_fmt_inr(fees_today)} collected in fees today")
+        codes = set() if request.user.is_school_admin else request.user.get_permission_codes()
+        if request.user.is_school_admin or any(c == "*" or c.startswith(("fees.", "accounts.")) for c in codes):
+            bullets.append(f"{_fmt_inr(fees_today)} collected in fees today")
 
         if next_exam:
             days_out = (next_exam.exam_date - today).days
@@ -209,7 +216,7 @@ class AIBriefView(APIView):
         if open_admissions > 0:
             bullets.append(f"{open_admissions} open admission inquiries")
 
-        needs_attention = total_att > 0 and (present_att * 100 / total_att) < 80
+        needs_attention = attended is not None and attended < 80
         headline = (
             "A few things need your attention today."
             if needs_attention

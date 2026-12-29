@@ -89,7 +89,7 @@ export function LabelPrintView({ bookId, copyId, onClose }: Props) {
                 {headerImageDataUrl ? (
                   // Data URL from the school's document branding; next/image cannot optimise it.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={headerImageDataUrl} alt="" style={{ maxWidth: "100%", maxHeight: 28, display: "block", marginBottom: 4 }} />
+                  <img src={headerImageDataUrl} alt="" style={{ width: "100%", maxHeight: 28, objectFit: "contain", display: "block", marginBottom: 4 }} />
                 ) : null}
                 <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.25, marginBottom: 4 }}>{labels.title_line}</div>
                 <Barcode value={copy.code} />

@@ -1,5 +1,6 @@
 from django.conf import settings as django_settings
 from django.db import models, transaction
+from django.utils import timezone
 
 from .fields import EncryptedCharField
 
@@ -31,7 +32,11 @@ class LeaveBalance(models.Model):
 
     @property
     def available_days(self):
-        return self.total_days + self.carried_forward - self.used_days
+        carried = self.carried_forward
+        if self.carry_forward_expiry_date and self.carry_forward_expiry_date < timezone.localdate():
+            # Expired: only the carried days already used still count.
+            carried = min(carried, self.used_days)
+        return self.total_days + carried - self.used_days
 
     def __str__(self):
         return f"{self.staff_id} - {self.leave_type_id} - {self.year}"
@@ -153,6 +158,29 @@ class SchoolSMTPSettings(models.Model):
         SchoolSMTPSettings.objects.filter(school_id=self.school_id).exclude(pk=self.pk).update(is_active=False)
         self.is_active = True
         self.save(update_fields=["is_active", "updated_at"])
+
+
+class SchoolSMSSettings(models.Model):
+    """The school's own account with an SMS company. One per school.
+
+    `provider` and the keys of `options` come from apps.communication.sms.COMPANIES."""
+
+    school = models.OneToOneField("tenancy.School", on_delete=models.CASCADE, related_name="sms_settings")
+    provider = models.CharField(max_length=20, default="twilio")
+    auth_token = EncryptedCharField(max_length=512, blank=True)
+    options = models.JSONField(default=dict, blank=True)
+    is_active = models.BooleanField(default=True)
+    updated_by = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "settings_sms_settings"
+
+    def __str__(self):
+        return f"SMS account of school {self.school_id}"
 
 
 class SettingsAuditLog(models.Model):

@@ -3,7 +3,7 @@ export type MeaningfulValidationResult = {
   error: string | null;
 };
 
-const keyboardPatterns = ["qwerty", "asdf", "zxcv", "qazwsx", "poiuy", "lkjh", "mnbv", "abcdef", "abcd", "jkl", "12345", "123456"];
+const keyboardPatterns = ["qwerty", "asdf", "zxcv", "qazwsx", "poiuy", "lkjh", "mnbv", "abcdef", "abcd", "jkl"];
 
 export function validateMeaningfulText(value: string, fieldName: string): MeaningfulValidationResult {
   const text = String(value || "").trim();
@@ -17,7 +17,7 @@ export function validateMeaningfulText(value: string, fieldName: string): Meanin
   }
 
   // Check for repeated character spam (aaa, fff, etc.)
-  const repeatedCharTest = /(.)\1{2,}/;
+  const repeatedCharTest = /([a-z])\1{2,}/i;
   if (repeatedCharTest.test(text)) {
     return { valid: false, error: `Please enter a meaningful ${fieldName.toLowerCase()}.` };
   }

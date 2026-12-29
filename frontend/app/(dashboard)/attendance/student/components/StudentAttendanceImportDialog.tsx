@@ -1,5 +1,6 @@
 'use client';
 
+import { toLocalISODate } from "@/lib/local-date";
 import React, { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequestWithRefresh } from '@/lib/api-auth';
 import { getAccessToken } from '@/lib/auth';
@@ -39,7 +40,7 @@ function listData<T>(value: T[] | { results?: T[] } | null | undefined): T[] {
 }
 
 function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
+  return toLocalISODate();
 }
 
 function formatDisplayDate(value: string) {
@@ -362,7 +363,7 @@ export default function StudentAttendanceImportDialog({ open, onClose, onImporte
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `attendance_import_errors_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `attendance_import_errors_${toLocalISODate()}.csv`;
     link.click();
   };
 

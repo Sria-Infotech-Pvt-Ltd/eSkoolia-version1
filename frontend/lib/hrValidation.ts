@@ -114,9 +114,10 @@ export const NOMINEE_NAME_ERR = PERSON_NAME_ERR;
 export function isGibberishAddress(v: string): boolean {
   const t = v.trim();
   if (t.length < 4) return false;
-  if (/(.)(\1){2,}/i.test(t)) return true;
-  if (/[bcdfghjklmnpqrstvwxyz]{5,}/i.test(t)) return true;
-  return false;
+  // "Plot 1000", "III Floor" and "APSRTC Colony" are real addresses: digits, Roman numbers and short names in capitals are left alone.
+  const words = t.split(/[^A-Za-z]+/).filter((word) => !/^[IVX]+$/i.test(word) && !(word.length <= 7 && word === word.toUpperCase() && !/^(.)\1+$/.test(word)));
+  if (words.some((word) => /(.)\1{2,}/i.test(word) || /[bcdfghjklmnpqrstvwxyz]{5,}/i.test(word))) return true;
+  return /^(.)\1+$/.test(t.replace(/\s+/g, ""));
 }
 
 /**

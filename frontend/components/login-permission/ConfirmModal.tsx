@@ -27,9 +27,15 @@ const MESSAGES: Record<BulkAction, { title: string; desc: (n: number, all: boole
   },
   reset: {
     title:   'Reset Passwords',
-    desc:    (n, all) => `You are about to force-reset passwords for ${all ? 'all matching' : n.toLocaleString()} user${n !== 1 ? 's' : ''}. Each user will receive a temporary password by email and must change it on next login.`,
+    desc:    (n, all) => `You are about to force-reset passwords for ${all ? 'all matching' : n.toLocaleString()} user${n !== 1 ? 's' : ''}. They are signed out everywhere. The new temporary passwords are shown to you once, to hand over, and must be changed at the next sign-in.`,
     confirm: 'Reset Passwords',
     variant: 'warning',
+  },
+  share: {
+    title:   'Email Sign-in Details',
+    desc:    (n, all) => `${all ? `All ${n.toLocaleString()} matching parents` : `${n.toLocaleString()} parent${n !== 1 ? 's' : ''}`} will get an email with the school's address, their username and how to set a password. Keep this page open until it is done.`,
+    confirm: 'Send Emails',
+    variant: 'primary',
   },
 };
 

@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 from apps.access_control.models import UserRole
+from apps.core.field_rules import FieldRulesMixin
 from apps.core.school_scope import SameSchoolMixin
 from apps.hr.models import Staff
 from apps.users.models import User
@@ -36,6 +37,15 @@ class ClassSubjectEntrySerializer(serializers.ModelSerializer):
             "subject_type", "periods_per_week", "active_status", "created_at",
         ]
         read_only_fields = ["id", "school", "created_at"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        name = attrs.get("name", "").strip()
+        if self.instance and name and name.lower() != self.instance.name.lower():
+            school_class = attrs.get("school_class") or self.instance.school_class
+            if ClassSubjectEntry.objects.filter(school_class=school_class, name__iexact=name).exclude(pk=self.instance.pk).exists():
+                raise serializers.ValidationError({"name": f"A subject named '{name}' already exists in this class"})
+        return attrs
 
 
 class LegacyAliasMixin(SameSchoolMixin, serializers.ModelSerializer):
@@ -540,7 +550,9 @@ class ClassRoutineSlotSerializer(LegacyAliasMixin):
         return attrs
 
 
-class ClassOptionalSubjectSetupSerializer(LegacyAliasMixin):
+class ClassOptionalSubjectSetupSerializer(FieldRulesMixin, LegacyAliasMixin):
+    not_negative_fields = ("gpa_above",)
+
     class_id = serializers.PrimaryKeyRelatedField(source="school_class", queryset=ClassOptionalSubjectSetup._meta.get_field("school_class").related_model.objects.all())
     academic_year_id = serializers.PrimaryKeyRelatedField(source="academic_year", queryset=ClassOptionalSubjectSetup._meta.get_field("academic_year").related_model.objects.all(), allow_null=True, required=False)
 
@@ -592,7 +604,9 @@ class OptionalSubjectAssignmentSerializer(LegacyAliasMixin):
         validators = []
 
 
-class HomeworkSubmissionSerializer(LegacyAliasMixin):
+class HomeworkSubmissionSerializer(FieldRulesMixin, LegacyAliasMixin):
+    not_negative_fields = ("marks",)
+
     homework_id = serializers.PrimaryKeyRelatedField(source="homework", queryset=HomeworkSubmission._meta.get_field("homework").related_model.objects.all())
     student_id = serializers.PrimaryKeyRelatedField(source="student", queryset=HomeworkSubmission._meta.get_field("student").related_model.objects.all())
 
@@ -629,7 +643,9 @@ class HomeworkSubmissionSerializer(LegacyAliasMixin):
         return attrs
 
 
-class HomeworkSerializer(LegacyAliasMixin):
+class HomeworkSerializer(FieldRulesMixin, LegacyAliasMixin):
+    not_negative_fields = ("marks",)
+
     class_id = serializers.PrimaryKeyRelatedField(source="class_id_ref", queryset=Homework._meta.get_field("class_id_ref").related_model.objects.all())
     section_id = serializers.PrimaryKeyRelatedField(source="section_id_ref", queryset=Homework._meta.get_field("section_id_ref").related_model.objects.all(), allow_null=True, required=False)
     subject_id = serializers.PrimaryKeyRelatedField(source="subject_id_ref", queryset=Homework._meta.get_field("subject_id_ref").related_model.objects.all())

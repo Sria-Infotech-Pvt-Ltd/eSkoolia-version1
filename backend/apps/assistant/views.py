@@ -6,8 +6,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.db.models import F, Q
+from django.utils import timezone
 
-from .models import FAQEntry, MessageTemplate, PersonalCalendarEvent
+from .models import FAQEntry, MessageTemplate, PersonalCalendarEvent, planner_week
 from .serializers import (
     BotQueryLogWriteSerializer,
     FAQEntryListSerializer,
@@ -88,11 +89,10 @@ def _resolve_week_start(request) -> date:
     raw = request.query_params.get('weekStart') or request.data.get('weekStart')
     if raw:
         try:
-            return date.fromisoformat(raw)
+            return planner_week(date.fromisoformat(raw))
         except ValueError:
             pass
-    today = date.today()
-    return today - timedelta(days=today.weekday())
+    return planner_week(timezone.localdate())
 
 
 class PersonalCalendarEventListCreateView(APIView):
@@ -108,7 +108,8 @@ class PersonalCalendarEventListCreateView(APIView):
             return Response([])
         week_start = _resolve_week_start(request)
         events = PersonalCalendarEvent.objects.filter(
-            school_id=request.user.school_id, user=request.user, week_start_date=week_start,
+            school_id=request.user.school_id, user=request.user,
+            week_start_date__in=[week_start, week_start - timedelta(days=1)],  # older entries carry the Sunday
         )
         return Response(PersonalCalendarEventSerializer(events, many=True).data)
 

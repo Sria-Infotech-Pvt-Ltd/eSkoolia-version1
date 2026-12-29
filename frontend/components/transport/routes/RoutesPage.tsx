@@ -21,7 +21,7 @@ import { AddRouteWizard, EditRouteModal, MoveStopsModal, StopFormModal, type Sto
 
 const ALL = "all";
 const studentsOf = (r: TransportRoute) => r.stops.reduce((s, x) => s + x.students, 0);
-const utilPct = (r: TransportRoute) => (studentsOf(r) / r.capacity) * 100;
+const utilPct = (r: TransportRoute) => (r.capacity ? (studentsOf(r) / r.capacity) * 100 : 0); // no bus yet means no seats
 
 type StopForm = { mode: "add"; routeCode: string } | { mode: "edit"; routeCode: string; stopId: string };
 type ConfirmState = { kind: "removeStop"; stopId: string } | { kind: "archiveRoute"; code: string } | { kind: "bulkRemove" };
@@ -198,8 +198,8 @@ export function RoutesPage() {
     <TransportPage>
       <PageHero eyebrow="Transport · Routes" title="Route" accent="planner"
         sub={FEES
-          ? "Nine routes, seventy stops. Set the stop order, pickup and drop times and the monthly fare for each stop, then assign a vehicle and crew."
-          : "Nine routes, seventy stops. Set the stop order and the pickup and drop times for each stop, then assign a vehicle and crew."}
+          ? "Set the stop order, pickup and drop times and the monthly fare for each stop, then assign a vehicle and crew."
+          : "Set the stop order and the pickup and drop times for each stop, then assign a vehicle and crew."}
         actions={<>
           <HeroSecondary onClick={exportAll}>Export CSV</HeroSecondary>
           <HeroPrimary onClick={() => setWizardOpen(true)}>Add Route</HeroPrimary>

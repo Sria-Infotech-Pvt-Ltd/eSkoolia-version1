@@ -1,6 +1,6 @@
 export type Role = string;
 export type StatusFilter = 'all' | 'active' | 'inactive' | 'new';
-export type BulkAction = 'enable' | 'disable' | 'reset';
+export type BulkAction = 'enable' | 'disable' | 'reset' | 'share';
 export type CredentialAction = 'reset_temp' | 'set_initial';
 
 export type PortalTab = 'teacher' | 'principal' | 'student' | 'parent' | 'driver' | 'staff';
@@ -74,6 +74,8 @@ export interface BulkPayload {
   ids?: string[];
   search?: string;
   status?: StatusFilter;
+  class_id?: string;
+  section_id?: string;
   login_access?: boolean;
 }
 

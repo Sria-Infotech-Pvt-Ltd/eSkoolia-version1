@@ -11,10 +11,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Send, Mail, MailOpen, Reply, Sparkles } from 'lucide-react';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePortalNotifications } from '@/hooks/usePortalNotifications';
-import { fetchTeacherMessages, type InAppMessageItem } from '@/lib/api/teacher';
+import { GRIEVANCE_DRAFT, fetchTeacherMessages, type InAppMessageItem } from '@/lib/api/teacher';
 import ComposeMessageModal from '@/components/teacher/ComposeMessageModal';
 
 function Skeleton({ h = 16 }: { h?: number }) {
@@ -35,6 +36,7 @@ function timeAgo(iso: string) {
 
 export default function TeacherMessagesPage() {
   const { me } = usePermissions();
+  const router = useRouter();
   const [messages, setMessages] = useState<InAppMessageItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -159,6 +161,13 @@ export default function TeacherMessagesPage() {
             <h3 style={{ margin: '0 0 12px', fontSize: 18, fontWeight: 700, color: 'var(--ink-1)' }}>{selected.subject}</h3>
             <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{selected.body}</p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              {selected.sender.id !== currentUserId && (
+                <button onClick={() => {
+                  sessionStorage.setItem(GRIEVANCE_DRAFT, `${partyName(selected.sender)} wrote: ${selected.body}`);
+                  router.push('/teacher/grievances');
+                }}
+                  style={{ padding: '8px 16px', borderRadius: 9, border: '1px solid var(--bd)', background: 'var(--bg-1)', color: 'var(--danger)', fontSize: 13, fontWeight: 600, cursor: 'pointer', marginRight: 'auto' }}>Escalate</button>
+              )}
               <button onClick={() => setSelected(null)} style={{ padding: '8px 16px', borderRadius: 9, border: '1px solid var(--bd)', background: 'var(--bg-1)', color: 'var(--ink-2)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Close</button>
               <button onClick={() => {
                 const other = selected.sender.id === currentUserId ? selected.recipient : selected.sender;

@@ -254,6 +254,10 @@ function TeacherTopBar() {
                     {me?.role_names?.[0] ?? "Teacher"}
                   </div>
                 </div>
+                <Link href="/teacher/account" onClick={() => setAvatarOpen(false)}
+                  style={{ width: "100%", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, fontSize: 12.5, color: "var(--ink-1)", textDecoration: "none" }}>
+                  My account
+                </Link>
                 <button
                   onClick={handleLogout}
                   style={{

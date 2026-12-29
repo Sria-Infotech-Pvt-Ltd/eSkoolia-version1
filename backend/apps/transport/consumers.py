@@ -33,7 +33,7 @@ def school_group(prefix, school_id):
 @database_sync_to_async
 def _user_from_token(token):
     try:
-        from rest_framework_simplejwt.authentication import JWTAuthentication
+        from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
         authenticator = JWTAuthentication()
         return authenticator.get_user(authenticator.get_validated_token(token))

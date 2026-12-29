@@ -299,6 +299,8 @@ class ComplaintEntry(models.Model):
         blank=True,
         related_name="assigned_complaints",
     )
+    # Set when a teacher passed up a parent's grievance: the child it is about.
+    student = models.ForeignKey("students.Student", on_delete=models.SET_NULL, null=True, blank=True, related_name="grievances")
     description = models.TextField(blank=True)
     file = models.FileField(upload_to="admissions/complaints/", blank=True, null=True)
     created_by = models.ForeignKey(

@@ -4,6 +4,7 @@
  * Handles global policies and configuration management.
  */
 
+import { toLocalISODate } from "@/lib/local-date";
 import { GlobalPolicy, PolicyGroup, UpdatePoliciesRequest } from '@/types/super-admin';
 import { downloadFile } from './billing';
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from '@/lib/api-auth';
@@ -67,6 +68,6 @@ export async function getPolicySettings(): Promise<Record<string, Record<string,
  */
 export function downloadPoliciesConfig(blob: Blob, format: 'json' | 'yaml' = 'json') {
   const extension = format === 'json' ? 'json' : 'yaml';
-  const timestamp = new Date().toISOString().split('T')[0];
+  const timestamp = toLocalISODate();
   downloadFile(blob, `policies-${timestamp}.${extension}`);
 }

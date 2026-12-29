@@ -151,13 +151,13 @@ def _is_meaningful_text(value):
     if not re.search(r"[A-Za-z]", text):
         return False
     
-    # Reject if 3+ consecutive repeated characters (catches "aaa", "fff")
-    if re.search(r"(.)\1{2,}", text):
+    # Reject the same letter three times in a row ("aaa"); "Rs 5000" and "call later..." are fine
+    if re.search(r"([A-Za-z])\1{2,}", text) and not re.fullmatch(r"(?:.*\W)?III(?:\W.*)?", text, re.DOTALL):
         return False
     
     # Check for keyboard patterns
     lowered = re.sub(r"\s+", "", text.lower())
-    keyboard_patterns = ["qwerty", "asdf", "zxcv", "qazwsx", "poiuy", "lkjh", "mnbv", "abcdef", "abcd", "jkl", "12345", "123456"]
+    keyboard_patterns = ["qwerty", "asdf", "zxcv", "qazwsx", "poiuy", "lkjh", "mnbv", "abcdef", "abcd", "jkl"]
     if any(pattern in lowered for pattern in keyboard_patterns):
         return False
     
@@ -884,8 +884,10 @@ class ComplaintEntrySerializer(serializers.ModelSerializer):
                 try:
 
                     at_id = int(at_id)
+                    # someone who has since left may stay on an old complaint
+                    unchanged = self.instance is not None and self.instance.assigned_to_id == at_id
                     user_exists = User.objects.filter(id=at_id, school=self._school, is_active=True).exists()
-                    if not user_exists:
+                    if not user_exists and not unchanged:
                         errors["assigned_to"] = "Invalid staff member for your school."
                 except (ValueError, TypeError) as e:
                     errors["assigned_to"] = f"Assigned to must be a valid number: {str(e)}"

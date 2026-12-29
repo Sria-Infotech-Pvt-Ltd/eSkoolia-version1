@@ -16,7 +16,7 @@ import { ParentNoticesWidget }    from "@/components/widgets/parent/ParentNotice
 import { ParentFeesWidget }       from "@/components/widgets/parent/ParentFeesWidget";
 import { useCurrentAcademicYear } from "@/hooks/useCurrentAcademicYear";
 import { usePermissions } from "@/hooks/usePermissions";
-import { useVisibleModules } from "@/hooks/useVisibleModules";
+import { useVisiblePages } from "@/hooks/useVisiblePages";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -43,27 +43,28 @@ interface TileDef {
 // ── Data ──────────────────────────────────────────────────────────────────────
 
 const QUICK: TileDef[] = [
-  { n: "Attendance",       sub: "DAILY LOG",      icon: CalendarDays,   col: "#0E9F6E", bg: "var(--ok-soft)",     path: "/parent/attendance" },
-  { n: "Timetable",        sub: "ACADEMICS",       icon: CalendarDays,   col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/children"   },
-  { n: "Pay Fees",         sub: "FEES",            icon: CreditCard,     col: "#A65D08", bg: "var(--warn-soft)",   path: "/parent/fees"       },
-  { n: "Permission Slips", sub: "APPROVALS",       icon: FileText,       col: "#1A4ACF", bg: "var(--info-soft)",   path: "/parent/notices"    },
-  { n: "Apply Leave",      sub: "ATTENDANCE",      icon: Leaf,           col: "#0E9F6E", bg: "var(--ok-soft)",     path: "/parent/attendance" },
-  { n: "Bus Tracking",     sub: "TRANSPORT",       icon: Bus,            col: "#992558", bg: "#FCE6F0",            path: "/parent/home"       },
-  { n: "Homework",         sub: "ACADEMICS",       icon: FileText,       col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/children"   },
-  { n: "Message Teacher",  sub: "COMMUNICATION",   icon: MessageCircle,  col: "#E0463A", bg: "var(--danger-soft)", path: "/parent/notices"    },
+  { n: "Attendance",      sub: "DAILY LOG",     icon: CalendarDays,  col: "#0E9F6E", bg: "var(--ok-soft)",     path: "/parent/attendance" },
+  { n: "Timetable",       sub: "ACADEMICS",     icon: Clock,         col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/timetable"  },
+  { n: "Calendar",        sub: "HOLIDAYS · EXAMS", icon: CalendarDays, col: "#1A4ACF", bg: "var(--info-soft)", path: "/parent/calendar"   },
+  { n: "Fees",            sub: "DUES · RECEIPTS", icon: CreditCard,  col: "#A65D08", bg: "var(--warn-soft)",   path: "/parent/fees"       },
+  { n: "Homework",        sub: "ACADEMICS",     icon: FileText,      col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/homework"   },
+  { n: "Results",         sub: "EXAMS",         icon: Trophy,        col: "#0369A1", bg: "#E0EAFE",            path: "/parent/results"    },
+  { n: "Report Absence",  sub: "ATTENDANCE",    icon: CalendarDays,  col: "#A65D08", bg: "var(--warn-soft)",   path: "/parent/attendance" },
+  { n: "Class Updates",   sub: "FROM TEACHERS", icon: Bell,          col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/updates"    },
+  { n: "Message Teacher", sub: "COMMUNICATION", icon: MessageCircle, col: "#E0463A", bg: "var(--danger-soft)", path: "/parent/messages"   },
+  { n: "Notices",         sub: "SCHOOL",        icon: Bell,          col: "#1A4ACF", bg: "var(--info-soft)",   path: "/parent/notices"    },
 ];
 
 const ALL_MODULES: TileDef[] = [
-  { n: "Dashboard",     sub: "Home",          icon: Home,          col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/home",       tag: "CHILD" },
-  { n: "Academics",     sub: "4 pages",       icon: GraduationCap, col: "#0E9F6E", bg: "var(--ok-soft)",     path: "/parent/children"   },
-  { n: "Attendance",    sub: "3 pages",       icon: CalendarDays,  col: "#0E9F6E", bg: "var(--ok-soft)",     path: "/parent/attendance" },
-  { n: "Fees",          sub: "2 pages",       icon: CreditCard,    col: "#A65D08", bg: "var(--warn-soft)",   path: "/parent/fees"       },
-  { n: "Communication", sub: "3 pages",       icon: MessageCircle, col: "#5836E0", bg: "var(--pu-soft)",     path: "/parent/notices"    },
-  { n: "Student Life",  sub: "4 pages",       icon: Trophy,        col: "#0369A1", bg: "#E0EAFE",            path: "/parent/children"   },
-  { n: "Transport",     sub: "2 pages",       icon: Bus,           col: "#992558", bg: "#FCE6F0",            path: "/parent/home"       },
-  { n: "Documents",     sub: "TC · Bonafide", icon: FileText,      col: "#1A4ACF", bg: "var(--info-soft)",   path: "/parent/children"   },
-  { n: "Cafeteria",     sub: "Menu · Wallet", icon: LayoutGrid,    col: "#5A607A", bg: "var(--bg-2)",        path: "/parent/home"       },
-  { n: "Profile",       sub: "Account",       icon: User,          col: "#5A607A", bg: "var(--bg-2)",        path: "/parent/home"       },
+  { n: "Academics",     sub: "Timetable · Syllabus", icon: GraduationCap, col: "#0E9F6E", bg: "var(--ok-soft)",   path: "/parent/children"   },
+  { n: "Attendance",    sub: "Daily log",            icon: CalendarDays,  col: "#0E9F6E", bg: "var(--ok-soft)",   path: "/parent/attendance" },
+  { n: "Fees",          sub: "Dues · Receipts",      icon: CreditCard,    col: "#A65D08", bg: "var(--warn-soft)", path: "/parent/fees"       },
+  { n: "Communication", sub: "Notices",              icon: Bell,          col: "#5836E0", bg: "var(--pu-soft)",   path: "/parent/notices"    },
+  { n: "Results",       sub: "Report cards",         icon: Trophy,        col: "#0369A1", bg: "#E0EAFE",          path: "/parent/results"    },
+  { n: "Library",       sub: "Books on loan",        icon: BookOpen,      col: "#992558", bg: "#FCE6F0",          path: "/parent/library"    },
+  { n: "Behaviour",     sub: "Student life",         icon: Star,          col: "#0369A1", bg: "#E0EAFE",          path: "/parent/behaviour"  },
+  { n: "Health",        sub: "Health log",           icon: Activity,      col: "#E0463A", bg: "var(--danger-soft)", path: "/parent/health"   },
+  { n: "Profile",       sub: "Account",              icon: User,          col: "#5A607A", bg: "var(--bg-2)",      path: "/parent/profile"    },
 ];
 
 // ── Recently Visited (localStorage) ──────────────────────────────────────────
@@ -177,8 +178,7 @@ function ParentCenter({
   schoolName: string;
 }) {
   const [recents, setRecents] = useState<RecentItem[]>([]);
-  const visibleModules = useVisibleModules({ includeHome: true });
-  const visiblePaths = new Set(visibleModules.map((m) => m.path));
+  const visiblePaths = new Set(useVisiblePages().map((p) => p.path));
   const quickTiles = QUICK.filter((mod) => visiblePaths.has(mod.path));
   const allModules = ALL_MODULES.filter((mod) => visiblePaths.has(mod.path));
   useEffect(() => { setRecents(getRecents()); }, []);
@@ -314,14 +314,15 @@ export default function ParentHomePage() {
 
       <style>{`
         .home-left-rail  { display: none; }
-        .home-right-rail { display: none; }
+        .home-right-rail { display: block; }
         @media (min-width: 1024px) {
-          .home-grid { grid-template-columns: 272px 1fr 0px !important; gap: 32px !important; }
+          .home-grid { grid-template-columns: 272px 1fr !important; gap: 32px !important; }
           .home-left-rail  { display: block !important; }
-          .home-right-rail { display: block !important; }
-          .home-grid[data-left="off"] { grid-template-columns: 0px 1fr 0px !important; }
+          .home-right-rail { grid-column: 2; }
+          .home-grid[data-left="off"] { grid-template-columns: 0px 1fr !important; }
         }
         @media (min-width: 1360px) {
+          .home-right-rail { grid-column: auto; }
           .home-grid { grid-template-columns: 280px 1fr 300px !important; gap: 32px !important; }
           .home-grid[data-left="off"]  { grid-template-columns: 0px 1fr 300px !important; }
           .home-grid[data-right="off"] { grid-template-columns: 280px 1fr 0px !important; }

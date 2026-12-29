@@ -1,4 +1,5 @@
 'use client';
+import { toLocalISODate } from '@/lib/local-date';
 import React, { useState, useEffect, useRef } from 'react';
 import { getAccessToken } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/api';
@@ -44,7 +45,7 @@ export function AbsenceFlow({ prefillName, onComplete, onCancel }: AbsenceFlowPr
   const [selectedStudent, setSelectedStudent] = useState<StudentOption | null>(null);
   const [reason, setReason] = useState('sick');
   const [customNote, setCustomNote] = useState('');
-  const [absenceDate, setAbsenceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [absenceDate, setAbsenceDate] = useState(toLocalISODate());
   const [error, setError] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -225,7 +226,7 @@ export function AbsenceFlow({ prefillName, onComplete, onCancel }: AbsenceFlowPr
             <input
               type="date"
               value={absenceDate}
-              max={new Date().toISOString().slice(0, 10)}
+              max={toLocalISODate()}
               onChange={e => setAbsenceDate(e.target.value)}
               style={{ ...inputStyle, padding: '6px 8px' }}
             />

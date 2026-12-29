@@ -1,8 +1,5 @@
 """
-Academics > Reports — built fresh here rather than by subclassing
-AcademicClassPerformanceReportView/ExamResultSummaryReportView the way
-ClassRoutineReportView/TeacherClassRoutineReportView do. Those two views
-query exam data despite their names; nothing here touches that mistake.
+Academics > Reports: syllabus coverage, homework evaluation and the timetable.
 
 Data sources are all existing Academics models (Lesson, LessonTopicDetail,
 Homework, HomeworkSubmission, ClassRoutineSlot) — this module only adds
@@ -10,13 +7,13 @@ the aggregation layer, reusing apps/reports/export_utils.py's existing
 reportlab/openpyxl pipeline for downloads rather than a new dependency.
 """
 
-from django.db.models import Count, Q
+from django.db.models import Avg, Count, Q
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.access_control.permission_classes import CodeByMethod
-from apps.academics.models import ClassRoutineSlot, Homework, HomeworkSubmission, Lesson, LessonTopicDetail
+from apps.academics.models import DAY_CHOICES, ClassRoutineSlot, Homework, Lesson, LessonTopicDetail
 from apps.core.models import Class as SchoolClass
 
 from .export_utils import build_export_response
@@ -108,23 +105,19 @@ class AcademicsHomeworkEvaluationView(AcademicsReportsBaseView):
             return Response({"success": False, "message": "School context is required."}, status=400)
         academic_year_id = request.query_params.get("academic_year_id")
 
-        homeworks = Homework.objects.filter(school_id=school_id).select_related(
+        homeworks = Homework.objects.filter(school_id=school_id, active_status=True).select_related(
             "class_id_ref", "section_id_ref", "subject_id_ref"
-        ).order_by("-homework_date")
+        ).annotate(
+            handed_in=Count("evaluations", filter=~Q(evaluations__complete_status="I")),
+            # Marks start at 0, so 0 only counts as a mark once the work has been looked at.
+            average=Avg("evaluations__marks", filter=~Q(evaluations__complete_status="P")),
+        ).order_by("-homework_date", "-id")
         if academic_year_id:
             homeworks = homeworks.filter(academic_year_id=academic_year_id)
 
         rows = []
         for hw in homeworks:
-            submissions = HomeworkSubmission.objects.filter(homework=hw)
-            total_students = submissions.count()
-            evaluated = submissions.exclude(marks__isnull=True)
-            avg_score = None
-            if evaluated.exists():
-                marks_list = [s.marks for s in evaluated if s.marks is not None]
-                if marks_list and hw.marks:
-                    avg_score = round(sum(marks_list) / len(marks_list) / hw.marks * 100)
-            status_label = "Evaluated" if total_students and evaluated.count() == total_students else "Pending"
+            avg_score = round(float(hw.average) / float(hw.marks) * 100) if hw.average is not None and hw.marks else None
             rows.append({
                 "id": hw.id,
                 "title": hw.description[:80] if hw.description else f"Homework #{hw.id}",
@@ -132,8 +125,8 @@ class AcademicsHomeworkEvaluationView(AcademicsReportsBaseView):
                 "section_name": getattr(hw.section_id_ref, "name", "") if hw.section_id_ref_id else "",
                 "subject_name": getattr(hw.subject_id_ref, "name", ""),
                 "due_date": hw.submission_date,
-                "submitted_count": total_students,
-                "status": status_label,
+                "submitted_count": hw.handed_in,
+                "status": "Evaluated" if hw.evaluation_date else "Pending",
                 "avg_score_pct": avg_score,
             })
 
@@ -165,14 +158,19 @@ class AcademicsReportsDownloadFileView(AcademicsReportsBaseView):
         academic_year_id = request.query_params.get("academic_year_id")
 
         if key == "timetable":
-            slots = ClassRoutineSlot.objects.filter(school_id=school_id, is_break=False).select_related(
+            slots = ClassRoutineSlot.objects.filter(school_id=school_id, is_break=False, active_status=True).select_related(
                 "school_class", "section", "subject", "teacher"
-            ).order_by("school_class__numeric_order", "section__name", "day", "start_time")
+            )
+            if academic_year_id:
+                slots = slots.filter(academic_year_id=academic_year_id)
+            weekday = {day: number for number, (day, _) in enumerate(DAY_CHOICES)}
+            slots = sorted(slots, key=lambda s: (
+                s.school_class.numeric_order or 0, s.school_class.name, s.section.name if s.section_id else "", weekday.get(s.day, 9), s.start_time))
             rows = [{
                 "class_name": getattr(s.school_class, "name", ""),
                 "section_name": getattr(s.section, "name", "") if s.section_id else "",
-                "day": s.day,
-                "start_time": s.start_time.strftime("%H:%M") if s.start_time else "",
+                "day": s.get_day_display(),
+                "start_time": f"{s.start_time:%H:%M} - {s.end_time:%H:%M}",
                 "subject_name": getattr(s.subject, "name", "") if s.subject_id else "Free",
                 "teacher_name": (s.teacher.get_full_name() or s.teacher.username) if s.teacher_id else "",
             } for s in slots]
@@ -180,14 +178,14 @@ class AcademicsReportsDownloadFileView(AcademicsReportsBaseView):
                 ("Class", "class_name"), ("Section", "section_name"), ("Day", "day"),
                 ("Time", "start_time"), ("Subject", "subject_name"), ("Teacher", "teacher_name"),
             ]
-            return build_export_response(export_format, rows, columns, "timetable_all_classes", "Timetable — All Classes")
+            return build_export_response(export_format, rows, columns, "timetable_all_classes", "Timetable — All Classes", school=request.user.school)
 
         if key == "syllabus-progress":
             view = AcademicsSyllabusProgressView()
             data = view.get(request).data.get("data", [])
             rows = [{"class_name": r["class_name"], "done": r["done"], "total": r["total"], "pct": f"{r['pct']}%"} for r in data]
             columns = [("Class", "class_name"), ("Lessons Done", "done"), ("Total Lessons", "total"), ("Coverage", "pct")]
-            return build_export_response(export_format, rows, columns, "syllabus_progress_report", "Syllabus Progress Report")
+            return build_export_response(export_format, rows, columns, "syllabus_progress_report", "Syllabus Progress Report", school=request.user.school)
 
         if key == "homework-evaluation":
             view = AcademicsHomeworkEvaluationView()
@@ -201,6 +199,6 @@ class AcademicsReportsDownloadFileView(AcademicsReportsBaseView):
                 ("Assignment", "title"), ("Class", "class_name"), ("Subject", "subject_name"),
                 ("Submitted", "submitted_count"), ("Status", "status"), ("Avg Score", "avg_score_pct"),
             ]
-            return build_export_response(export_format, rows, columns, "homework_evaluation_summary", "Homework Evaluation Summary")
+            return build_export_response(export_format, rows, columns, "homework_evaluation_summary", "Homework Evaluation Summary", school=request.user.school)
 
         return Response({"success": False, "message": f"Unknown report key '{key}'."}, status=404)

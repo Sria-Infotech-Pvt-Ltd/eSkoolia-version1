@@ -28,10 +28,11 @@ const WZ_STEPS = [
 
 interface Props {
   initialTab?: WorkspaceTab;
+  initialStep?: number;
 }
 
-export default function FoundationWorkspace({ initialTab = "foundation" }: Props) {
-  const [wzStep, setWzStep] = useState<WizStep>(1);
+export default function FoundationWorkspace({ initialTab = "foundation", initialStep }: Props) {
+  const [wzStep, setWzStep] = useState<WizStep>(() => WZ_STEPS.find((s) => s.n === initialStep)?.n ?? 1);
 
   const {
     years, classes, subjects,

@@ -5,14 +5,17 @@ import type { PromotionKpi } from '@/lib/promotion-api';
 
 interface Props {
   kpi: PromotionKpi;
+  /** Students who still need a decision. */
+  undecided: number;
   targetYearName: string;
   onConfirm: () => void;
   onCancel: () => void;
   submitting?: boolean;
 }
 
-export default function ConfirmBatchModal({ kpi, targetYearName, onConfirm, onCancel, submitting }: Props) {
-  const canConfirm = kpi.pending === 0;
+export default function ConfirmBatchModal({ kpi, undecided, targetYearName, onConfirm, onCancel, submitting }: Props) {
+  const canConfirm = undecided === 0;
+  const lastClass = kpi.pending - undecided;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
@@ -25,7 +28,8 @@ export default function ConfirmBatchModal({ kpi, targetYearName, onConfirm, onCa
         <div className="px-6 py-4 border-b border-[#F0F0F6]">
           <h3 className="text-[16px] font-bold text-[#0B0B14] m-0">Confirm &amp; Promote</h3>
           <p className="text-[12px] text-[#6B6B7B] mt-1 m-0">
-            Promote students to <strong>{targetYearName}</strong>. This will commit all decisions.
+            Do this after the last working day of the year. Everyone moves to <strong>{targetYearName}</strong> at once,
+            those not promoted stay in their class, and it cannot be taken back here.
           </p>
         </div>
         <div className="px-6 py-4 grid grid-cols-3 gap-3">
@@ -42,6 +46,12 @@ export default function ConfirmBatchModal({ kpi, targetYearName, onConfirm, onCa
             <div className="text-[10px] uppercase tracking-wide text-[#6B6B7B] mt-1">Pending</div>
           </div>
         </div>
+        {lastClass > 0 && (
+          <p className="mx-6 mb-3 text-[12px] text-[#6B6B7B]">
+            {lastClass} in the last class are not moved. When they pass out, use{' '}
+            <a href="/students/leaving" className="font-semibold text-[#4729F4]">Leaving School</a>.
+          </p>
+        )}
         {!canConfirm && (
           <div className="mx-6 mb-3 p-2 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#92400E]">
             Resolve all pending decisions before confirming.

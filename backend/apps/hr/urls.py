@@ -1,5 +1,6 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
+from .document_requests import DocumentRequestListView, DocumentRequestView
 from .attendance_endpoints import (
     StaffAttendanceDownloadSampleAPIView,
     StaffAttendanceExportAPIView,
@@ -52,6 +53,8 @@ urlpatterns = [
     path("staff-attendance/export/", StaffAttendanceExportAPIView.as_view(), name="hr-staff-attendance-export"),
     path("staff-attendance/import/", StaffAttendanceImportBulkAPIView.as_view(), name="hr-staff-attendance-import"),
     # Onboarding wizard document endpoints
+    path("document-requests/", DocumentRequestListView.as_view(), name="hr-document-requests"),
+    path("document-requests/<int:pk>/", DocumentRequestView.as_view(), name="hr-document-request"),
     path("onboard/documents/", StaffOnboardDocumentListView.as_view(), name="hr-onboard-doc-list"),
     path("onboard/documents/upload/", StaffOnboardDocumentUploadView.as_view(), name="hr-onboard-doc-upload"),
     path("onboard/documents/<int:pk>/preview/", StaffOnboardDocumentPreviewView.as_view(), name="hr-onboard-doc-preview"),

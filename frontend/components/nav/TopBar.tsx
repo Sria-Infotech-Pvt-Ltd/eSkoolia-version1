@@ -188,6 +188,10 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
                       <div style={{ fontSize: 11, color: "var(--ink-3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{me.email}</div>
                     )}
                   </div>
+                  <Link href="/account" onClick={() => setAvatarOpen(false)}
+                    style={{ width: "100%", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, fontSize: 12.5, color: "var(--ink-1)", textDecoration: "none" }}>
+                    My account
+                  </Link>
                   <button onClick={handleLogout} disabled={loggingOut}
                     style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, border: "none", background: "transparent", fontSize: 12.5, color: "var(--err)", cursor: loggingOut ? "not-allowed" : "pointer" }}>
                     {loggingOut ? "Logging out…" : "Logout"}

@@ -2,8 +2,10 @@ from decimal import Decimal
 from datetime import date as dt_date
 from calendar import monthrange
 
+from apps.core.deletion import KeepsRecords
+from apps.access_control.permission_classes import user_may
 from django.db import transaction
-from django.db.models import Avg
+from django.db.models import Avg, Max, Min
 from django.db.models import Q
 from django.utils import timezone
 from django.contrib.auth import get_user_model
@@ -19,6 +21,7 @@ from apps.core.models import AcademicYear, Class, ClassRoom, Section, Subject
 from apps.hr.models import Staff
 from apps.students.models import Student
 
+from . import marks
 from .forms import ExamTypeModelForm
 from .models import (
     AdmitCard,
@@ -43,6 +46,7 @@ from .models import (
     SeatPlan,
     SeatPlanSetting,
 )
+from .setup import remove_setup, set_parts
 from .serializers import (
     AdmitCardSerializer,
     AdmitCardSettingSerializer,
@@ -123,7 +127,7 @@ class ExamTenantMixin:
         if user.is_superuser:
             return
         code = self._resolve_permission_code()
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def school_filter(self, request):
@@ -450,9 +454,7 @@ class ExamSetupListAPIView(ExamTenantMixin, APIView):
 class ExamSetupDeleteAPIView(ExamTenantMixin, APIView):
     """Deletes all ExamSetup configuration for a specific ExamType."""
     def delete(self, request, exam_term_id):
-        ExamSetup.objects.filter(
-            exam_term_id=exam_term_id, **self.school_filter(request)
-        ).delete()
+        remove_setup(ExamSetup.objects.filter(exam_term_id=exam_term_id, **self.school_filter(request)))
         return Response({"detail": "Exam setup deleted successfully."}, status=status.HTTP_200_OK)
 
 class ExamSetupIndexAPIView(ExamTenantMixin, APIView):
@@ -532,32 +534,10 @@ class ExamSetupStoreAPIView(ExamTenantMixin, APIView):
         subject_id = data["subject"]
         exam_term_id = data["exam_term_id"]
 
-        ExamSetup.objects.filter(
-            school=school,
-            school_class_id=class_id,
-            section_id=section_id,
-            subject_id=subject_id,
-            exam_term_id=exam_term_id,
-        ).delete()
-
-        rows = []
-        for i, title in enumerate(data["exam_title"]):
-            mark = Decimal(data["exam_mark"][i])
-            rows.append(
-                ExamSetup(
-                    school=school,
-                    academic_year=current_year,
-                    exam_term_id=exam_term_id,
-                    school_class_id=class_id,
-                    section_id=section_id,
-                    subject_id=subject_id,
-                    exam_title=title,
-                    exam_mark=mark,
-                    created_by=request.user,
-                )
-            )
-
-        ExamSetup.objects.bulk_create(rows)
+        set_parts(
+            school, current_year, request.user, exam_term_id, class_id, section_id, subject_id,
+            [(title, Decimal(data["exam_mark"][i])) for i, title in enumerate(data["exam_title"])],
+        )
         return Response({"message": "Operation successful"}, status=status.HTTP_201_CREATED)
 
 
@@ -596,33 +576,14 @@ class ExamSetupCloneAPIView(ExamTenantMixin, APIView):
         if not source_rows:
             return Response({"message": "No prior setup found to clone from."}, status=status.HTTP_400_BAD_REQUEST)
 
-        subject_ids = {row.subject_id for row in source_rows}
-        ExamSetup.objects.filter(
-            school=school,
-            exam_term_id=data["to_exam_term_id"],
-            school_class_id=data["class_id"],
-            section_id=data["section"],
-            subject_id__in=subject_ids,
-        ).delete()
-
-        clones = [
-            ExamSetup(
-                school=school,
-                academic_year=current_year,
-                exam_term_id=data["to_exam_term_id"],
-                school_class_id=data["class_id"],
-                section_id=data["section"],
-                subject_id=row.subject_id,
-                exam_title=row.exam_title,
-                exam_mark=row.exam_mark,
-                created_by=request.user,
+        for subject_id in {row.subject_id for row in source_rows}:
+            set_parts(
+                school, current_year, request.user, data["to_exam_term_id"], data["class_id"], data["section"], subject_id,
+                [(row.exam_title, row.exam_mark) for row in source_rows if row.subject_id == subject_id],
             )
-            for row in source_rows
-        ]
-        ExamSetup.objects.bulk_create(clones)
 
         return Response(
-            {"message": "Operation successful", "cloned_count": len(clones)},
+            {"message": "Operation successful", "cloned_count": len(source_rows)},
             status=status.HTTP_201_CREATED,
         )
 
@@ -1006,11 +967,18 @@ class ExamCommandCenterSummaryAPIView(ExamTenantMixin, APIView):
 
         conflicts = _detect_routine_conflicts(school_id)
 
+        # The exam running today, else the next one, else the last one held.
+        today = timezone.localdate()
+        spans = list(
+            ExamRoutine.objects.filter(school_id=school_id, exam_term__active_status=True, exam_date__isnull=False)
+            .order_by().values("exam_term_id").annotate(first=Min("exam_date"), last=Max("exam_date"))
+        )
+        running = [s for s in spans if s["first"] <= today <= s["last"]]
+        coming = sorted((s for s in spans if s["first"] > today), key=lambda s: s["first"])
+        held = sorted((s for s in spans if s["last"] < today), key=lambda s: s["last"], reverse=True)
+        chosen = next(iter(running + coming + held), None)
         current_term = (
-            ExamType.objects.filter(school_id=school_id, active_status=True, routines__isnull=False)
-            .order_by("-created_at")
-            .distinct()
-            .first()
+            ExamType.objects.filter(school_id=school_id, id=chosen["exam_term_id"]).first() if chosen else None
         ) or ExamType.objects.filter(school_id=school_id).order_by("-created_at").first()
 
         needs_attention = [
@@ -1046,6 +1014,7 @@ class ExamCommandCenterSummaryAPIView(ExamTenantMixin, APIView):
 
             scopes = (
                 ExamRoutine.objects.filter(school_id=school_id, exam_term=current_term)
+                .order_by()  # the default order would repeat each class once per paper
                 .values("school_class_id", "section_id")
                 .distinct()
             )
@@ -1064,7 +1033,7 @@ class ExamCommandCenterSummaryAPIView(ExamTenantMixin, APIView):
                         exam_term=current_term,
                         school_class_id=class_id,
                         section_id=section_id,
-                    ).values_list("subject_id", flat=True)
+                    ).order_by().values_list("subject_id", flat=True).distinct()
                 )
                 student_qs = Student.objects.filter(school_id=school_id, current_class_id=class_id, is_active=True)
                 if section_id:
@@ -1118,7 +1087,7 @@ class ExamCommandCenterSummaryAPIView(ExamTenantMixin, APIView):
                 needs_attention.append(
                     {
                         "severity": "warn",
-                        "title": f"{missing} student(s) missing marks",
+                        "title": f"{missing} mark(s) still to be entered",
                         "detail": current_term.title,
                     }
                 )
@@ -1569,30 +1538,6 @@ class ExamMarksRegisterIndexAPIView(ExamTenantMixin, APIView):
 class ExamMarksRegisterCreateSearchAPIView(ExamTenantMixin, APIView):
     """Parity for marks register create search flow."""
 
-    def _setup_rows(self, request, exam_term_id, class_id, subject_id, section_id):
-        setup_qs = ExamSetup.objects.filter(
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            subject_id=subject_id,
-            **self.school_filter(request),
-        ).order_by("id")
-        if section_id:
-            setup_qs = setup_qs.filter(section_id=section_id)
-
-        rows = list(setup_qs)
-        if section_id or not rows:
-            return rows
-
-        deduped = []
-        seen_titles = set()
-        for row in rows:
-            key = row.exam_title.strip().lower()
-            if key in seen_titles:
-                continue
-            seen_titles.add(key)
-            deduped.append(row)
-        return deduped
-
     def post(self, request):
         serializer = ExamMarkRegisterSearchRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1619,39 +1564,22 @@ class ExamMarksRegisterCreateSearchAPIView(ExamTenantMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        setup_rows = self._setup_rows(request, exam_term_id, class_id, subject_id, section_id)
+        setup_rows, sheet_rows = marks.sheet(request.user.school_id, exam_term_id, class_id, subject_id, section_id)
         if not setup_rows:
-            return Response({"message": "No result found or exam setup is not done!"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"message": "This exam has no marks set up for this class and subject yet. Set it up in Exam Setup first."}, status=status.HTTP_400_BAD_REQUEST)
 
-        students_qs = Student.objects.filter(current_class_id=class_id, is_active=True, **self.school_filter(request))
-        if section_id:
-            students_qs = students_qs.filter(current_section_id=section_id)
-        students_qs = students_qs.order_by("roll_no", "id")
-
-        if not students_qs.exists():
-            return Response({"message": "Student is not found in according this class and section!"}, status=status.HTTP_400_BAD_REQUEST)
-
-        registers_qs = ExamMarkRegister.objects.filter(
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            subject_id=subject_id,
-            student_id__in=students_qs.values_list("id", flat=True),
-            **self.school_filter(request),
-        ).prefetch_related("parts")
-        if section_id:
-            registers_qs = registers_qs.filter(section_id=section_id)
-        register_map = {row.student_id: row for row in registers_qs}
+        students_qs = marks.in_roll_order(marks.students_in(request.user.school_id, class_id, section_id))
+        if not sheet_rows:
+            return Response({"message": "There are no students in this class and section."}, status=status.HTTP_400_BAD_REQUEST)
 
         class_obj = Class.objects.filter(id=class_id, **self.school_filter(request)).first()
-        section_obj = Section.objects.filter(id=section_id).first() if section_id else None
+        section_obj = Section.objects.filter(id=section_id, school_class__school_id=request.user.school_id).first() if section_id else None
         exam_obj = ExamType.objects.filter(id=exam_term_id, **self.school_filter(request)).first()
 
         student_rows = []
         for student in students_qs:
-            register = register_map.get(student.id)
-            part_marks = {}
-            if register:
-                part_marks = {str(part.exam_setup_id): str(part.marks) for part in register.parts.all()}
+            row = sheet_rows[student.id]
+            register = row["register"]
             student_rows.append(
                 {
                     "student_record_id": student.id,
@@ -1662,9 +1590,9 @@ class ExamMarksRegisterCreateSearchAPIView(ExamTenantMixin, APIView):
                     "first_name": student.first_name,
                     "last_name": student.last_name,
                     "roll_no": student.roll_no,
-                    "marks": part_marks,
+                    "marks": row["marks"],
                     "teacher_remarks": register.teacher_remarks if register else "",
-                    "is_absent": bool(register.is_absent) if register else False,
+                    "is_absent": row["is_absent"],
                     "total_marks": str(register.total_marks) if register else "0.00",
                     "total_gpa_point": str(register.total_gpa_point) if register else "0.00",
                     "total_gpa_grade": register.total_gpa_grade if register else "",
@@ -1674,6 +1602,7 @@ class ExamMarksRegisterCreateSearchAPIView(ExamTenantMixin, APIView):
         return Response(
             {
                 "students": student_rows,
+                "is_locked": any(row["is_locked"] for row in sheet_rows.values()),
                 "marks_entry_form": [
                     {"id": row.id, "exam_title": row.exam_title, "exam_mark": str(row.exam_mark)} for row in setup_rows
                 ],
@@ -1691,145 +1620,34 @@ class ExamMarksRegisterCreateSearchAPIView(ExamTenantMixin, APIView):
 
 
 class ExamMarksRegisterStoreAPIView(ExamTenantMixin, APIView):
-    """Parity for marks register save flow with grade calculation."""
+    """The office saves the marks sheet of a class. It may also correct a sheet a teacher has handed in."""
 
-    @transaction.atomic
     def post(self, request):
         serializer = ExamMarkRegisterStoreRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-
-        exam_term_id = data["exam_id"]
-        class_id = data["class_id"]
-        section_id = data.get("section_id")
-        subject_id = data["subject_id"]
-        if section_id in (0, "0"):
-            section_id = None
-
         school = self.get_school(request)
-        current_year = self.get_current_academic_year(school.id)
+        done = marks.save_marks(
+            school=school, academic_year=self.get_current_academic_year(school.id), exam_term_id=data["exam_id"],
+            class_id=data["class_id"], section_id=data.get("section_id") or None, subject_id=data["subject_id"], by=request.user, change_locked=True,
+            rows=[
+                {"student": row.get("student"), "marks": row.get("marks"), "remarks": row.get("teacher_remarks"),
+                 "absent": str(record_id) in {str(one) for one in row.get("absent_students") or []}}
+                for record_id, row in data["markStore"].items()
+            ],
+        )
+        return Response({"message": "Operation successful", **done})
 
-        setup_qs = ExamSetup.objects.filter(
-            school=school,
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            subject_id=subject_id,
-        ).order_by("id")
-        setup_by_id = {row.id: row for row in setup_qs}
-        if not setup_by_id:
-            return Response({"message": "No result found or exam setup is not done!"}, status=status.HTTP_400_BAD_REQUEST)
 
-        grade_scales = list(ExamGradeScale.objects.filter(school=school).order_by("-min_percent"))
+class ExamMarksRegisterUnlockAPIView(ExamTenantMixin, APIView):
+    """Give a handed-in marks sheet back to its teacher for correction."""
 
-        for record_id, row in data["markStore"].items():
-            if not isinstance(row, dict):
-                continue
-
-            student_id = row.get("student")
-            if not student_id:
-                continue
-
-            student = Student.objects.filter(id=student_id, school=school, is_active=True).first()
-            if not student:
-                continue
-
-            row_section_id = row.get("section") or section_id or student.current_section_id
-            marks_map = row.get("marks") or {}
-            raw_setup_ids = []
-            if isinstance(row.get("exam_Sids"), dict):
-                raw_setup_ids.extend(list(row.get("exam_Sids").values()))
-            elif isinstance(row.get("exam_Sids"), list):
-                raw_setup_ids.extend(list(row.get("exam_Sids")))
-            raw_setup_ids.extend(list(marks_map.keys()))
-
-            setup_ids = []
-            for raw_id in raw_setup_ids:
-                try:
-                    setup_id = int(raw_id)
-                except (TypeError, ValueError):
-                    continue
-                if setup_id not in setup_by_id:
-                    continue
-                if setup_id not in setup_ids:
-                    setup_ids.append(setup_id)
-
-            if not setup_ids:
-                continue
-
-            total_marks = Decimal("0.00")
-            full_marks = Decimal("0.00")
-            parts_payload = []
-
-            for setup_id in setup_ids:
-                setup = setup_by_id[setup_id]
-                full_marks += setup.exam_mark
-                raw_mark = marks_map.get(str(setup_id), marks_map.get(setup_id, 0))
-                try:
-                    mark_value = Decimal(str(raw_mark or 0))
-                except Exception:
-                    return Response({"message": "Invalid marks value provided."}, status=status.HTTP_400_BAD_REQUEST)
-
-                if mark_value < 0:
-                    mark_value = Decimal("0.00")
-                if mark_value > setup.exam_mark:
-                    return Response(
-                        {"message": f"Marks cannot exceed setup full mark for '{setup.exam_title}'."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-
-                total_marks += mark_value
-                parts_payload.append((setup_id, mark_value))
-
-            absent_raw = row.get("absent_students")
-            is_absent = False
-            if isinstance(absent_raw, list):
-                is_absent = str(record_id) in {str(v) for v in absent_raw}
-            elif absent_raw not in (None, "", False, 0, "0"):
-                is_absent = str(absent_raw) == str(record_id)
-
-            percent = Decimal("0.00")
-            if full_marks > 0:
-                percent = (total_marks * Decimal("100.00")) / full_marks
-
-            grade = None
-            for scale in grade_scales:
-                if scale.min_percent <= percent <= scale.max_percent:
-                    grade = scale
-                    break
-
-            register, _ = ExamMarkRegister.objects.get_or_create(
-                school=school,
-                exam_term_id=exam_term_id,
-                school_class_id=class_id,
-                section_id=row_section_id,
-                subject_id=subject_id,
-                student_id=student.id,
-                defaults={
-                    "academic_year": current_year,
-                    "student_record_id": int(record_id) if str(record_id).isdigit() else student.id,
-                    "created_by": request.user,
-                },
-            )
-
-            register.academic_year = current_year
-            register.student_record_id = int(record_id) if str(record_id).isdigit() else student.id
-            register.is_absent = is_absent
-            register.total_marks = total_marks
-            register.total_gpa_point = grade.gpa if grade else Decimal("0.00")
-            register.total_gpa_grade = grade.name if grade else ""
-            register.teacher_remarks = (row.get("teacher_remarks") or "").strip()
-            register.created_by = request.user
-            register.save()
-
-            register.parts.all().delete()
-            ExamMarkRegisterPart.objects.bulk_create(
-                [
-                    ExamMarkRegisterPart(register=register, exam_setup_id=setup_id, marks=mark_value)
-                    for setup_id, mark_value in parts_payload
-                ]
-            )
-
-        return Response({"message": "Operation successful"}, status=status.HTTP_200_OK)
+    def post(self, request):
+        serializer = ExamMarkRegisterSearchRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return Response({"unlocked": marks.unlock(
+            school=self.get_school(request), exam_term_id=data["exam"], class_id=data["class"], section_id=data.get("section") or None, subject_id=data["subject"])})
 
 
 class ExamMarksRegisterReportSearchAPIView(ExamTenantMixin, APIView):
@@ -2066,6 +1884,13 @@ class ExamResultPublishStoreAPIView(ExamTenantMixin, APIView):
             return Response({"message": "Cannot publish result without mark entries."}, status=status.HTTP_400_BAD_REQUEST)
 
         school = self.get_school(request)
+        unfinished = marks.half_done(school, exam_term_id, class_id, section_id)
+        if unfinished:
+            more = f" and {len(unfinished) - 5} more" if len(unfinished) > 5 else ""
+            return Response(
+                {"message": f"Some marks are missing for {', '.join(unfinished[:5])}{more}. Fill them in before publishing."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         current_year = self.get_current_academic_year(school.id)
 
         pending_flags = ExamResultModerationFlag.objects.filter(
@@ -2551,7 +2376,7 @@ class SchoolScopedModelViewSet(viewsets.ModelViewSet):
         user = request.user
         if user.is_superuser:
             return
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
     def get_queryset(self):
@@ -2569,7 +2394,7 @@ class SchoolScopedModelViewSet(viewsets.ModelViewSet):
         serializer.save(school=school)
 
 
-class ExamTypeViewSet(SchoolScopedModelViewSet):
+class ExamTypeViewSet(KeepsRecords, ExamTenantMixin, SchoolScopedModelViewSet):
     queryset = ExamType.objects.select_related("school").all()
     serializer_class = ExamTypeSerializer
     filterset_fields = ["is_active"]
@@ -2577,14 +2402,34 @@ class ExamTypeViewSet(SchoolScopedModelViewSet):
     ordering_fields = ["title", "created_at"]
     permission_codes = {"*": "examination.exam_type.view"}
 
+    def perform_create(self, serializer):
+        school = self.request.user.school
+        serializer.save(school=school, academic_year=self.get_current_academic_year(school.pk))
 
-class ExamGradeScaleGroupViewSet(SchoolScopedModelViewSet):
+
+class ExamGradeScaleGroupViewSet(KeepsRecords, SchoolScopedModelViewSet):
+    deletes_with = ("exams.ExamGradeScale",)
     queryset = ExamGradeScaleGroup.objects.select_related("school").prefetch_related("bands").all()
     serializer_class = ExamGradeScaleGroupSerializer
     filterset_fields = ["style", "is_default"]
     search_fields = ["name"]
     ordering_fields = ["name", "created_at"]
     permission_codes = {"*": "examination.exam_type.view"}
+
+    @action(detail=True, methods=["put"])
+    @transaction.atomic
+    def bands(self, request, pk=None):
+        """Replace all grade bands together, so a row that is refused never leaves the scale half saved."""
+        group = self.get_object()
+        rows = request.data.get("bands")
+        if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+            raise ValidationError({"bands": "Add at least one grade."})
+        group.bands.all().delete()
+        for row in rows:
+            serializer = ExamGradeScaleSerializer(data={**row, "group": group.pk}, context=self.get_serializer_context())
+            serializer.is_valid(raise_exception=True)
+            serializer.save(school=group.school)
+        return Response(ExamGradeScaleSerializer(group.bands.order_by("-min_percent"), many=True).data)
 
 
 class ExamGradeScaleViewSet(SchoolScopedModelViewSet):
@@ -2623,7 +2468,7 @@ class ExamResultModerationFlagViewSet(SchoolScopedModelViewSet):
         return Response(ExamResultModerationFlagSerializer(flag).data)
 
 
-class ExamViewSet(SchoolScopedModelViewSet):
+class ExamViewSet(KeepsRecords, SchoolScopedModelViewSet):
     queryset = Exam.objects.select_related("school", "academic_year", "exam_type").all()
     serializer_class = ExamSerializer
     filterset_fields = ["academic_year", "exam_type", "status", "start_date"]
@@ -2695,13 +2540,8 @@ class ExamViewSet(SchoolScopedModelViewSet):
             percent = Decimal("0.00")
             if full_marks > 0:
                 percent = (obtained * Decimal("100.00")) / full_marks
-            grade_name = None
-            grade_gpa = None
-            for scale in grade_scales:
-                if scale.min_percent <= percent <= scale.max_percent:
-                    grade_name = scale.name
-                    grade_gpa = str(scale.gpa)
-                    break
+            band = marks.grade_for(grade_scales, percent)
+            grade_name, grade_gpa = (band.name, str(band.gpa)) if band else (None, None)
 
             total += obtained
             subjects.append(
@@ -2728,7 +2568,7 @@ class ExamViewSet(SchoolScopedModelViewSet):
         )
 
 
-class ExamScheduleViewSet(SchoolScopedModelViewSet):
+class ExamScheduleViewSet(KeepsRecords, SchoolScopedModelViewSet):
     queryset = ExamSchedule.objects.select_related("school", "exam", "school_class", "section", "subject").all()
     serializer_class = ExamScheduleSerializer
     permission_codes = {"*": "examination.exam_schedule.view"}

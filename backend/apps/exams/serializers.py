@@ -1,6 +1,8 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from rest_framework import serializers
 
+from apps.core.field_rules import FieldRulesMixin
 from apps.core.models import ClassRoom
 
 from .models import (
@@ -30,7 +32,9 @@ from .models import (
 from apps.core.school_scope import SameSchoolMixin  # noqa: E402
 
 
-class ExamTypeSerializer(serializers.ModelSerializer):
+class ExamTypeSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("average_mark", "weight_percent",)
+
     class Meta:
         model = ExamType
         fields = [
@@ -50,11 +54,20 @@ class ExamTypeSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "school", "academic_year", "created_at", "updated_at"]
 
+    def validate_title(self, value):
+        value = value.strip()
+        same = ExamType.objects.filter(school_id=self.context["request"].user.school_id, title__iexact=value).exclude(pk=getattr(self.instance, "pk", None))
+        year = self.instance.academic_year_id if self.instance else None
+        same = same.filter(Q(academic_year_id=year) | Q(academic_year__isnull=True)) if year else same.filter(Q(academic_year__isnull=True) | Q(academic_year__is_current=True))
+        if same.exists():
+            raise serializers.ValidationError(f"There is already an exam called {value}.")
+        return value
+
 
 class ExamTypeStoreRequestSerializer(serializers.Serializer):
     exam_type_title = serializers.CharField(max_length=50)
     is_average = serializers.CharField(required=False, allow_blank=True)
-    average_mark = serializers.DecimalField(max_digits=6, decimal_places=2, required=False)
+    average_mark = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=0, required=False)
 
 
 class ExamTypeUpdateRequestSerializer(ExamTypeStoreRequestSerializer):
@@ -113,7 +126,9 @@ class ExamSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ExamGradeScaleGroupSerializer(serializers.ModelSerializer):
+class ExamGradeScaleGroupSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("min_pass_percent",)
+
     band_count = serializers.IntegerField(source="bands.count", read_only=True)
 
     class Meta:
@@ -138,7 +153,9 @@ class ExamGradeScaleGroupSerializer(serializers.ModelSerializer):
         return value
 
 
-class ExamGradeScaleSerializer(serializers.ModelSerializer):
+class ExamGradeScaleSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("min_percent", "max_percent", "gpa",)
+
     class Meta:
         model = ExamGradeScale
         fields = [
@@ -194,7 +211,9 @@ class ExamGradeScaleSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ExamScheduleSerializer(serializers.ModelSerializer):
+class ExamScheduleSerializer(FieldRulesMixin, serializers.ModelSerializer):
+    not_negative_fields = ("full_marks", "pass_marks",)
+
     class Meta:
         model = ExamSchedule
         fields = [
@@ -483,6 +502,14 @@ class ExamCommandCenterScheduleSerializer(serializers.ModelSerializer):
             return attrs
 
         school = request.user.school if request and request.user.school_id else getattr(self.instance, "school", None)
+        same = ExamRoutine.objects.filter(
+            school=school, exam_term=exam_term, school_class=school_class, section=section, subject=subject,
+        ).exclude(pk=getattr(self.instance, "pk", None)).first()
+        if same:
+            raise serializers.ValidationError({
+                "subject": f"{subject.name} for {school_class.name} {section.name if section else ''}".rstrip()
+                + f" is already in this exam's timetable, on {same.exam_date:%d/%m/%Y}. Edit that slot instead."
+            })
         tentative = ExamRoutine(
             pk=self.instance.pk if self.instance else None,
             school=school,

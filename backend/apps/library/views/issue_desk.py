@@ -9,6 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.core.name_search import full_name_q
 from apps.library.models import BookIssue, LibraryActivityLog
 from apps.library.serializers import ChargeSerializer
 from apps.library.serializers.loans import (
@@ -184,8 +185,8 @@ class BookIssueViewSet(LibraryViewSet):
             exact = list(open_loans.filter(copy__code__iexact=query)[:OPEN_LOOKUP_MAX])
             others = open_loans.filter(
                 Q(book__title__icontains=query) | Q(copy__code__icontains=query) | Q(member__card_no__icontains=query)
-                | Q(member__student__first_name__icontains=query) | Q(member__student__last_name__icontains=query)
-                | Q(member__staff__first_name__icontains=query) | Q(member__staff__last_name__icontains=query)
+                | full_name_q(query, "member__student__")
+                | full_name_q(query, "member__staff__")
             ).exclude(pk__in=[loan.pk for loan in exact]).order_by("due_date", "id")[: OPEN_LOOKUP_MAX - len(exact)]
             rows = IssueRowSerializer([*exact, *others], many=True, context=self.get_serializer_context()).data
         return Response(

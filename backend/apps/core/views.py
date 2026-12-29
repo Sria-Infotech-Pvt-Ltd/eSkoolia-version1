@@ -8,11 +8,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
-from django.db.models import Q
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.db.models.functions import Lower
 from config.pagination import ApiPageNumberPagination
-from apps.access_control.permission_classes import CodeByMethod
+from apps.core.deletion import KeepsRecords, used_by
+from apps.access_control.permission_classes import CodeByMethod, user_may
 from .portal_scoping import scope_to_school
 from .models import AcademicYear, Class, ClassPeriod, ClassRoom, LevelScheduleConfig, Section, Stream, Subject
 from .models import ItemCategory, ItemStore, Supplier, Item, ItemReceive, ItemIssue, ItemSell
@@ -78,7 +79,7 @@ class PermissionScopedViewSet(viewsets.ModelViewSet):
         if user.is_superuser:
             return
 
-        if not hasattr(user, "has_permission_code") or not user.has_permission_code(code):
+        if not user_may(request, code):
             raise PermissionDenied("You do not have permission to perform this action.")
 
 
@@ -97,7 +98,13 @@ class PermissionScopedViewSet(viewsets.ModelViewSet):
 #         print("=" * 50)
 #         return super().list(request, *args, **kwargs)
 
-class AcademicYearViewSet(TenantQueryMixin, viewsets.ModelViewSet):
+class AcademicYearViewSet(KeepsRecords, TenantQueryMixin, viewsets.ModelViewSet):
+    deletes_with = ("fees.TermSettings", "core.LevelScheduleConfig")
+    keeps_links = (
+        "students", "student_attendances", "exam_types", "exam_routines", "exam_mark_registers", "class_routine_slots",
+        "class_teacher_assignments", "class_subject_assignments", "homeworks", "lesson_plans", "promotions_from_year", "promotions_to_year",
+    )
+    instead = "Keep it, so the school's history stays complete."
     model = AcademicYear
     serializer_class = AcademicYearSerializer
     permission_classes = [permissions.IsAuthenticated, CodeByMethod]
@@ -106,7 +113,9 @@ class AcademicYearViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 
 
 
-class ClassViewSet(TenantQueryMixin, viewsets.ModelViewSet):
+class ClassViewSet(KeepsRecords, TenantQueryMixin, viewsets.ModelViewSet):
+    deletes_with = ("core.Section",)
+    keeps_links = ("students",)
     model = Class
     serializer_class = ClassSerializer
     permission_classes = [permissions.IsAuthenticated, CodeByMethod]
@@ -215,7 +224,8 @@ class StreamViewSet(TenantQueryMixin, viewsets.ModelViewSet):
             raise ValidationError({"name": ["A stream with this name already exists."]})
 
 
-class SectionViewSet(viewsets.ModelViewSet):
+class SectionViewSet(KeepsRecords, viewsets.ModelViewSet):
+    keeps_links = ("students",)
     serializer_class = SectionSerializer
     permission_classes = [permissions.IsAuthenticated, CodeByMethod]
     write_code = "academics.core_setup.write"
@@ -458,8 +468,15 @@ class SectionBulkDeleteView(APIView):
         else:
             return Response({"detail": "No school access."}, status=status.HTTP_403_FORBIDDEN)
 
-        count, _ = qs.delete()
-        return Response({"success": True, "deleted": count}, status=status.HTTP_200_OK)
+        sections = list(qs)
+        with transaction.atomic():
+            for section in sections:
+                used = used_by(section, links=("students",))
+                if used:
+                    raise ValidationError({"detail": f"{section} cannot be deleted because it is in use: "
+                                                     + ", ".join(f"{n} {name}" for name, n in used.most_common(3)) + ". Nothing was deleted."})
+                section.delete()
+        return Response({"success": True, "deleted": len(sections)}, status=status.HTTP_200_OK)
 
 
 class SubjectViewSet(TenantQueryMixin, viewsets.ModelViewSet):
@@ -539,7 +556,9 @@ class SubjectViewSet(TenantQueryMixin, viewsets.ModelViewSet):
         )
 
 
-class ClassPeriodViewSet(TenantQueryMixin, viewsets.ModelViewSet):
+class ClassPeriodViewSet(KeepsRecords, TenantQueryMixin, viewsets.ModelViewSet):
+    keeps_links = ("routine_slots_period", "exam_routines", "lesson_planners_period")
+    instead = "Change its times instead."
     model = ClassPeriod
     serializer_class = ClassPeriodSerializer
     permission_classes = [permissions.IsAuthenticated, CodeByMethod]
@@ -861,6 +880,67 @@ class ItemSellViewSet(TenantQueryMixin, PermissionScopedViewSet):
         if not school:
             raise PermissionDenied("School context is required.")
         serializer.save(school=school, created_by=self.request.user)
+
+
+class AcademicCalendarView(APIView):
+    """GET ?from=&to=[&child_id=] - holidays, school events and exam days for whoever is signed in.
+
+    Parents see one child's exams (their own child only), students their own, staff one line per exam day.
+    Holidays marked "staff only" are never sent to families.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from apps.exams.models import Exam, ExamSchedule
+
+        user = request.user
+        try:
+            start = date.fromisoformat(request.query_params.get("from", ""))
+            end = date.fromisoformat(request.query_params.get("to", ""))
+        except ValueError:
+            raise ValidationError({"detail": "from and to must be dates like 2026-04-01."})
+        if not user.school_id or not 0 <= (end - start).days <= 400:
+            return Response([])
+
+        portal = user.resolve_portal_type()
+        family = portal in ("parent", "student")
+        holidays = Holiday.objects.filter(Q(school_id=user.school_id) | Q(school__isnull=True), active_status=True, date__lte=end).filter(
+            Q(end_date__gte=start) | Q(end_date__isnull=True, date__gte=start))
+        if family:
+            holidays = holidays.filter(audience=Holiday.AUDIENCE_ALL)
+        items = [
+            {"date": h.date, "end_date": h.end_date or h.date, "title": h.name, "kind": "event" if h.holiday_type == "school" else "holiday", "detail": h.description}
+            for h in holidays.order_by("date", "name")
+        ]
+
+        papers = ExamSchedule.objects.filter(school_id=user.school_id, exam_date__range=(start, end)).exclude(exam__status=Exam.STATUS_DRAFT)
+        if family:
+            student = self._student(request, portal)
+            papers = papers.none() if student is None else papers.filter(school_class_id=student.current_class_id).filter(
+                Q(section_id=student.current_section_id) | Q(section__isnull=True))
+            items += [
+                {"date": p.exam_date, "end_date": p.exam_date, "title": f"{p.subject.name} exam", "kind": "exam",
+                 "detail": f"{p.exam.name}, {p.start_time:%I:%M %p} to {p.end_time:%I:%M %p}" + (f", room {p.room}" if p.room else "")}
+                for p in papers.select_related("subject", "exam")
+            ]
+        else:
+            items += [
+                {"date": row["exam_date"], "end_date": row["exam_date"], "title": row["exam__name"], "kind": "exam", "detail": f"{row['papers']} paper(s)"}
+                for row in papers.order_by().values("exam__name", "exam_date").annotate(papers=Count("id"))
+            ]
+        return Response(sorted(items, key=lambda i: (i["date"], i["title"])))
+
+    @staticmethod
+    def _student(request, portal):
+        from apps.students.models import Student
+
+        mine = Student.objects.filter(school_id=request.user.school_id, status="active")
+        if portal == "student":
+            return mine.filter(user=request.user).first()
+        mine = mine.filter(guardian__user=request.user)
+        child = str(request.query_params.get("child_id") or "")
+        return mine.filter(pk=child).first() if child.isdigit() else None
 
 
 class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):

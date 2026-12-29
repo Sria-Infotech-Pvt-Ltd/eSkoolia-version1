@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "@/lib/api";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 
 export type ApiList<T> = T[] | { results?: T[] };
@@ -43,6 +44,7 @@ export type FeeTypeListParams = {
   status?: "active" | "inactive" | "";
   sort_by?: "name" | "gl_code" | "status" | "created_date" | "updated_date";
   sort_dir?: "asc" | "desc";
+  academic_year?: number;
 };
 
 function buildQuery(params: FeeTypeListParams = {}): string {
@@ -53,6 +55,7 @@ function buildQuery(params: FeeTypeListParams = {}): string {
   if (params.status) qs.set("status", params.status);
   if (params.sort_by) qs.set("sort_by", params.sort_by);
   if (params.sort_dir) qs.set("sort_dir", params.sort_dir);
+  if (params.academic_year) qs.set("academic_year", String(params.academic_year));
   const query = qs.toString();
   return query ? `?${query}` : "";
 }
@@ -86,10 +89,12 @@ export type FeesPayment = {
   id: number;
   assignment: number;
   student: number;
+  student_name: string;
   amount_paid: string;
   method: "cash" | "bank" | "online" | "wallet" | "cheque";
   transaction_reference?: string;
   note?: string;
+  status?: string;
   paid_at: string;
 };
 
@@ -122,6 +127,8 @@ export type StudentRow = {
   first_name?: string;
   last_name?: string;
   roll_no?: string;
+  current_class_name?: string | null;
+  current_section_name?: string | null;
 };
 
 export type AcademicYear = { id: number; name: string; is_current?: boolean; start_date?: string; end_date?: string; number_of_terms?: string | null };
@@ -170,6 +177,12 @@ export type FeeSchedule = {
   created_by?: number;
   updated_by?: number;
 };
+
+/** What a schedule collects in the year: all its months or terms together. */
+export function scheduleTotal(schedule: Pick<FeeSchedule, "amount" | "term_breakdown">): number {
+  const parts = (schedule.term_breakdown ?? []).reduce((sum, term) => sum + Math.round(Number(term.amount || 0) * 100), 0);
+  return parts > 0 ? parts / 100 : Number(schedule.amount || 0);
+}
 
 export type ConcessionRule = {
   id: number;
@@ -333,7 +346,8 @@ export const feesApi = {
     if (params?.student)       qs.set('student', String(params.student));
     return apiRequestWithRefresh<ApiList<FeesAssignment>>(`/api/v1/fees/assignments/?${qs.toString()}`);
   },
-  createAssignment: (payload: Partial<FeesAssignment>) =>
+  /** by_schedule: charge it month by month or term by term, as the fee schedule says, instead of all at once. */
+  createAssignment: (payload: Partial<FeesAssignment> & { by_schedule?: boolean }) =>
     apiRequestWithRefresh<FeesAssignment>("/api/v1/fees/assignments/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -345,13 +359,14 @@ export const feesApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  deleteAssignment: (id: number) =>
+  deleteAssignment: (id: number, reason = "") =>
     apiRequestWithRefresh<void>(`/api/v1/fees/assignments/${id}/`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
     }),
   assignmentsSummary: () => apiRequestWithRefresh<FeesSummary>("/api/v1/fees/assignments/summary/"),
-  assignmentsOverdue: () => apiRequestWithRefresh<ApiList<FeesAssignment>>("/api/v1/fees/assignments/overdue/?page_size=1000"),
+  assignmentsOverdue: () => apiRequestWithRefresh<ApiList<FeesAssignment>>("/api/v1/fees/assignments/overdue/?page_size=10000"),
   duesReminders: () => apiRequestWithRefresh<DuesRemindersData>("/api/v1/fees/assignments/dues-reminders/"),
   assignmentsCarryForward: (payload: { from_academic_year: number; to_academic_year: number; due_date?: string }) =>
     apiRequestWithRefresh<{ message: string; created: number; updated: number; total_amount: string }>(
@@ -365,7 +380,7 @@ export const feesApi = {
 
   listPayments: (params?: { page_size?: number }) => {
     const qs = new URLSearchParams();
-    qs.set('page_size', String(params?.page_size ?? 1000));
+    qs.set('page_size', String(params?.page_size ?? 10000));
     return apiRequestWithRefresh<ApiList<FeesPayment>>(`/api/v1/fees/payments/?${qs.toString()}`);
   },
   createPayment: (payload: Partial<FeesPayment>) =>
@@ -375,6 +390,13 @@ export const feesApi = {
       body: JSON.stringify(payload),
     }),
   paymentReceipt: (id: number) => apiRequestWithRefresh<Record<string, unknown>>(`/api/v1/fees/payments/${id}/receipt/`),
+  /** Confirm a cheque / bank / online payment, or take a payment back (reason needed). */
+  transitionPayment: (id: number, status: "posted" | "bounced" | "reversed", reason = "") =>
+    apiRequestWithRefresh<FeesPayment>(`/api/v1/fees/payments/${id}/transition/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, reason }),
+    }),
   deletePayment: (id: number) =>
     apiRequestWithRefresh<void>(`/api/v1/fees/payments/${id}/`, {
       method: "DELETE",
@@ -406,7 +428,7 @@ export const feesApi = {
     // Always request a large page — backend default is 10 and would silently truncate results
     const merged: SearchParams & { academic_year?: number } = { page_size: 1000, ...params };
     const qs = new URLSearchParams();
-    qs.set('page_size', String(merged.page_size ?? 1000));
+    qs.set('page_size', String(merged.page_size ?? 10000));
     if (merged.page) qs.set('page', String(merged.page));
     if (merged.search) qs.set('search', merged.search);
     if (merged.status) qs.set('status', merged.status);
@@ -475,15 +497,15 @@ export const feesApi = {
   listAcademicYears: () => apiRequestWithRefresh<ApiList<AcademicYear>>("/api/v1/core/academic-years/?page_size=500"),
   listClasses: (params?: { page_size?: number; academic_year?: number }) => {
     const qs = new URLSearchParams();
-    qs.set('page_size', String(params?.page_size ?? 500));
+    qs.set('page_size', String(params?.page_size ?? 10000));
     if (params?.academic_year) qs.set('academic_year', String(params.academic_year));
     return apiRequestWithRefresh<ApiList<SchoolClass>>(`/api/v1/core/classes/?${qs.toString()}`);
   },
   listStudents: (params?: { page_size?: number; academic_year?: number }) => {
     const qs = new URLSearchParams();
-    qs.set('page_size', String(params?.page_size ?? 500));
+    qs.set('page_size', String(params?.page_size ?? 10000));
     if (params?.academic_year) qs.set('academic_year', String(params.academic_year));
-    return apiRequestWithRefresh<ApiList<StudentRow>>(`/api/v1/students/students/?${qs.toString()}`);
+    return apiRequestWithRefresh<ApiList<StudentRow>>(`/api/v1/fees/students/?${qs.toString()}`);
   },
 
   listReconciliations: () =>
@@ -552,12 +574,12 @@ export const feesApi = {
     ),
 
   exportDuesCSV: () =>
-    fetch("/api/v1/fees/dues/export-csv/", {
+    fetch(`${API_BASE_URL}/api/v1/fees/dues/export-csv/`, {
       headers: { Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("school_erp_access_token") || "" : ""}` },
     }),
 
   yearEndReportCSV: (reportType: string) =>
-    fetch(`/api/v1/fees/year-end/report/?report_type=${reportType}`, {
+    fetch(`${API_BASE_URL}/api/v1/fees/year-end/report/?report_type=${reportType}`, {
       headers: { Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("school_erp_access_token") || "" : ""}` },
     }),
 
@@ -566,23 +588,21 @@ export const feesApi = {
       `/api/v1/fees/year-end/group-amounts/?group_id=${groupId}`
     ),
 
-  yearEndSaveGroupAmounts: (groupId: number, amounts: { fee_type_id: number; new_amount: string }[]) =>
-    apiRequestWithRefresh<{ status: string; message: string; updated_count: number }>(
-      `/api/v1/fees/year-end/group-amounts/`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ group_id: groupId, amounts }),
-      }
-    ),
+  /** Carry forward, waive or note a legal follow-up for what these students still owe. */
+  yearEndResolve: (studentIds: number[], resolution: string) =>
+    apiRequestWithRefresh<{ message: string }>(`/api/v1/fees/year-end/resolve/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_ids: studentIds, resolution }),
+    }),
 
-  yearEndRollover: (payload: { next_year_name: string; rollover_date: string; group_ids: number[] }) =>
+  yearEndRollover: (payload: { next_year_name: string; rollover_date: string; group_ids: number[]; amounts: Record<number, string> }) =>
     apiRequestWithRefresh<{
       success: boolean;
       academic_year: { id: number; name: string; start_date: string; end_date: string };
       archived_year: string;
       groups_copied: number;
-      fee_types_skipped: number;
+      fee_types_copied: number;
       message: string;
     }>(`/api/v1/fees/year-end/rollover/`, {
       method: 'POST',

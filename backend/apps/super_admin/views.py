@@ -933,6 +933,8 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                         name=role_name,
                         defaults={"is_system": True, "is_active": True, "portal_type": portal},
                     )
+                from apps.access_control.default_roles import fill_empty_roles
+                fill_empty_roles(erp_school, create_missing=True)
 
                 # AcademicYear/SMTP seeding used to happen here, but both live in
                 # the tenant's own schema (apps.core / apps.settings are

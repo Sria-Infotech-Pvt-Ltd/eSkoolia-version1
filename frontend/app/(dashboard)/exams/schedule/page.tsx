@@ -15,6 +15,7 @@ import {
   ArrowLeft, Calendar, Plus, AlertTriangle, CreditCard, Grid3x3, Check, X, Pencil, Trash2, Search, Download, Laptop2,
 } from "lucide-react";
 import { jsPDF } from "jspdf";
+import { drawPdfHeader, loadPrintBranding, type PrintBranding } from "@/lib/document-branding";
 import { examTheme as T } from "@/lib/examTheme";
 import {
   cancelPublishOnlineExam,
@@ -349,32 +350,26 @@ export default function ScheduleLogisticsPage() {
     }
   };
 
-  const _drawAdmitCard = (doc: any, student: ExamPlanStudentRecord, cx: number) => {
+  const _drawAdmitCard = async (doc: jsPDF, student: ExamPlanStudentRecord, cx: number, branding: PrintBranding) => {
     // Basic styling for a professional admit card
     doc.setDrawColor(0);
     doc.setLineWidth(1);
     doc.rect(10, 10, 190, 128); // Outer border
 
-    // School Header
-    doc.setFontSize(18);
-    doc.setFont("helvetica", "bold");
-    doc.text("ESKOOLIA ACADEMY", cx, 22, { align: "center" });
-
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text("123 Education Lane, Learning City", cx, 28, { align: "center" });
+    await drawPdfHeader(doc, branding, { x: 14, y: 12, width: 182, maxHeight: 26 });
+    doc.setTextColor(0, 0, 0);
 
     doc.setLineWidth(0.5);
-    doc.line(10, 34, 200, 34);
+    doc.line(10, 40, 200, 40);
 
     const admitSetting = admitSettingData?.setting;
 
     doc.setFontSize(14);
     doc.setFont("helvetica", "bold");
-    doc.text(admitSetting?.admit_sub_title || "ADMIT CARD", cx, 42, { align: "center" });
+    doc.text(admitSetting?.admit_sub_title || "ADMIT CARD", cx, 48, { align: "center" });
 
     // Details Section
-    let y = 56;
+    let y = 60;
     
     doc.setFontSize(11);
 
@@ -414,14 +409,14 @@ export default function ScheduleLogisticsPage() {
       doc.setFont("helvetica", "bold");
       doc.text("Academic Year: ", 20, y);
       doc.setFont("helvetica", "normal");
-      doc.text("2026-2027", 55, y);
+      doc.text(branding.academicYear || "N/A", 55, y);
       y += 8;
     }
     
     if (admitSetting?.student_photo) {
-      doc.rect(160, 42, 30, 35);
+      doc.rect(160, 53, 30, 35);
       doc.setFontSize(8);
-      doc.text("Affix Photo", 175, 60, { align: "center" });
+      doc.text("Affix Photo", 175, 71, { align: "center" });
     }
 
     if (admitSetting?.description) {
@@ -445,24 +440,26 @@ export default function ScheduleLogisticsPage() {
     }
   };
 
-  const downloadAdmitCard = (student: ExamPlanStudentRecord) => {
+  const downloadAdmitCard = async (student: ExamPlanStudentRecord) => {
+    const branding = await loadPrintBranding();
     const doc = new jsPDF({ format: "a5", orientation: "landscape" });
     const cx = doc.internal.pageSize.width / 2;
-    _drawAdmitCard(doc, student, cx);
+    await _drawAdmitCard(doc, student, cx, branding);
     doc.save(`Admit_Card_${student.admission_no}.pdf`);
   };
 
-  const downloadAllAdmitCards = () => {
+  const downloadAllAdmitCards = async () => {
     const generatedStudents = admitRecords.filter(s => admitGenerated.has(s.student_record_id));
     if (generatedStudents.length === 0) return;
+    const branding = await loadPrintBranding();
     
     const doc = new jsPDF({ format: "a5", orientation: "landscape" });
     const cx = doc.internal.pageSize.width / 2;
     
-    generatedStudents.forEach((student, idx) => {
+    for (const [idx, student] of generatedStudents.entries()) {
       if (idx > 0) doc.addPage();
-      _drawAdmitCard(doc, student, cx);
-    });
+      await _drawAdmitCard(doc, student, cx, branding);
+    }
     
     doc.save(`All_Admit_Cards_${className}-${sectionName}.pdf`);
   };
@@ -520,16 +517,16 @@ export default function ScheduleLogisticsPage() {
   // download above. The seat-plan API only tracks which students have a seat
   // plan generated, not an assigned room/seat number, so "Seat No." here is
   // the roll-sorted running order — an honest stand-in, not a fabricated field.
-  const downloadSeatPlanPdf = () => {
+  const downloadSeatPlanPdf = async () => {
+    const branding = await loadPrintBranding();
     const doc = new jsPDF({ format: "a4", orientation: "portrait" });
     const cx = doc.internal.pageSize.width / 2;
     let y = 16;
-    doc.setFont("helvetica", "bold");
     if (seatSetting?.school_name) {
-      doc.setFontSize(16);
-      doc.text("Eskoolia Academy", cx, y, { align: "center" });
-      y += 8;
+      y = (await drawPdfHeader(doc, branding, { x: 15, y: 10, width: 180, maxHeight: 46 })) + 8;
     }
+    doc.setTextColor(0, 0, 0);
+    doc.setFont("helvetica", "bold");
     doc.setFontSize(13);
     doc.text("Seating Plan", cx, y, { align: "center" });
     y += 7;
@@ -537,8 +534,8 @@ export default function ScheduleLogisticsPage() {
     doc.setFontSize(10);
     doc.text(`${examTypeTitle} · ${className}-${sectionName}`, cx, y, { align: "center" });
     y += 6;
-    if (seatSetting?.academic_year_label) {
-      doc.text("Academic Year: 2026-2027", cx, y, { align: "center" });
+    if (seatSetting?.academic_year_label && branding.academicYear) {
+      doc.text(`Academic Year: ${branding.academicYear}`, cx, y, { align: "center" });
       y += 6;
     }
 
@@ -1016,7 +1013,7 @@ export default function ScheduleLogisticsPage() {
                         {done && (
                           <button
                             type="button"
-                            onClick={() => downloadAdmitCard(s)}
+                            onClick={() => void downloadAdmitCard(s)}
                             style={{
                               display: "flex", alignItems: "center", gap: 5, height: 28, padding: "0 10px", borderRadius: 7,
                               border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 11.5, fontWeight: 600, cursor: "pointer",
@@ -1047,7 +1044,7 @@ export default function ScheduleLogisticsPage() {
                   </button>
                   {admitGenerated.size > 0 && (
                     <button
-                      type="button" onClick={downloadAllAdmitCards}
+                      type="button" onClick={() => void downloadAllAdmitCards()}
                       style={{ height: 40, padding: "0 18px", borderRadius: 10, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
                     >
                       <Download size={15} /> Download All Admit Cards (PDF)
@@ -1189,7 +1186,7 @@ export default function ScheduleLogisticsPage() {
                   </button>
                   {seatGenerated.size > 0 && (
                     <button
-                      type="button" onClick={downloadSeatPlanPdf}
+                      type="button" onClick={() => void downloadSeatPlanPdf()}
                       style={{ height: 40, padding: "0 18px", borderRadius: 10, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 13, fontWeight: 700, cursor: "pointer" }}
                     >
                       Download Seat Plan PDF

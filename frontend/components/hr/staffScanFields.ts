@@ -11,9 +11,9 @@ export const STAFF_FIELD_GROUPS: FieldGroup[] = [
   {
     section: "Personal Identity",
     fields: [
-      { key: "first_name",  label: "First Name",    required: true,  aliases: ["GIVEN NAME"] },
-      { key: "last_name",   label: "Last Name",     required: true,  aliases: ["SURNAME"] },
-      { key: "date_of_birth", label: "Date of Birth", required: false, hint: "DD / MM / YYYY", type: "text", aliases: ["DOB", "D.O.B"] },
+      { key: "first_name",  aadhaarKey: "firstName", label: "First Name",    required: true,  aliases: ["GIVEN NAME"] },
+      { key: "last_name",   aadhaarKey: "lastName", label: "Last Name",     required: true,  aliases: ["SURNAME"] },
+      { key: "date_of_birth", aadhaarKey: "dateOfBirth", label: "Date of Birth", required: false, hint: "DD / MM / YYYY", type: "text", aliases: ["DOB", "D.O.B"] },
       { key: "gender",      label: "Gender",        required: false, hint: "MALE / FEMALE / OTHER", aliases: ["SEX"] },
       { key: "blood_group_input", label: "Blood Group", required: false, hint: "e.g. A+", aliases: ["BLOOD TYPE"] },
     ],
@@ -28,16 +28,16 @@ export const STAFF_FIELD_GROUPS: FieldGroup[] = [
   {
     section: "Current Address",
     fields: [
-      { key: "current_address_line1", label: "Address", required: false, aliases: ["ADDRESS LINE"] },
-      { key: "current_city",          label: "City",    required: false, aliases: ["TOWN"] },
-      { key: "current_state",         label: "State",   required: false },
-      { key: "current_pin",           label: "Pincode", required: false, hint: "6-digit", aliases: ["PIN CODE", "POSTAL CODE"] },
+      { key: "current_address_line1", aadhaarKey: "addressLine", label: "Address", required: false, aliases: ["ADDRESS LINE"] },
+      { key: "current_city",          aadhaarKey: "city", label: "City",    required: false, aliases: ["TOWN"] },
+      { key: "current_state",         aadhaarKey: "stateName", label: "State",   required: false },
+      { key: "current_pin",           aadhaarKey: "pincode", label: "Pincode", required: false, hint: "6-digit", aliases: ["PIN CODE", "POSTAL CODE"] },
     ],
   },
   {
     section: "Government & Statutory IDs",
     fields: [
-      { key: "aadhaar_number", label: "Aadhaar Number", required: false, hint: "12 digits", aliases: ["AADHAR", "UID"] },
+      { key: "aadhaar_number", aadhaarKey: "aadhaarNo", label: "Aadhaar Number", required: false, hint: "12 digits", aliases: ["AADHAR", "UID"] },
       { key: "pan_number",     label: "PAN Number",     required: false, aliases: ["PAN"] },
       { key: "passport_number", label: "Passport Number", required: false },
       { key: "driving_license", label: "Driving License", required: false },

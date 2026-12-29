@@ -4,6 +4,7 @@
  * Handles audit log retrieval and export.
  */
 
+import { toLocalISODate } from "@/lib/local-date";
 import { AuditEvent, AuditFilters, PaginatedResponse } from '@/types/super-admin';
 import { downloadFile } from './billing';
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from '@/lib/api-auth';
@@ -65,6 +66,6 @@ export async function exportAuditCsv(filters?: AuditFilters): Promise<Blob> {
  * Download exported audit CSV
  */
 export function downloadAuditCsv(blob: Blob) {
-  const timestamp = new Date().toISOString().split('T')[0];
+  const timestamp = toLocalISODate();
   downloadFile(blob, `audit-log-${timestamp}.csv`);
 }

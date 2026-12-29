@@ -69,7 +69,6 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
     let deltaPresent = 0;
     let deltaAbsent = 0;
     let absentWithReasonCount = 0;
-    let deltaLate = 0;
 
     departments.forEach((d) => {
       const staffList = staffByDept[d.id] || [];
@@ -96,13 +95,6 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
           if (origStatus === "A") deltaAbsent -= 1;
           else if (origStatus === "P") deltaPresent -= 1;
         }
-
-        const isLate = !!mark.arrival_time;
-        const origIsLate = !!origMark.arrival_time;
-        if (isLate !== origIsLate) {
-          if (isLate) deltaLate += 1;
-          else deltaLate -= 1;
-        }
       });
     });
 
@@ -114,7 +106,9 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
       presentCount: Math.max(0, basePresent + deltaPresent),
       absentCount: Math.max(0, baseAbsent + deltaAbsent),
       absentWithReason: absentWithReasonCount,
-      lateCount: Math.max(0, baseLate + deltaLate)
+      // Worked out by the server from the shift start and grace time in
+      // Settings > Attendance Rules, so it moves when attendance is saved.
+      lateCount: baseLate
     };
   }, [departments, staffByDept, marksByDept, originalMarksByDept, kpiSummary]);
 
@@ -152,7 +146,6 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
         badgeText="PR"
         badgeBg="#ECFDF5"
         badgeColor="#16A34A"
-        trend={`+0%`} // placeholder for trend
         trendColor="#16A34A"
       />
 
@@ -163,14 +156,13 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
         badgeText="AB"
         badgeBg="#FFF1F2"
         badgeColor="#E11D48"
-        trend="Same as yesterday"
         trendColor="#9CA0AE"
       />
 
       <KPICard
         label="Late Arrivals"
         value={lateCount}
-        sub={lateCount === 0 ? "No late entries" : `${lateCount} staff arrived late`}
+        sub={lateCount === 0 ? "Nobody after shift start and grace" : `${lateCount} staff arrived late`}
         badgeText="LT"
         badgeBg="#FFFBEB"
         badgeColor="#D97706"

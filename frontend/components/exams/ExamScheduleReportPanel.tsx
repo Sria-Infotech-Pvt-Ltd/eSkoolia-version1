@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE_URL } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
+import { escapeHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
 
 type SchoolClass = { id: number; class_name?: string; name?: string };
 type Section = { id: number; section_name?: string; name?: string; class_id?: number };
@@ -125,31 +126,37 @@ export default function ExamScheduleReportPanel() {
 
   const printReport = async () => {
     if (!classId || !examTypeId) return;
+    const printWindow = window.open("", "_blank", "width=1100,height=700");
+    if (!printWindow) {
+      setError("Popup blocked. Allow popups to print the exam schedule.");
+      return;
+    }
     try {
       const q = `exam_id=${examTypeId}&class_id=${classId}&section_id=${sectionId || 0}`;
-      const data = await apiGet<{ exam_schedules: Row[] }>(`/api/v1/exams/exam-schedule/print/?${q}`);
+      const [data, branding] = await Promise.all([
+        apiGet<{ exam_schedules: Row[] }>(`/api/v1/exams/exam-schedule/print/?${q}`),
+        loadPrintBranding(),
+      ]);
       const htmlRows = (data.exam_schedules || [])
         .map(
           (r) =>
-            `<tr><td>${r.exam_date}</td><td>${r.subject_name}</td><td>${r.class_name} (${r.section_name || "All"})</td><td>${r.teacher_name || "-"}</td><td>${toTimeHHMM(r.start_time)} - ${toTimeHHMM(r.end_time)}</td><td>${r.room || "-"}</td></tr>`
+            `<tr><td>${escapeHtml(r.exam_date)}</td><td>${escapeHtml(r.subject_name)}</td><td>${escapeHtml(r.class_name)} (${escapeHtml(r.section_name || "All")})</td><td>${escapeHtml(r.teacher_name || "-")}</td><td>${toTimeHHMM(r.start_time)} - ${toTimeHHMM(r.end_time)}</td><td>${r.room || "-"}</td></tr>`
         )
         .join("");
-      const printWindow = window.open("", "_blank", "width=1100,height=700");
-      if (!printWindow) return;
-      printWindow.document.write(`
-        <html><head><title>Exam Schedule</title></head><body>
+      openPrintWindow(`<!DOCTYPE html>
+        <html><head><meta charset="utf-8" /><title>Exam Schedule</title>
+        <style>@page{size:A4;margin:12mm}body{font-family:Arial,sans-serif;font-size:12px;margin:0}h2{text-align:center;font-size:16px;margin:0 0 4px}p{text-align:center;margin:0 0 12px}th{background:#f3f4f6;text-align:left}tr{break-inside:avoid}</style></head><body>
+        ${headerHtml(branding)}
         <h2>Exam Routine</h2>
-        <p>Exam: ${examName} | Class: ${className} | Section: ${sectionName}</p>
+        <p>Exam: ${escapeHtml(examName)} | Class: ${escapeHtml(className)} | Section: ${escapeHtml(sectionName)}</p>
         <table border="1" cellspacing="0" cellpadding="8" style="border-collapse:collapse;width:100%">
           <thead><tr><th>Date</th><th>Subject</th><th>Class/Sec</th><th>Teacher</th><th>Time</th><th>Room</th></tr></thead>
           <tbody>${htmlRows}</tbody>
         </table>
         </body></html>
-      `);
-      printWindow.document.close();
-      printWindow.focus();
-      printWindow.print();
+      `, printWindow);
     } catch {
+      printWindow.close();
       setError("Unable to prepare print view.");
     }
   };

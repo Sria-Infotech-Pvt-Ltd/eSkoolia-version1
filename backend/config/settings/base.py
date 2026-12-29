@@ -82,6 +82,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "change-me")
 # Feature flag to enable schema-based multi-tenancy (off by default)
 MULTI_TENANCY_ENABLED = os.getenv("MULTI_TENANCY_ENABLED", "False").lower() == "true"
+# The student portal is not finished: enrolment gives only the parent a login until this is switched on.
+STUDENT_LOGINS_ENABLED = os.getenv("STUDENT_LOGINS_ENABLED", "False").lower() == "true"
 DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 # REST API — never redirect POST/PUT/PATCH requests by appending a slash.
 # Django's APPEND_SLASH=True is designed for HTML sites; for a pure API it
@@ -453,7 +455,8 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 LANGUAGE_CODE = "en-us"
-TIME_ZONE = "UTC"
+# The schools' own clock: it decides what "today" is and when the daily jobs run. Times are still stored in UTC.
+TIME_ZONE = "Asia/Kolkata"
 USE_I18N = True
 USE_TZ = True
 
@@ -470,7 +473,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "apps.tenancy.auth.TenantAwareJWTAuthentication"
         if MULTI_TENANCY_ENABLED
-        else "rest_framework_simplejwt.authentication.JWTAuthentication",
+        else "apps.users.authentication.SchoolJWTAuthentication",
     ),
     "DEFAULT_FILTER_BACKENDS": (
         "django_filters.rest_framework.DjangoFilterBackend",
@@ -536,6 +539,9 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": os.getenv("JWT_REFRESH_TOKEN_LIFETIME", default=30 * 24 * 60),  # 30 days
     "ALGORITHM": "HS256",
     "SIGNING_KEY": SECRET_KEY,
+    "USER_AUTHENTICATION_RULE": "apps.users.authentication.login_allowed",
+    # Changing or resetting a password ends every session made with the old one.
+    "CHECK_REVOKE_TOKEN": True,
 }
 
 # Convert minutes to timedelta for django-rest-simplejwt
@@ -551,6 +557,9 @@ except (ValueError, TypeError):
 
 CELERY_BROKER_URL = REDIS_URL or "redis://127.0.0.1:6379/0"
 CELERY_RESULT_BACKEND = CELERY_BROKER_URL
+CELERY_TIMEZONE = TIME_ZONE  # "8:15" in config/celery.py is 8:15 at the school
+# An unreachable Redis must be noticed in seconds, not minutes.
+CELERY_BROKER_TRANSPORT_OPTIONS = {"socket_connect_timeout": 3, "socket_timeout": 10, "max_retries": 1}
 # NOTE: CELERY_BEAT_SCHEDULE is defined in config/celery.py to avoid
 # importing celery.schedules at Django settings load time, which deadlocks
 # on Windows when daphne (or any non-python entry-point) starts the server.

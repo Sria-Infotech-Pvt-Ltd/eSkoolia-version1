@@ -14,6 +14,8 @@ export interface WidgetDef {
   comingSoon?: boolean;
   /** Which portal roles can see this widget. Omit to show to all roles. */
   roles?: PortalRole[];
+  /** Permission the widget's data needs. Omit when anyone may see it. */
+  permission?: string;
 }
 
 export const ALL_WIDGETS: WidgetDef[] = [
@@ -21,19 +23,18 @@ export const ALL_WIDGETS: WidgetDef[] = [
   { id: 'teacher-day-plan', name: "Today's Schedule",  description: "Period-by-period schedule for today",               rail: 'left',  icon: '🗒', defaultEnabled: true,  roles: ['teacher'] },
 
   // ── Admin-only — Left rail (Today's Pulse) ────────────────────────────────
-  { id: 'attendance',    name: 'Student Attendance',   description: 'Live attendance snapshot with class-wise breakdown', rail: 'left',  icon: '📊', defaultEnabled: true,  roles: ['admin'] },
+  { id: 'attendance',    name: 'Student Attendance',   description: 'Live attendance snapshot with class-wise breakdown', rail: 'left',  icon: '📊', defaultEnabled: true,  roles: ['admin'], permission: 'student_info.student_attendance' },
   { id: 'sickbay',       name: 'Sick Bay',              description: 'Active sick-bay cases & parent contact status',      rail: 'left',  icon: '🏥', defaultEnabled: false, roles: ['admin'], disabled: true, comingSoon: true },
   { id: 'busfleet',      name: 'Bus Fleet',             description: 'Live bus positions & ETA for all routes',            rail: 'left',  icon: '🚌', defaultEnabled: false, roles: ['admin'], disabled: true, comingSoon: true },
-  { id: 'feestoday',     name: "Today's Fees",          description: 'Fee collections received today vs target',           rail: 'left',  icon: '💰', defaultEnabled: true,  roles: ['admin'] },
+  { id: 'feestoday',     name: "Today's Fees",          description: 'Fee collections received today vs target',           rail: 'left',  icon: '💰', defaultEnabled: true,  roles: ['admin'], permission: 'fees' },
   { id: 'staffleave',    name: 'Staff Leave',           description: 'Staff on leave today & substitute assignments',      rail: 'left',  icon: '👤', defaultEnabled: false, roles: ['admin'], disabled: true, comingSoon: true },
 
   // ── Admin-only — Right rail (Admin Cockpit) ───────────────────────────────
-  { id: 'morning-brief', name: 'Morning Brief',         description: 'AI-generated start-of-day briefing',                rail: 'right', icon: '☀️', defaultEnabled: true,  roles: ['admin'] },
+  { id: 'morning-brief', name: 'Morning Brief',         description: 'AI-generated start-of-day briefing',                rail: 'right', icon: '☀️', defaultEnabled: true,  roles: ['admin'], permission: 'dashboard.view' },
   { id: 'notifications', name: 'Notifications',         description: 'Recent system & activity notifications',             rail: 'right', icon: '🔔', defaultEnabled: true,  roles: ['admin'] },
   { id: 'calls-queue',   name: 'Calls Queue',           description: 'Pending parent & vendor call-backs, AI-ranked',     rail: 'right', icon: '📞', defaultEnabled: true,  roles: ['admin'] },
-  { id: 'drafts',        name: 'Drafts Pending',        description: 'Communications awaiting your approval',             rail: 'right', icon: '📝', defaultEnabled: false, roles: ['admin'], disabled: true },
   { id: 'academic-strip',name: 'Academic Calendar',     description: 'Merged into Week Ahead widget',                     rail: 'right', icon: '📅', defaultEnabled: false, roles: ['admin'], disabled: true },
-  { id: 'broadcast',     name: 'Quick Broadcast',       description: 'Send announcements to parents, teachers & staff',   rail: 'right', icon: '📢', defaultEnabled: true,  roles: ['admin', 'teacher'] },
+  { id: 'broadcast',     name: 'Quick Broadcast',       description: 'Send announcements to parents, teachers & staff',   rail: 'right', icon: '📢', defaultEnabled: true,  roles: ['admin', 'teacher'], permission: 'utilities.communication.view' },
 
   // ── Parent-only — Left rail ────────────────────────────────────────────────
   { id: 'parent-attendance', name: "Child's Attendance",  description: 'Attendance ring & stats for the selected child',     rail: 'left',  icon: '📅', defaultEnabled: true,  roles: ['parent'] },
@@ -52,6 +53,12 @@ export const ALL_WIDGETS: WidgetDef[] = [
 /** Returns only the widgets visible to a given portal role. */
 export function widgetsForRole(role: PortalRole): WidgetDef[] {
   return ALL_WIDGETS.filter(w => !w.roles || w.roles.includes(role));
+}
+
+/** True when this person's permissions cover the widget's data. */
+export function widgetAllowed(id: string, can: (code: string) => boolean): boolean {
+  const permission = ALL_WIDGETS.find((w) => w.id === id)?.permission;
+  return !permission || can(permission);
 }
 
 const LS_KEY = 'eskoolia_widget_prefs_v2';

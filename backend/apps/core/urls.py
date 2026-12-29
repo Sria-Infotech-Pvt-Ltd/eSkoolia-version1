@@ -20,7 +20,8 @@ from .views import (
     ItemSellViewSet,
     PincodeLookupView,
 )
-from .views import HolidayViewSet
+from .setup_guide import SetupGuideView
+from .views import AcademicCalendarView, HolidayViewSet
 
 router = DefaultRouter()
 router.register("academic-years", AcademicYearViewSet, basename="academic-year")
@@ -50,5 +51,7 @@ urlpatterns = [
     # Section standalone API views (registered before router to take priority)
     path("sections/replace/", SectionReplaceView.as_view(), name="section-replace"),
     path("sections/bulk-delete/", SectionBulkDeleteView.as_view(), name="section-bulk-delete"),
+    path("academic-calendar/", AcademicCalendarView.as_view(), name="academic-calendar"),
+    path("setup-guide/", SetupGuideView.as_view(), name="setup-guide"),
     path("pincode-lookup/", PincodeLookupView.as_view(), name="pincode-lookup"),
 ] + router.urls

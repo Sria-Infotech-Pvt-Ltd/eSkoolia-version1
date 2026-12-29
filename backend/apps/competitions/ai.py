@@ -164,7 +164,8 @@ def get_or_generate_review(item: ReviewItem, user=None) -> dict[str, Any]:
         fallback = True
         error = str(exc)[:500]
 
-    cache.set(cache_key, review_text, CACHE_TTL_SECONDS)
+    if not fallback:  # the plain text must not stand in for a real review for a month
+        cache.set(cache_key, review_text, CACHE_TTL_SECONDS)
 
     AIRequestLog.objects.create(
         user=user if user and getattr(user, "is_authenticated", False) else None,
