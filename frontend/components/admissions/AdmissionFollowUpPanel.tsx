@@ -6,6 +6,7 @@ import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
+import { errorText } from "@/lib/admissionEnquiry";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { validateMeaningfulText } from "@/lib/meaningfulText";
 import { DateConfirmDialog } from "@/components/common/DateConfirmDialog";
@@ -425,9 +426,10 @@ export function AdmissionFollowUpPanel({ inquiryId }: { inquiryId: number }) {
       await loadFollowUps(1, followUpPageSize);
       setFollowUpPage(1);
       await load();
-    } catch {
-      setError("Unable to save follow-up.");
-      toast.error("Unable to save follow-up.", { autoClose: 6000 });
+    } catch (reason) {
+      const message = errorText(reason, "Unable to save follow-up.");
+      setError(message);
+      toast.error(message, { autoClose: 6000 });
     } finally {
       setSaving(false);
     }

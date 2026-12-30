@@ -247,7 +247,7 @@ export function ApplicationRow({
 
       {/* Follow-up + Next Best Action (T8) */}
       <td className="px-3 py-2.5">
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col items-start gap-1">
           {inq.next_follow_up_date ? (
             inq.next_follow_up_date < today ? (
               <span className="text-xs font-semibold text-red-600 bg-red-50 px-2 py-0.5 rounded-full">

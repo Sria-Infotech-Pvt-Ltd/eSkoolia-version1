@@ -369,14 +369,13 @@ export function AdmissionsPanel() {
   };
 
   const loadOptions = async () => {
-    const [sourceData, referenceData, classData] = await Promise.all([
-      apiRequestWithRefresh<ApiList<AdminSetup>>("/api/v1/admissions/admin-setups/?type=3&page=1&page_size=50"),
-      apiRequestWithRefresh<ApiList<AdminSetup>>("/api/v1/admissions/admin-setups/?type=4&page=1&page_size=50"),
+    const [options, classData] = await Promise.all([
+      apiRequestWithRefresh<{ data: { sources: AdminSetup[]; references: AdminSetup[] } }>("/api/v1/admissions/inquiries/form-options/"),
       apiRequestWithRefresh<ApiList<SchoolClass>>("/api/v1/core/classes/?page_size=1000"),
     ]);
 
-    setSources(listData(sourceData));
-    setReferences(listData(referenceData));
+    setSources(options.data.sources);
+    setReferences(options.data.references);
     setClasses(listData(classData));
   };
 

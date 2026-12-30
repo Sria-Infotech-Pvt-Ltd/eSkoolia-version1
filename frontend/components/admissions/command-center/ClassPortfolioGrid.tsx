@@ -52,7 +52,6 @@ function EditSeatsModal({
   const [values, setValues] = useState<Record<number, string>>(
     Object.fromEntries(cls.sections.map((s) => [s.id, String(s.capacity)]))
   );
-  const [noSectionCap, setNoSectionCap] = useState(String(cls.capacity));
   const [saving, setSaving] = useState(false);
 
   const hasSection = cls.sections.length > 0;
@@ -60,27 +59,17 @@ function EditSeatsModal({
   const handleSave = async () => {
     setSaving(true);
     try {
-      if (hasSection) {
-        await Promise.all(
-          cls.sections.map((sec) => {
-            const cap = parseInt(values[sec.id] ?? String(sec.capacity), 10);
-            if (isNaN(cap) || cap < 1) throw new Error(`Invalid capacity for section ${sec.name}`);
-            return apiRequestWithRefresh(`/api/v1/core/sections/${sec.id}/`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ capacity: cap }),
-            });
-          })
-        );
-      } else {
-        // No sections — nothing to PATCH, just store locally as override
-        const cap = parseInt(noSectionCap, 10);
-        if (isNaN(cap) || cap < 1) { toast.error("Enter a valid capacity."); setSaving(false); return; }
-        // store local override
-        const overrides = JSON.parse(localStorage.getItem("class_capacity_overrides") ?? "{}") as Record<string, number>;
-        overrides[String(cls.id)] = cap;
-        localStorage.setItem("class_capacity_overrides", JSON.stringify(overrides));
-      }
+      const seats = cls.sections.map((sec) => {
+        const capacity = Number(values[sec.id] ?? sec.capacity);
+        if (!Number.isInteger(capacity) || capacity < 1 || capacity > 200) throw new Error(`Section ${sec.name}: enter 1 to 200 seats.`);
+        return { sec, capacity };
+      }).filter(({ sec, capacity }) => capacity !== sec.capacity);
+      await Promise.all(seats.map(({ sec, capacity }) =>
+        apiRequestWithRefresh(`/api/v1/core/sections/${sec.id}/`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ capacity }),
+        })));
       toast.success("Seats updated.", { autoClose: 2000 });
       onSaved();
       onClose();
@@ -129,31 +118,22 @@ function EditSeatsModal({
           </div>
         ) : (
           <div className="space-y-3 mb-5">
-            <p className="text-xs text-gray-500">No sections configured. Set a total seat count for this class (stored locally).</p>
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-gray-700 w-20 font-medium">Total seats</span>
-              <input
-                type="number"
-                min={1}
-                max={500}
-                value={noSectionCap}
-                onChange={(e) => setNoSectionCap(e.target.value)}
-                className="flex-1 h-9 border border-gray-200 rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              />
-            </div>
+            <p className="text-sm text-gray-600">
+              Seats belong to the sections of a class, and {cls.name} has none here. Add a section with its seats in Academics, then it appears on this card.
+            </p>
           </div>
         )}
 
         <div className="flex gap-2 justify-end">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
-          <button
+          {hasSection && <button
             onClick={handleSave}
             disabled={saving}
             className="px-4 py-2 text-sm font-medium bg-[var(--erp-primary)] text-white rounded-lg hover:bg-[var(--erp-primary-hover)] disabled:opacity-60 flex items-center gap-2"
           >
             {saving ? <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" /> : <Check size={13} />}
             Save
-          </button>
+          </button>}
         </div>
       </motion.div>
     </div>
@@ -268,7 +248,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
   const filteredClasses = visibleClasses.filter((c) => {
     if (portfolioFilter === "active")      return c.pipelineCount > 0;
     if (portfolioFilter === "overdue")     return c.overdueCount > 0;
-    if (portfolioFilter === "almost-full") return c.capacity > 0 && c.enrolledCount / c.capacity >= 0.7;
+    if (portfolioFilter === "almost-full") return c.capacity > 0 && c.seatsFilled / c.capacity >= 0.7;
     return true;
   });
 
@@ -277,7 +257,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
     all:         visibleClasses.length,
     active:      visibleClasses.filter((c) => c.pipelineCount > 0).length,
     overdue:     visibleClasses.filter((c) => c.overdueCount > 0).length,
-    "almost-full": visibleClasses.filter((c) => c.capacity > 0 && c.enrolledCount / c.capacity >= 0.7).length,
+    "almost-full": visibleClasses.filter((c) => c.capacity > 0 && c.seatsFilled / c.capacity >= 0.7).length,
   };
 
   const allPipeline = visibleClasses.reduce((s, c) => s + c.pipelineCount, 0);
@@ -376,7 +356,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
 
                 {/* Per-class cards */}
                 {filteredClasses.map((cls) => {
-                  const pct = cls.capacity > 0 ? Math.min(100, Math.round((cls.enrolledCount / cls.capacity) * 100)) : 0;
+                  const pct = cls.capacity > 0 ? Math.min(100, Math.round((cls.seatsFilled / cls.capacity) * 100)) : 0;
                   const isSelected = selectedClassId === cls.id;
                   return (
                     <motion.div
@@ -402,7 +382,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
                       </div>
                       <div className="text-lg font-bold text-gray-800">{cls.pipelineCount}</div>
                       <div className="text-[10px] text-gray-400 mb-1.5">
-                        {cls.enrolledCount}/{cls.capacity} seats
+                        {cls.capacity > 0 ? `${cls.seatsFilled}/${cls.capacity} seats` : "Seats not set"}
                       </div>
                       {/* Capacity bar */}
                       <div className="h-1 bg-gray-100 rounded-full overflow-hidden">

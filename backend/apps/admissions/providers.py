@@ -23,6 +23,11 @@ logger = logging.getLogger(__name__)
 # Abstract base
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _with_country_code(phone: str) -> str:
+    """Enquiries keep 10-digit Indian numbers; the provider needs +91 in front."""
+    return f"+91{phone}" if len(phone) == 10 and phone.isdigit() else phone
+
+
 class AbstractSMSAdapter(ABC):
     is_stub = False
 
@@ -67,12 +72,12 @@ class TwilioAdapter(AbstractSMSAdapter):
 
     def send_sms(self, to: str, body: str) -> dict[str, Any]:
         client = self._client()
-        message = client.messages.create(body=body, from_=self.from_number, to=to)
+        message = client.messages.create(body=body, from_=self.from_number, to=_with_country_code(to))
         return {"message_id": message.sid, "status": message.status}
 
     def send_whatsapp(self, to: str, body: str, template_id: str | None = None) -> dict[str, Any]:
         client = self._client()
-        wa_to = f"whatsapp:{to}" if not to.startswith("whatsapp:") else to
+        wa_to = f"whatsapp:{_with_country_code(to)}" if not to.startswith("whatsapp:") else to
         wa_from = self.whatsapp_from or f"whatsapp:{self.from_number}"
         message = client.messages.create(body=body, from_=wa_from, to=wa_to)
         return {"message_id": message.sid, "status": message.status}
@@ -83,7 +88,7 @@ class TwilioAdapter(AbstractSMSAdapter):
         call = client.calls.create(
             twiml="<Response><Say>This is a call from your school admissions team. Please hold.</Say></Response>",
             from_=from_number,
-            to=to,
+            to=_with_country_code(to),
         )
         return {"call_session_id": call.sid, "call_url": f"https://api.twilio.com/2010-04-01/Accounts/{self.account_sid}/Calls/{call.sid}.json"}
 
@@ -139,7 +144,7 @@ class AIMessageService:
         self.openai_api_key = os.environ.get("OPENAI_API_KEY", "")
         self.model = os.environ.get("AI_MODEL", "gpt-4o-mini")
 
-    def generate(self, * , system_prompt: str | None = None, user_prompt: str | None = None, inquiry=None, template=None, tone_preferences=None) -> dict[str, str]:
+    def generate(self, * , system_prompt: str | None = None, user_prompt: str | None = None, inquiry=None, template=None, tone_preferences=None, next_step="schedule campus visit") -> dict[str, str]:
         """
         Generates message variants.
 
@@ -173,9 +178,7 @@ class AIMessageService:
                     "for Indian school admissions. Produce two variants: Formal and Friendly. Keep messages under 220 characters."
                 )
             if user is None:
-                # Simple user prompt template; view may pass next_step in tone_preferences
-                next_step = (tone_preferences or {}).get("next_step") if isinstance(tone_preferences, dict) else None
-                next_step = next_step or "schedule campus visit"
+                # Simple user prompt template; next_step comes from the request
                 user = (
                     f"Lead context:\n- name: {getattr(lead, 'full_name', '')}\n- child_grade: {getattr(getattr(lead,'school_class',None),'name','')}\n- next_step: {next_step}\n- source: {getattr(getattr(lead,'source',None),'name','')}\n- school_name: {getattr(getattr(school,'name',None),'strip',lambda: '')()}\n"
                     "Generate: 1) Variant A (Formal): ... 2) Variant B (Friendly): ..."
@@ -187,7 +190,7 @@ class AIMessageService:
                 mapping = {
                     "lead.name": getattr(lead_obj, "full_name", ""),
                     "lead.grade_interest": getattr(getattr(lead_obj, "school_class", None), "name", ""),
-                    "next_step": (tone_preferences or {}).get("next_step") if isinstance(tone_preferences, dict) else "",
+                    "next_step": next_step,
                     "lead.source": getattr(getattr(lead_obj, "source", None), "name", ""),
                     "school.name": getattr(getattr(lead_obj, "school", None), "name", ""),
                 }

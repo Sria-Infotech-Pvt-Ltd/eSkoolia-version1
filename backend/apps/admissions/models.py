@@ -6,6 +6,7 @@ INQUIRY_STATUS_CHOICES = [
     ("new", "New"),
     ("contacted", "Contacted"),
     ("visited", "Visited"),
+    ("waitlisted", "Waitlisted"),
     ("enrolled", "Enrolled"),
     ("declined", "Declined"),
 ]
@@ -178,6 +179,8 @@ class AdmissionInquiry(models.Model):
     documents_status = models.CharField(
         max_length=20, choices=DOCUMENTS_STATUS_CHOICES, default="not_requested"
     )
+    documents = models.JSONField(default=dict, blank=True, help_text="{document key: received or missing}")
+    visited_on = models.DateField(null=True, blank=True, help_text="First day the family reached the Visited stage")
     calendar_event_id = models.CharField(max_length=255, blank=True, help_text="External calendar event ID if synced")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

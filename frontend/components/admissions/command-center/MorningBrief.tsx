@@ -51,9 +51,9 @@ const CARDS: {
   border: string;
   icon: string;
 }[] = [
-  { key: "newToday",        label: "New Applications",   stage: "new",     accent: "text-indigo-600", bg: "bg-indigo-50",  border: "border-indigo-100", icon: "✨" },
-  { key: "overdueFollowUp", label: "Follow-up Overdue",  stage: "active",  accent: "text-amber-600",  bg: "bg-amber-50",   border: "border-amber-100",  icon: "⏰" },
-  { key: "visitsToday",     label: "Visits Today",       stage: "pending", accent: "text-green-600",  bg: "bg-green-50",   border: "border-green-100",  icon: "🏫" },
+  { key: "newToday",        label: "New Today",   stage: "new",     accent: "text-indigo-600", bg: "bg-indigo-50",  border: "border-indigo-100", icon: "✨" },
+  { key: "overdueFollowUp", label: "Follow-up Overdue",  stage: "overdue", accent: "text-amber-600",  bg: "bg-amber-50",   border: "border-amber-100",  icon: "⏰" },
+  { key: "visitsToday",     label: "Visits Today",       stage: "visits",  accent: "text-green-600",  bg: "bg-green-50",   border: "border-green-100",  icon: "🏫" },
   { key: "decisionsPending",label: "Decisions Pending",  stage: "pending", accent: "text-red-600",    bg: "bg-red-50",     border: "border-red-100",    icon: "⚖️" },
 ];
 

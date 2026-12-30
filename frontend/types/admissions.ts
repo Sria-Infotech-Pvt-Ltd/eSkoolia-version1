@@ -26,6 +26,10 @@ export type ApiInquiry = {
   sibling_name?: string;
   lead_score?: number;
   documents_status?: string;
+  /** Each required document the school has marked: "received" or "missing". */
+  documents?: Record<string, string>;
+  visited_on?: string | null;
+  follow_ups?: { id: number; author_name: string | null; response: string; note: string; created_at: string }[];
   last_contacted_at?: string;
 };
 
@@ -44,6 +48,7 @@ export type ApiSchoolClass = {
   numeric_order?: number;
   sections?: ApiSection[];
   total_students?: number;
+  stream_details?: { id: number; name: string; capacity: number }[];
 };
 
 export type ApiAdminSetup = { id: number; type: string; name: string };
@@ -53,6 +58,10 @@ export type ClassConfig = {
   name: string;
   capacity: number;
   sections: ApiSection[];
+  /** Students now in the class. */
+  seatsFilled: number;
+  /** All enquiries for the class, closed ones too. */
+  totalCount: number;
   pipelineCount: number;
   enrolledCount: number;
   overdueCount: number;
@@ -66,7 +75,7 @@ export type MorningBriefData = {
   decisionsPending: number;
 };
 
-export type StageTab = "all" | "new" | "active" | "pending" | "enrolled" | "waitlist" | "cold";
+export type StageTab = "all" | "new" | "active" | "pending" | "enrolled" | "waitlist" | "cold" | "overdue" | "visits";
 
 export type DrawerForm = {
   full_name: string;
@@ -107,7 +116,6 @@ export type LogForm = {
   outcome: string;
   note: string;
   next_follow_up_date: string;
-  status: string;
 };
 
 export type ApiList<T> = T[] | { results?: T[] };

@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Phone, MessageSquare, Clock, Pencil, ChevronDown, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
+import { toast } from "react-toastify";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { detailRows, errorText, logContact, moveStage, saveEnquiry, splitDescription } from "@/lib/admissionEnquiry";
 import type { ApiInquiry } from "@/types/admissions";
 
 interface Props {
@@ -50,16 +52,6 @@ const STAGE_LABELS: Record<string, string> = {
   enrolled: "Enrolled", waitlisted: "Waitlist", declined: "Cold / Dropped",
 };
 
-function parseDocStatus(raw: string | undefined): Record<string, string> {
-  if (!raw) return {};
-  const result: Record<string, string> = {};
-  raw.split(",").forEach((part) => {
-    const [k, v] = part.split(":");
-    if (k && v) result[k.trim()] = v.trim();
-  });
-  return result;
-}
-
 function getDocIcon(status: string) {
   if (status === "yes" || status === "received") return <CheckCircle2 size={13} className="text-green-500" />;
   if (status === "no" || status === "missing") return <XCircle size={13} className="text-red-400" />;
@@ -84,14 +76,13 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
   const [localStatus, setLocalStatus] = useState<string | null>(null);
   const [localDocStatus, setLocalDocStatus] = useState<Record<string, string>>({});
   const [docSavingKey, setDocSavingKey] = useState<string | null>(null);
-  const [localNotes, setLocalNotes] = useState<string>("");
+
+  // Saved values replace what was shown while saving; a note being typed stays.
+  useEffect(() => { setLocalStatus(null); setLocalDocStatus(inquiry?.documents ?? {}); }, [inquiry]);
+  useEffect(() => { setNoteText(""); setStageOpen(false); }, [inquiry?.id]);
 
   useEffect(() => {
     if (!inquiry) { setSiblingBanner(false); setDupRecord(null); return; }
-    setNoteText("");
-    setLocalStatus(null);
-    setLocalNotes(inquiry.note || "");
-    setLocalDocStatus(parseDocStatus(inquiry.documents_status));
     setMergeConfirm(false);
     setDupRecord(null);
     if (!inquiry.phone) return;
@@ -124,11 +115,12 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_id: dupRecord.id }),
       });
+      toast.success("Enquiries merged.");
       setMergeConfirm(false);
       setDupRecord(null);
       onReload();
-    } catch {
-      // error handled by apiRequestWithRefresh
+    } catch (error) {
+      toast.error(errorText(error, "Could not merge these enquiries. Please try again."));
     } finally {
       setMerging(false);
     }
@@ -137,20 +129,13 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
   const handleStageChange = async (status: string) => {
     if (!inquiry) return;
     setStageOpen(false);
-    setLocalStatus(status); // optimistic update
+    setLocalStatus(status); // shown at once, put back if saving fails
     try {
-      await apiRequestWithRefresh(`/api/v1/admissions/inquiries/${inquiry.id}/`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status,
-          active_status: status === "enrolled" || status === "declined" ? 2 : 1,
-          follow_up_date: today,
-        }),
-      });
+      await moveStage(inquiry.id, status);
       onReload();
-    } catch {
-      setLocalStatus(null); // revert on failure
+    } catch (error) {
+      setLocalStatus(null);
+      toast.error(errorText(error, "Could not change the stage. Please try again."));
     }
   };
 
@@ -162,16 +147,12 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
     if (next === "") { delete updated[docKey]; } else { updated[docKey] = next; }
     setLocalDocStatus(updated);
     setDocSavingKey(docKey);
-    const serialized = Object.entries(updated).map(([k, v]) => `${k}:${v}`).join(",");
     try {
-      await apiRequestWithRefresh(`/api/v1/admissions/inquiries/${inquiry.id}/`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documents_status: serialized }),
-      });
+      await saveEnquiry({ documents: updated }, inquiry.id);
       onReload();
-    } catch {
-      setLocalDocStatus(parseDocStatus(inquiry.documents_status)); // revert
+    } catch (error) {
+      setLocalDocStatus(inquiry.documents ?? {});
+      toast.error(errorText(error, "Could not save this document. Please try again."));
     } finally {
       setDocSavingKey(null);
     }
@@ -180,25 +161,26 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
   const saveNote = async () => {
     if (!inquiry || !noteText.trim()) return;
     setNoteSaving(true);
-    const timestamp = new Date().toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" });
-    const entry = `[${timestamp}] ${noteText.trim()}`;
-    const updated = localNotes ? `${localNotes}\n${entry}` : entry;
     try {
-      await apiRequestWithRefresh(`/api/v1/admissions/inquiries/${inquiry.id}/`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: updated }),
-      });
-      setLocalNotes(updated); // show new note immediately
+      await logContact(inquiry.id, { note: noteText.trim() });
       setNoteText("");
       onReload();
-    } catch { /* ignore */ } finally {
+    } catch (error) {
+      toast.error(errorText(error, "Could not save this note. Please try again."));
+    } finally {
       setNoteSaving(false);
     }
   };
 
   const docStatus = localDocStatus;
-  const activityLines = localNotes.split("\n").filter(Boolean).reverse();
+  const notes = inquiry?.note || "";
+  // Follow-ups saved on the Admission Query page are not part of the notes.
+  const activityLines = [
+    ...notes.split("\n").filter(Boolean),
+    ...(inquiry?.follow_ups ?? []).filter((entry) => !notes.includes(entry.response)).map((entry) =>
+      `[${new Date(entry.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}] ${entry.response}${entry.note ? `: ${entry.note}` : ""}`),
+  ].reverse();
+  const description = splitDescription(inquiry?.description);
   const displayStatus = localStatus ?? inquiry?.status ?? "";
 
   return (
@@ -243,7 +225,7 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
             {dupRecord && (
               <div className="mx-4 mt-3 px-3 py-2.5 bg-orange-50 border border-orange-200 rounded-lg text-xs text-orange-800 flex-shrink-0">
                 <div className="flex items-start justify-between gap-2">
-                  <span>⚠️ Duplicate found: <strong>{dupRecord.full_name}</strong> (#{dupRecord.id}) has the same phone &amp; class.</span>
+                  <span>⚠️ Duplicate found: <strong>{dupRecord.full_name}</strong> has the same phone &amp; class.</span>
                   <button
                     onClick={() => setMergeConfirm(true)}
                     className="flex-shrink-0 text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 px-2.5 py-1 rounded-lg transition-colors"
@@ -253,7 +235,7 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
                 </div>
                 {mergeConfirm && (
                   <div className="mt-2 pt-2 border-t border-orange-200">
-                    <p className="mb-2 font-semibold">Keep <em>this</em> record (#{inquiry?.id}) and absorb #{dupRecord.id}? The duplicate will be deleted.</p>
+                    <p className="mb-2 font-semibold">Keep <em>this</em> enquiry and move everything from the duplicate into it? The duplicate is then deleted.</p>
                     <div className="flex gap-2">
                       <button
                         disabled={merging}
@@ -277,7 +259,7 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
             {/* Sibling banner */}
             {siblingBanner && (
               <div className="mx-4 mt-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex-shrink-0">
-                ⚠️ Another active inquiry found with this phone number — possible sibling!
+                ⚠️ Another active enquiry uses this phone number. It may be a sibling.
               </div>
             )}
 
@@ -391,7 +373,10 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
                 )}
                 {inquiry.description && (
                   <div className="mt-2 p-2 bg-gray-50 rounded-lg text-xs text-gray-600 leading-relaxed">
-                    {inquiry.description}
+                    {description.message && <p className="mb-1 whitespace-pre-wrap">{description.message}</p>}
+                    {detailRows(description.details).map((row) => (
+                      <p key={row.label}><span className="text-gray-400">{row.label}:</span> {row.value}</p>
+                    ))}
                   </div>
                 )}
               </div>
@@ -409,7 +394,7 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
                       <button
                         key={d.key}
                         onClick={() => void handleDocToggle(d.key)}
-                        disabled={isSaving}
+                        disabled={docSavingKey !== null}
                         className={`w-full flex items-center gap-2 text-left rounded-lg px-2 py-1.5 transition-colors ${
                           isReceived ? "bg-green-50 hover:bg-green-100" :
                           isMissing ? "bg-red-50 hover:bg-red-100" :

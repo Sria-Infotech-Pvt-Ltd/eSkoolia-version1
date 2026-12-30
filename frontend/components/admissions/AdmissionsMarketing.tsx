@@ -603,6 +603,8 @@ export function AdmissionsMarketing() {
         </button>
       </div>
 
+      <p className="erp-notice">Campaigns are saved here for planning. The ERP does not send them yet, so please send the messages yourself.</p>
+
       {/* ── Active Campaigns ── */}
       <div style={{ ...card, marginBottom: 20 }}>
         <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--line, #e5e7eb)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -705,7 +707,7 @@ export function AdmissionsMarketing() {
               {[
                 { icon: '📨', iconBg: 'bg-blue-100', label: 'Total Sent', value: campaigns.filter(c => c.sentCount).reduce((a, c) => a + (c.sentCount ?? 0), 0), suffix: '', sub: null },
                 { icon: '✅', iconBg: 'bg-green-100', label: 'Avg Delivery', value: Math.round(campaigns.filter(c => c.deliveredPct).reduce((a, c) => a + (c.deliveredPct ?? 0), 0) / campaigns.filter(c => c.deliveredPct).length), suffix: '%', sub: 'Industry avg: 90%' },
-                { icon: '💬', iconBg: 'bg-purple-100', label: 'Total Replies', value: campaigns.reduce((a, c) => a + (c.replies ?? 0), 0), suffix: '', sub: '7.5% reply rate' },
+                { icon: '💬', iconBg: 'bg-purple-100', label: 'Total Replies', value: campaigns.reduce((a, c) => a + (c.replies ?? 0), 0), suffix: '', sub: null },
               ].map((s) => (
                 <div key={s.label} className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm">
                   <div className={`w-8 h-8 ${s.iconBg} rounded-lg flex items-center justify-center text-base mb-2`}>{s.icon}</div>

@@ -19,6 +19,7 @@ const STAGE_OPTIONS = [
   { value: "contacted", label: "In Conversation" },
   { value: "visited",   label: "Decision Pending" },
   { value: "enrolled",  label: "Enrolled" },
+  { value: "waitlisted", label: "Waitlist" },
   { value: "declined",  label: "Cold / Dropped" },
 ];
 

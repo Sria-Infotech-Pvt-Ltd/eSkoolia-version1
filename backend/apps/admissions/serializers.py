@@ -104,6 +104,12 @@ def _normalize_phone(value, field_name, required=False):
     # Remove non-digit characters
     phone = re.sub(r"\D", "", phone)
 
+    # Drop the country code, or the leading 0, people paste from their contacts
+    if len(phone) == 12 and phone.startswith("91"):
+        phone = phone[2:]
+    elif len(phone) == 11 and phone.startswith("0"):
+        phone = phone[1:]
+
     # Validate: exactly 10 digits, starts with 6, 7, 8, or 9
     if not re.fullmatch(r"[6-9]\d{9}", phone):
         raise serializers.ValidationError({field_name: "Please enter a valid 10-digit mobile number."})
@@ -207,6 +213,11 @@ class AdmissionFollowUpSerializer(serializers.ModelSerializer):
             return obj.author.get_full_name() or obj.author.username
         return None
 
+    def validate_inquiry(self, inquiry):
+        if inquiry.school_id != _current_school_id(self.context, self.instance):
+            raise serializers.ValidationError("Enquiry not found in your school.")
+        return inquiry
+
     def validate(self, attrs):
         response = _sanitize_text(attrs.get("response", getattr(self.instance, "response", "")))
         note = _sanitize_text(attrs.get("note", getattr(self.instance, "note", "")))
@@ -283,6 +294,8 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
             "lead_score",
             "last_contacted_at",
             "documents_status",
+            "documents",
+            "visited_on",
             "calendar_event_id",
             "follow_ups",
             "created_at",
@@ -290,7 +303,7 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id", "school", "created_by", "created_by_name", "follow_ups",
-            "last_contacted_at", "created_at", "updated_at",
+            "last_contacted_at", "visited_on", "created_at", "updated_at",
         ]
 
     def get_created_by_name(self, obj):
@@ -298,8 +311,30 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
             return obj.created_by.get_full_name() or obj.created_by.username
         return None
 
+    def validate_documents(self, value):
+        from .services import REQUIRED_DOCUMENTS
+
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Send the documents as a list of names and states.")
+        cleaned = {key: state for key, state in value.items() if state}
+        for key, state in cleaned.items():
+            if key not in REQUIRED_DOCUMENTS or state not in ("received", "missing"):
+                raise serializers.ValidationError("Unknown document or state.")
+        return cleaned
+
+    def _validate_same_school(self, attrs):
+        school_id = _current_school_id(self.context, self.instance)
+        for field in ("school_class", "source", "reference", "pipeline_stage"):
+            related = attrs.get(field)
+            if related is not None and related.school_id != school_id:
+                raise serializers.ValidationError({field: "This does not belong to your school."})
+
     def validate(self, attrs):
+        self._validate_same_school(attrs)
         errors = {}
+        # A small update (a stage, a document) checks only what it sends, so an
+        # old record with a past date or no phone can still be moved on.
+        sent = set(attrs) if self.partial else None
 
         def incoming_or_instance(field_name, default=""):
             if field_name in attrs:
@@ -338,10 +373,12 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
         if query_date and query_date > timezone.localdate():
             errors["query_date"] = "Query date cannot be in the future."
 
-        if next_follow_up_date and query_date and next_follow_up_date < query_date:
+        # A form that sends the saved date back unchanged is not setting it, so it is not checked again.
+        checks_next = self.instance is None or next_follow_up_date != self.instance.next_follow_up_date
+        if checks_next and next_follow_up_date and query_date and next_follow_up_date < query_date:
             errors["next_follow_up_date"] = "Follow-up date must be on or after the Query Date."
 
-        if follow_up_date and next_follow_up_date and next_follow_up_date < follow_up_date:
+        if checks_next and follow_up_date and next_follow_up_date and next_follow_up_date < follow_up_date:
             errors["next_follow_up_date"] = "Next follow-up date must be on or after last follow-up date."
 
         # assigned, reference, source, no_of_child are now optional
@@ -369,16 +406,21 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
         if note and not _is_meaningful_text(note):
             errors["note"] = "Please enter a meaningful note."
 
-        phone = _normalize_phone(
-            _sanitize_text(incoming_or_instance("phone", "")),
-            "phone",
-            required=True,
-        )
-        if not re.fullmatch(r"[6-9]\d{9}", phone):
-            errors["phone"] = "Enter a valid 10-digit Indian mobile number starting with 6-9."
+        phone = incoming_or_instance("phone", "")
+        if sent is None or "phone" in sent:
+            phone = _normalize_phone(_sanitize_text(phone), "phone", required=True)
+            if not re.fullmatch(r"[6-9]\d{9}", phone):
+                errors["phone"] = "Enter a valid 10-digit Indian mobile number starting with 6-9."
 
+        if sent is not None:
+            errors = {field: message for field, message in errors.items() if field in sent}
         if errors:
             raise serializers.ValidationError(errors)
+
+        if "documents" in attrs:
+            from .services import documents_status_for
+
+            attrs["documents_status"] = documents_status_for(attrs["documents"])
 
         attrs["full_name"] = full_name
         attrs["phone"] = phone
@@ -391,8 +433,13 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
         attrs["has_sibling_enrolled"] = has_sibling_enrolled
         attrs["sibling_name"] = sibling_name
 
+        if sent is not None:
+            for field in set(attrs) - sent - {"documents_status"}:
+                del attrs[field]
+
         school_id = _current_school_id(self.context, self.instance)
-        if school_id:
+        names_a_family = sent is None or sent & {"full_name", "phone", "school_class", "no_of_child"}
+        if school_id and names_a_family:
             class_value = incoming_or_instance("school_class", None)
             class_id = getattr(class_value, "id", None)
             if class_id is None and isinstance(class_value, (int, str)):
@@ -1677,8 +1724,10 @@ class CertificateTemplateSerializer(serializers.ModelSerializer):
 from .models import (  # noqa: E402 – placed here to avoid circular import concerns
     AIMessageTemplate,
     BulkJob,
+    CONTACT_CHANNEL_CHOICES,
     ConsentLog,
     ContactLog,
+    INQUIRY_STATUS_CHOICES,
     PipelineStage,
 )
 
@@ -1748,6 +1797,42 @@ class BulkJobSerializer(serializers.ModelSerializer):
         if not obj.total:
             return 0
         return round((obj.processed / obj.total) * 100, 1)
+
+    def validate(self, attrs):
+        lead_ids, payload = attrs.get("lead_ids"), attrs.get("payload") or {}
+        if not isinstance(lead_ids, list) or not lead_ids or not all(type(i) is int for i in lead_ids):
+            raise serializers.ValidationError({"lead_ids": "Select at least one enquiry."})
+        if not isinstance(payload, dict):
+            raise serializers.ValidationError({"payload": "Invalid details."})
+        if attrs["action"] == "update_status" and payload.get("status") not in dict(INQUIRY_STATUS_CHOICES):
+            raise serializers.ValidationError({"payload": "Choose a stage."})
+        if attrs["action"] == "assign" and not str(payload.get("assigned") or "").strip():
+            raise serializers.ValidationError({"payload": "Enter the counsellor's name."})
+        return attrs
+
+
+class LogContactSerializer(serializers.Serializer):
+    """One entry from "Log Contact Update" or "Add Note"."""
+
+    outcome = serializers.CharField(required=False, allow_blank=True, default="")
+    channel = serializers.ChoiceField(choices=CONTACT_CHANNEL_CHOICES, required=False, allow_blank=True, default="")
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=1000)
+    next_follow_up_date = serializers.DateField(required=False, allow_null=True, default=None)
+
+    def validate(self, attrs):
+        from .services import CONTACT_OUTCOMES
+
+        attrs["note"] = _sanitize_text(attrs["note"])
+        if attrs["outcome"] and attrs["outcome"] not in CONTACT_OUTCOMES:
+            raise serializers.ValidationError({"outcome": "Please select an outcome."})
+        if not attrs["outcome"] and not attrs["note"]:
+            raise serializers.ValidationError({"note": "Please write a note."})
+        if attrs["note"] and not _is_meaningful_text(attrs["note"]):
+            raise serializers.ValidationError({"note": "Please enter a meaningful note."})
+        next_date = attrs["next_follow_up_date"]
+        if next_date and next_date < timezone.localdate():
+            raise serializers.ValidationError({"next_follow_up_date": "Next follow-up date cannot be in the past."})
+        return attrs
 
 
 class AIMessageTemplateSerializer(serializers.ModelSerializer):

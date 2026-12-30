@@ -33,14 +33,11 @@ export default function AIMessageComposer({ lead, channel = "whatsapp", onClose,
     setLoading(true);
     setError("");
     try {
-      const res = await apiRequestWithRefresh("/api/v1/admissions/ai/generate/", {
+      const { data } = await apiRequestWithRefresh<{ data: AIVariants }>("/api/v1/admissions/ai/generate/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lead_id: lead.id }),
-      }) as Response;
-      if (!res.ok) throw new Error("Failed to generate variants");
-      const json = await res.json();
-      const data: AIVariants = json.data ?? json;
+      });
       setVariants(data);
       setEditedA(data.variant_a);
       setEditedB(data.variant_b);
@@ -69,12 +66,13 @@ export default function AIMessageComposer({ lead, channel = "whatsapp", onClose,
         channel === "email"
           ? { subject: emailSubject, body: text }
           : { text };
-      const res = await apiRequestWithRefresh(urlMap[channel], {
+      const post = (url: string, data: Record<string, unknown>) => apiRequestWithRefresh(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }) as Response;
-      if (!res.ok) throw new Error("Send failed");
+        body: JSON.stringify(data),
+      });
+      await post("/api/v1/admissions/consent/", { inquiry: lead.id, channel, consent: "opt_in" });
+      await post(urlMap[channel], body);
       onSent?.();
       onClose();
     } catch (e: unknown) {

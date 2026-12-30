@@ -33,8 +33,9 @@ def process_bulk_job(self, job_id: int) -> dict:
     Idempotent: skips leads that already have a ContactLog for this job.
     Retries up to 3× with exponential backoff on transient errors.
     """
-    from apps.admissions.models import AdmissionInquiry, BulkJob, ContactLog
+    from apps.admissions.models import AdmissionInquiry, BulkJob
     from apps.admissions.providers import get_sms_adapter
+    from apps.admissions.services import record_contact, set_stage
 
     try:
         job = BulkJob.objects.select_related("school", "created_by").get(pk=job_id)
@@ -76,34 +77,26 @@ def process_bulk_job(self, job_id: int) -> dict:
                     body=job.payload.get("text", ""),
                     template_id=job.payload.get("template_id"),
                 )
-                ContactLog.objects.create(
-                    inquiry=inquiry,
-                    channel="whatsapp",
+                record_contact(
+                    inquiry, "whatsapp", job.created_by,
                     direction="outbound",
                     status="delivered",
                     provider_message_id=result.get("message_id", ""),
                     body=job.payload.get("text", ""),
                     template_id=job.payload.get("template_id"),
-                    performed_by=job.created_by,
                 )
-                inquiry.last_contacted_at = timezone.now()
-                inquiry.save(update_fields=["last_contacted_at"])
 
             elif job.action == "send_sms":
                 from apps.communication.sms import send_sms
                 outcome, _, error = send_sms(inquiry.phone, job.payload.get("text", ""), school=job.school)
                 if outcome != "sent":
                     raise ValueError(f"SMS not sent. {error}")
-                ContactLog.objects.create(
-                    inquiry=inquiry,
-                    channel="sms",
+                record_contact(
+                    inquiry, "sms", job.created_by,
                     direction="outbound",
                     status="sent",
                     body=job.payload.get("text", ""),
-                    performed_by=job.created_by,
                 )
-                inquiry.last_contacted_at = timezone.now()
-                inquiry.save(update_fields=["last_contacted_at"])
 
             elif job.action == "send_email":
                 from apps.communication.school_mail import mail_address
@@ -111,23 +104,20 @@ def process_bulk_job(self, job_id: int) -> dict:
                     raise ValueError("This enquiry has no email address.")
                 mail_address(job.school, inquiry.email, job.payload.get("subject") or "Message from the school",
                              job.payload.get("body", ""), event="admission_enquiry", created_by=job.created_by)
-                ContactLog.objects.create(
-                    inquiry=inquiry,
-                    channel="email",
+                record_contact(
+                    inquiry, "email", job.created_by,
                     direction="outbound",
                     status="sent",
                     subject=job.payload.get("subject", ""),
                     body=job.payload.get("body", ""),
-                    performed_by=job.created_by,
                 )
 
             elif job.action == "assign":
-                inquiry.assigned = job.payload.get("assigned", inquiry.assigned)
-                inquiry.save(update_fields=["assigned"])
+                inquiry.assigned = str(job.payload["assigned"]).strip()
+                inquiry.save(update_fields=["assigned", "updated_at"])
 
             elif job.action == "update_status":
-                inquiry.status = job.payload.get("status", inquiry.status)
-                inquiry.save(update_fields=["status"])
+                set_stage(inquiry, job.payload["status"], job.created_by)
 
             elif job.action == "update_stage":
                 from apps.admissions.models import PipelineStage
@@ -136,7 +126,7 @@ def process_bulk_job(self, job_id: int) -> dict:
                     try:
                         stage = PipelineStage.objects.get(pk=stage_id, school=job.school)
                         inquiry.pipeline_stage = stage
-                        inquiry.save(update_fields=["pipeline_stage"])
+                        inquiry.save(update_fields=["pipeline_stage", "updated_at"])
                     except PipelineStage.DoesNotExist:
                         raise ValueError(f"PipelineStage {stage_id} not found")
 
