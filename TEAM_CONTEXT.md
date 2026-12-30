@@ -25,6 +25,8 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - The assistant opens pages, finds students, and answers from the school's own data. It is ordinary code: no AI key, no outside service.
 
 **Office**
+- Enquiries: every contact, document and stage is saved, a Waitlisted stage, correct Analytics, and one step from enquiry to student.
+- Staff and student profiles open in a wide side panel over the list.
 - Admission: a fillable form that parents complete on a phone and the office uploads and checks, document checklist, QR scanning in any browser.
 - Parent login is made only when enrolment is finished; brothers and sisters share one parent. `merge_parents` joins parents entered twice.
 - Leaving School walks through fees, library, papers and access. Bulk import and export with Excel and CSV samples. Setup guide for a new school.
@@ -53,6 +55,7 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 | App | Migration |
 |---|---|
 | access_control | 0024_seed_sick_bay, 0025_private_details |
+| admissions | 0020_admission_waitlist_documents_visit |
 | admissions | 0020_admission_waitlist_documents_visit |
 | core | 0030_calendar_events |
 | exams | 0015_report_card_comments |
