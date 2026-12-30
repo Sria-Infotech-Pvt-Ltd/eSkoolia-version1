@@ -100,7 +100,7 @@ export function Greeting() {
             <>
               {' · '}
               <span className="text-gray-800 font-medium">
-                {attentionCount} {attentionCount === 1 ? 'item' : 'items'} need your attention
+                {attentionCount} {attentionCount === 1 ? 'item needs' : 'items need'} your attention
               </span>
             </>
           )}

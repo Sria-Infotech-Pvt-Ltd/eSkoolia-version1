@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 
 from apps.access_control.permission_classes import CodeByMethod, user_may
-from apps.fees.services import SCHOOL_TZ, paid_between
+from apps.fees.services import SCHOOL_TZ, overdue_fees, paid_between
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -118,7 +118,6 @@ class AttentionCountView(APIView):
         today = timezone.now().astimezone(SCHOOL_TZ).date()
 
         from apps.admissions.models import AdmissionInquiry
-        from apps.fees.models import FeeAssignment
         from apps.teacher_portal.utils import count_waiting
 
         count = 0
@@ -134,8 +133,7 @@ class AttentionCountView(APIView):
             count += homework.count()
 
         if user_may(request, ("fees.fees_collection.view", "fees.fees_due.view")):
-            overdue = FeeAssignment.objects.filter(academic_year__school=school, due_date__lt=today).prefetch_related("payments")
-            count += len({a.student_id for a in overdue if a.status != "paid"})
+            count += overdue_fees(school.pk, today).order_by().values("student_id").distinct().count()
 
         return Response({"count": count})
 
