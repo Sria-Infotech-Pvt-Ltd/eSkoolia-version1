@@ -1,4 +1,6 @@
 'use client';
+import { ErpTitle } from "@/components/common/ErpPage";
+import { ErpSwitch } from "@/components/common/ErpSwitch";
 
 import { useEffect, useMemo, useState } from 'react';
 import { chatRequest } from '@/lib/chatApi';
@@ -578,21 +580,11 @@ export default function CommunicationPage() {
   };
 
   return (
-    <div className={styles.page}>
-      <div className={styles.hero}>
-        <div>
-          <div className={styles.kicker}>Utilities</div>
-          <h1 className={styles.title}>Communication</h1>
-          <p className={styles.subtitle}>Notice board publishing, email targeting, and communication logs aligned to the PHP module.</p>
-        </div>
-      </div>
-
-      <div className={styles.tabs}>
-        <button className={`${styles.tab} ${activeTab === 'notices' ? styles.active : ''}`} onClick={() => setActiveTab('notices')}>Notice Board</button>
-        <button className={`${styles.tab} ${activeTab === 'send' ? styles.active : ''}`} onClick={() => setActiveTab('send')}>Send Email</button>
-        <button className={`${styles.tab} ${activeTab === 'logs' ? styles.active : ''}`} onClick={() => setActiveTab('logs')}>Email Logs</button>
-        <button className={`${styles.tab} ${activeTab === 'holidays' ? styles.active : ''}`} onClick={() => setActiveTab('holidays')}>Calendar Holiday</button>
-      </div>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="School Communication" sub="Notices, emails and the log of what was sent"
+        tabs={<ErpSwitch label="Communication" value={activeTab} onChange={setActiveTab} options={[
+          { id: 'notices', label: 'Notice Board' }, { id: 'send', label: 'Send Email' }, { id: 'logs', label: 'Email Logs' }, { id: 'holidays', label: 'Calendar Holiday' },
+        ]} />} />
 
       {error ? <div className={styles.alertError}>{error}</div> : null}
       {success ? <div className={styles.alertSuccess}>{success}</div> : null}
@@ -604,7 +596,7 @@ export default function CommunicationPage() {
             <div className={styles.cardHead}>
               <div>
                 <div className={styles.cardTitle}>{noticeForm.id ? 'Edit Notice' : 'Add Notice'}</div>
-                <p className={styles.cardMeta}>Matches the PHP notice board form and role targeting.</p>
+                <p className={styles.cardMeta}>Write a notice and choose who can see it.</p>
               </div>
               {noticeForm.id ? (
                 <button className={styles.secondaryButton} onClick={() => setNoticeForm(emptyNoticeForm())}>Cancel Edit</button>
@@ -662,7 +654,7 @@ export default function CommunicationPage() {
             <div className={styles.cardHead}>
               <div>
                 <div className={styles.cardTitle}>All Notices</div>
-                <p className={styles.cardMeta}>Equivalent to the PHP notice list screen.</p>
+                <p className={styles.cardMeta}>Every notice on the board.</p>
               </div>
             </div>
 
@@ -703,7 +695,7 @@ export default function CommunicationPage() {
             <div className={styles.cardHead}>
               <div>
                 <div className={styles.cardTitle}>Send Email</div>
-                <p className={styles.cardMeta}>Mirrors the PHP send-email screen, without the SMS branch.</p>
+                <p className={styles.cardMeta}>Write an email and choose who gets it.</p>
               </div>
             </div>
 
@@ -851,7 +843,7 @@ export default function CommunicationPage() {
             <div className={styles.cardHead}>
               <div>
                 <div className={styles.cardTitle}>Email Logs</div>
-                <p className={styles.cardMeta}>Matches the PHP email / SMS log screen, with SMS excluded.</p>
+                <p className={styles.cardMeta}>Every email sent from here.</p>
               </div>
             </div>
 

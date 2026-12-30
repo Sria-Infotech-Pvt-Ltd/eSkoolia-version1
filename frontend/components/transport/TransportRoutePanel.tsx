@@ -320,12 +320,12 @@ export function TransportRoutePanel() {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+    <div className="erp-frame erp-frame--solo space-y-4">
+      <div>
+        <div className="erp-head">
           <div>
-            <h1 className="text-xl font-semibold text-slate-900">Route Builder</h1>
-            <p className="text-sm text-slate-500">Define pickup stops with map coordinates and ordered route flow.</p>
+            <h1 className="erp-title">Route <em>Builder</em></h1>
+            <p className="erp-sub">Define pickup stops with map coordinates and ordered route flow.</p>
           </div>
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-slate-600">Route</label>

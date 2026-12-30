@@ -14,7 +14,7 @@ export function SectionHeader({ title, hint, actions }: { title: string; hint?: 
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", margin: "0 0 12px" }}>
       <div>
-        <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, fontWeight: 600, color: "var(--ink-1)" }}>{title}</h2>
+        <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>{title}</h2>
         {hint ? <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--ink-3)" }}>{hint}</p> : null}
       </div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>{actions}</div>

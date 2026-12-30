@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -187,17 +188,9 @@ export function DueFeesLoginPermissionPanel() {
   };
 
   return (
-    <section style={{ padding: "24px 28px", background: "var(--bg-0)", minHeight: "100vh" }}>
+    <section className="erp-frame erp-frame--solo">
       {/* Page Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, color: "var(--ink-1)", lineHeight: 1.2 }}>
-          Due Fees Login{" "}
-          <em style={{ fontStyle: "italic", fontWeight: 300, color: "var(--pu)" }}>Permission</em>
-        </h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
-          Block or allow login access for students and parents with outstanding fee dues
-        </p>
-      </div>
+      <ErpTitle title="Due Fees Login" accent="Permission" sub="Block or allow login access for students and parents with outstanding fee dues" />
 
       {/* Feedback */}
       {error && (

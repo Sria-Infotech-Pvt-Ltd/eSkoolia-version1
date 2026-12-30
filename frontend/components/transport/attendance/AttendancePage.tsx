@@ -213,19 +213,19 @@ export function AttendancePage() {
 
   return (
     <TransportPage>
-      <ContextBar icon={ClipboardCheck} note={note} selects={[
-        { label: "Shift", value: shift, onChange: (v) => changeContext(v as AttendanceShift, date),
-          options: [{ value: "morning", label: "Morning pickup" }, { value: "afternoon", label: "Afternoon drop" }] },
-        { label: "Date", value: date, onChange: (v) => changeContext(shift, v),
-          options: REGISTER_DATES.map((d) => ({ value: d.iso, label: d.label })) },
-      ]} />
-
       <PageHero eyebrow="Transport · Daily" title="Transport" accent="attendance"
         sub="The boarding register for every bus. GPS stop arrivals fill it automatically; attendants correct it here and guardians of absent children can be notified in one step."
         actions={<>
           <HeroSecondary onClick={exportRegister}>Export CSV</HeroSecondary>
           <HeroPrimary icon={false} onClick={() => setNotifyOpen(true)}>Notify absent parents</HeroPrimary>
         </>} />
+
+      <ContextBar icon={ClipboardCheck} note={note} selects={[
+        { label: "Shift", value: shift, onChange: (v) => changeContext(v as AttendanceShift, date),
+          options: [{ value: "morning", label: "Morning pickup" }, { value: "afternoon", label: "Afternoon drop" }] },
+        { label: "Date", value: date, onChange: (v) => changeContext(shift, v),
+          options: REGISTER_DATES.map((d) => ({ value: d.iso, label: d.label })) },
+      ]} />
 
       <KpiGrid>
         <AttendanceKpi loading={loading} code="BD" label="Boarded" value={boarded} trend={`of ${plural(lines.length, "allocated student")}`} trendColor={T.dotOk} />

@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { toLocalISODate } from "@/lib/local-date";
 import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -167,10 +169,8 @@ function textAreaStyle(hasError = false) {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 12px",
     cursor: "pointer",
@@ -1036,25 +1036,10 @@ export function AdmissionsPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       <ToastContainer position="top-right" newestOnTop />
 
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <h1 style={{ margin: 0, fontSize: 24 }}>Admission Query</h1>
-            <nav aria-label="Breadcrumb">
-              <ol style={{ display: "flex", gap: 8, color: "#555", fontSize: 13, listStyle: "none", margin: 0, padding: 0 }}>
-                <li><a href="/dashboard">Dashboard</a></li>
-                <li>/</li>
-                <li><a href="/administration">Admin Section</a></li>
-                <li>/</li>
-                <li aria-current="page">Admission Query</li>
-              </ol>
-            </nav>
-          </div>
-        </div>
-      </section>
+      <ErpTitle title="Admission Query" />
 
       <section className="admin-visitor-area up_admin_visitor">
         <div className="container-fluid p-0" style={{ display: "grid", gap: 12, maxWidth: "100%" }}>
@@ -1534,7 +1519,7 @@ export function AdmissionsPanel() {
           align-items: center;
           gap: 4px;
           margin-top: 4px;
-          background: linear-gradient(135deg, #1d4ed8, #3b82f6);
+          background: linear-gradient(135deg, #5B4FCF, #3b82f6);
           color: #fff;
           font-size: 9px;
           font-weight: 700;

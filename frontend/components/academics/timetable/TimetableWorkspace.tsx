@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -139,15 +140,11 @@ export default function TimetableWorkspace() {
   ];
 
   return (
-    <div className="min-h-screen" style={{ background: "var(--page)", padding: "20px 24px 60px" }}>
+    <div className="erp-frame erp-frame--solo">
       {/* Header */}
-      <div className="mb-5">
-        <div className="text-[11px] font-bold text-[#6F767E] tracking-[0.05em] uppercase mb-1">ACADEMICS</div>
-        <h1 className="m-0 text-[28px] font-extrabold text-[#15172A]">Timetable</h1>
-        <p className="mt-1.5 text-[13px] text-[#5B5E72]">
+      <ErpTitle title="Academic Timetable" sub={<>
           Configure working hours, build each section&apos;s weekly grid, and review teacher schedules.
-        </p>
-      </div>
+        </>} />
 
       {/* Tab bar */}
       <div className="inline-flex gap-1 bg-[#F5F5FB] rounded-xl p-1 mb-5">

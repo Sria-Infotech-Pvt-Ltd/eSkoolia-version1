@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { useState, useEffect } from "react";
 import { toast } from "react-toastify";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -464,7 +465,7 @@ function CampaignEditModal({ campaign, isOpen, onClose, onSave }: { campaign: Ca
         <div className="flex gap-3 mt-6">
           <button type="button" onClick={onClose} className="flex-1 border border-gray-200 rounded-lg py-2 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
           <button type="button" onClick={() => { onSave(name.trim() || campaign.name); onClose(); }}
-            className="flex-1 bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold hover:bg-blue-700">Save Changes</button>
+            className="flex-1 bg-[var(--erp-primary)] text-white rounded-lg py-2 text-sm font-semibold hover:bg-[var(--erp-primary-hover)]">Save Changes</button>
         </div>
       </div>
     </div>
@@ -522,7 +523,7 @@ function TemplatePreviewModal({ template, onClose }: { template: Template; onClo
             className={`flex-1 border rounded-lg py-2 text-sm font-medium transition-colors ${copied ? 'border-green-300 bg-green-50 text-green-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
             {copied ? '✓ Copied!' : '📋 Copy Text'}
           </button>
-          <button onClick={onClose} className="flex-1 bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold hover:bg-blue-700">Close</button>
+          <button onClick={onClose} className="flex-1 bg-[var(--erp-primary)] text-white rounded-lg py-2 text-sm font-semibold hover:bg-[var(--erp-primary-hover)]">Close</button>
         </div>
       </div>
     </div>
@@ -587,21 +588,16 @@ export function AdmissionsMarketing() {
   };
 
   return (
-    <div style={{ padding: "24px 16px", maxWidth: 1280, margin: "0 auto" }}>
+    <div className="erp-frame erp-frame--solo">
       {/* ── Header ── */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24, flexWrap: "wrap", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 38, height: 38, borderRadius: 10, background: "#fdf2f8", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Send size={20} color="#a21caf" strokeWidth={1.8} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: 18, fontWeight: 700, color: "var(--ink-1, #111)", margin: 0 }}>Admissions Marketing</h1>
-            <p style={{ fontSize: 12, color: "var(--ink-2, #6b7280)", margin: 0 }}>Campaigns and templates</p>
-          </div>
+      <div className="erp-head">
+        <div className="erp-head__text">
+          <h1 className="erp-title">Admissions <em>Marketing</em></h1>
+          <p className="erp-sub">Campaigns and templates</p>
         </div>
         <button
           onClick={() => setShowNewCampaign(true)}
-          style={{ display: "flex", alignItems: "center", gap: 6, height: 36, padding: "0 16px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+          className="erp-btn erp-btn--primary"
         >
           <Plus size={15} /> New Campaign
         </button>
@@ -628,7 +624,7 @@ export function AdmissionsMarketing() {
             <p style={{ color: "#9ca3af", fontSize: 13 }}>Create your first campaign to start reaching parents at scale.</p>
             <button
               onClick={() => setShowNewCampaign(true)}
-              style={{ marginTop: 16, display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 20px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}
+              style={{ ...erpButtonColors("#1d4ed8"), marginTop: 16, display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 20px", borderRadius: 8, fontSize: 13, cursor: "pointer" }}
             >
               <Plus size={14} /> Create Campaign
             </button>
@@ -676,7 +672,7 @@ export function AdmissionsMarketing() {
                       <button type="button" onClick={() => handleEditCampaign(campaign)} className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm hover:bg-gray-50 text-gray-700">Edit</button>
                       
                       {campaign.status === 'draft' && (
-                        <button type="button" onClick={() => handleCampaignStatusAction(campaign.id, 'activate')} className="bg-blue-600 text-white rounded-lg px-3 py-1.5 text-sm hover:bg-blue-700">Activate</button>
+                        <button type="button" onClick={() => handleCampaignStatusAction(campaign.id, 'activate')} className="bg-[var(--erp-primary)] text-white rounded-lg px-3 py-1.5 text-sm hover:bg-[var(--erp-primary-hover)]">Activate</button>
                       )}
 
                       {campaign.status === 'active' && (
@@ -684,7 +680,7 @@ export function AdmissionsMarketing() {
                       )}
 
                       {campaign.status === 'sent' && (
-                        <button type="button" onClick={() => setReportCampaign(campaign)} className="bg-blue-600 text-white rounded-lg px-3 py-1.5 text-sm hover:bg-blue-700">View Report</button>
+                        <button type="button" onClick={() => setReportCampaign(campaign)} className="bg-[var(--erp-primary)] text-white rounded-lg px-3 py-1.5 text-sm hover:bg-[var(--erp-primary-hover)]">View Report</button>
                       )}
 
                       {campaign.status === 'scheduled' && (
@@ -832,7 +828,7 @@ export function AdmissionsMarketing() {
               <div className="flex justify-between"><span>Channel</span><span className="font-semibold">{reportCampaign.channel}</span></div>
               <div className="flex justify-between"><span>Audience</span><span className="font-semibold">{reportCampaign.audience}</span></div>
             </div>
-            <button onClick={() => setReportCampaign(null)} className="w-full mt-6 bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold hover:bg-blue-700">Close</button>
+            <button onClick={() => setReportCampaign(null)} className="w-full mt-6 bg-[var(--erp-primary)] text-white rounded-lg py-2 text-sm font-semibold hover:bg-[var(--erp-primary-hover)]">Close</button>
           </div>
         </div>
       )}
@@ -923,7 +919,7 @@ function NewCampaignForm({ onSave, onCancel }: { onSave: (c: Campaign) => void; 
               setSaving(false);
             }
           }}
-          style={{ padding: "8px 18px", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: saving ? "default" : "pointer", opacity: saving ? 0.7 : 1 }}
+          style={{ ...erpButtonColors("#1d4ed8"), padding: "8px 18px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: saving ? "default" : "pointer", opacity: saving ? 0.7 : 1 }}
         >
           {saving ? "Saving…" : form.scheduledFor ? "Schedule Campaign" : "Save Draft"}
         </button>

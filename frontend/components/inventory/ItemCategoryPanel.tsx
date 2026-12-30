@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { FormEvent, useEffect, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
@@ -46,10 +47,8 @@ function inputStyle(error = false) {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 12px",
     cursor: "pointer",
@@ -190,7 +189,7 @@ export function ItemCategoryPanel() {
   return (
     <section className="admin-visitor-area up_st_admin_visitor">
       <div style={{ marginBottom: 14 }}>
-        <h1 style={{ margin: 0, fontSize: 24 }}>Item Categories Management</h1>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Item Categories Management</h2>
       </div>
 
       {error && <div style={{ color: "var(--warning)", marginBottom: 10 }}>{error}</div>}

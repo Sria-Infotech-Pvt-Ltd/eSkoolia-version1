@@ -1,5 +1,6 @@
 'use client';
 
+import { LiveNumber } from "@/components/common/LiveNumber";
 import React from 'react';
 import type { KPIData } from '../types';
 
@@ -32,7 +33,7 @@ function KPICard({
   trendColor = '#16A34A',
 }: KPICardProps) {
   return (
-    <article className="min-w-0 rounded-2xl border border-[#E5E7EB] bg-white px-4 py-3">
+    <article className="erp-live min-w-0 rounded-2xl border border-[#E5E7EB] bg-white px-4 py-3">
       <div className="flex items-center justify-between">
         <span className="truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-[#64748B]">{label}</span>
         <span
@@ -43,7 +44,7 @@ function KPICard({
         </span>
       </div>
       <div className="mt-2 flex items-end justify-between">
-        <span className="text-[40px] font-bold leading-none text-[#111827]">{value}</span>
+        <span className="text-[40px] font-bold leading-none text-[#111827]"><LiveNumber value={value} /></span>
         {trend ? <span className="text-xs font-semibold" style={{ color: trendColor }}>{trend}</span> : null}
       </div>
       {sub ? <span className="mt-2 block text-xs text-[#64748B]">{sub}</span> : null}

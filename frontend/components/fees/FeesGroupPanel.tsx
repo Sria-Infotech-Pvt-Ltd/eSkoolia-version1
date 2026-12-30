@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { FormEvent, useEffect, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
@@ -44,10 +45,8 @@ function inputStyle(error = false) {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 12px",
     cursor: "pointer",

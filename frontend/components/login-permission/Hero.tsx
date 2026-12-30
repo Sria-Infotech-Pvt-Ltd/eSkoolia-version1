@@ -1,3 +1,4 @@
+import { ErpTitle } from "@/components/common/ErpPage";
 import type { PortalTab } from '@/lib/login-permission/types';
 
 const TAB_META: Record<PortalTab, { title: string; subtitle: string; badge: string; badgeColor: string }> = {
@@ -46,37 +47,7 @@ interface Props {
 export function Hero({ activeTab }: Props) {
   const meta = TAB_META[activeTab];
   return (
-    <div className="bg-white border-b border-[var(--bd,#dbe4f0)]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-4">
-        <p className="text-[10px] font-semibold tracking-[0.14em] text-[var(--ink-3,#64748b)] uppercase mb-2">
-          Roles &amp; Permissions&nbsp;&middot;&nbsp;Credential Manager
-        </p>
-
-        <div className="flex flex-wrap items-baseline gap-3 mb-1">
-          <h1 className="text-3xl sm:text-4xl font-bold leading-tight">
-            <span className="text-[var(--ink-1,#0f172a)]">Login </span>
-            <em
-              style={{
-                fontFamily: 'var(--font-instrument-serif,\'Instrument Serif\',Georgia,serif)',
-                color: 'var(--pu,#6D4AFF)',
-                fontWeight: 400,
-                fontSize: '2.4rem',
-              }}
-            >
-              Credentials
-            </em>
-          </h1>
-          <span
-            className={`text-[10px] font-bold px-2.5 py-1 rounded-full tracking-wide uppercase ${meta.badgeColor}`}
-          >
-            {meta.badge}
-          </span>
-        </div>
-
-        <p className="text-xs text-[var(--ink-3,#64748b)] max-w-lg leading-relaxed">
-          {meta.subtitle}
-        </p>
-      </div>
-    </div>
+    <ErpTitle title="Login" accent="Credentials" sub={meta.subtitle}
+      actions={<span className={`text-[10px] font-bold px-2.5 py-1 rounded-full tracking-wide uppercase ${meta.badgeColor}`}>{meta.badge}</span>} />
   );
 }

@@ -77,8 +77,8 @@ export function StudentTransportReportPanel() {
   });
 
   return (
-    <div style={{ display: "grid", gap: "24px" }}>
-      <h1 style={{ margin: 0, fontSize: "28px", fontWeight: "bold" }}>Student Transport Report</h1>
+    <div className="erp-frame erp-frame--solo" style={{ display: "grid", gap: 16 }}>
+      <div className="erp-head" style={{ marginBottom: 0 }}><h1 className="erp-title">Student Transport <em>Report</em></h1></div>
 
       <Card>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "16px" }}>

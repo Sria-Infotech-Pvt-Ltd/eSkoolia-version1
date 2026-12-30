@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useMemo, useState } from "react";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
@@ -142,11 +144,9 @@ function fieldStyle() {
 
 function buttonStyle(color = "#16a34a") {
   return {
+    ...erpButtonColors(color),
     minWidth: 140,
     height: 40,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 14px",
     cursor: "pointer",
@@ -436,21 +436,8 @@ export function StudentExportPanel() {
   };
 
   return (
-    <div className={`${studentThemeClassName} legacy-panel`}>
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="student-page-header">
-            <h1 className="student-page-title">Student Export</h1>
-            <div className="student-page-crumbs">
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Student Information</span>
-              <span>/</span>
-              <span>Student Export</span>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className={`${studentThemeClassName} legacy-panel erp-frame erp-frame--solo`}>
+      <ErpTitle title="Student Export" sub="Download the student list with the columns and filters you choose" />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">

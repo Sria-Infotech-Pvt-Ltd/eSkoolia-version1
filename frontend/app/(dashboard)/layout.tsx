@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { usePathname } from "next/navigation";
+import { MotionConfig } from "framer-motion";
 import AuthGate from "@/components/layout/AuthGate";
 
 /* ─── Top nav (default) ─── */
@@ -79,7 +80,7 @@ function LegacyShell({ children }: { children: React.ReactNode }) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthGate>
-      <NewNavShell>{children}</NewNavShell>
+      <MotionConfig reducedMotion="user"><NewNavShell>{children}</NewNavShell></MotionConfig>
     </AuthGate>
   );
 }

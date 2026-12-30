@@ -1,4 +1,6 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
+import { ErpSwitch } from "@/components/common/ErpSwitch";
 
 import { useEffect, useState } from "react";
 import { useAdminTabScrollReset } from "@/components/administration/useAdminTabScrollReset";
@@ -26,50 +28,11 @@ export default function CommunicationHubPage() {
   }, []);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="Communication Hub" sub="Visitors, complaints and phone calls at the front desk"
+        tabs={<ErpSwitch label="Communication Hub" options={TABS} value={active} onChange={setActive} />} />
 
-      {/* Primary tab bar — matches ModuleSubNav style */}
-      <div style={{
-        display: "flex",
-        alignItems: "flex-end",
-        borderBottom: "2px solid var(--bd)",
-        background: "#fff",
-        padding: "0 24px",
-        gap: 0,
-      }}>
-        {TABS.map((tab) => {
-          const isActive = active === tab.id;
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActive(tab.id)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "10px 18px",
-                fontSize: 13,
-                fontWeight: isActive ? 600 : 400,
-                color: isActive ? "var(--pu)" : "var(--ink-2)",
-                background: "transparent",
-                border: "none",
-                borderBottom: isActive ? "2px solid var(--pu)" : "2px solid transparent",
-                marginBottom: -2,
-                cursor: "pointer",
-                transition: "color 0.12s",
-                whiteSpace: "nowrap",
-              }}
-            >
-              <Icon size={13} strokeWidth={1.8} />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Panel content */}
-      <div ref={contentRef} style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }}>
+      <div ref={contentRef}>
         {active === "visitors"   && <VisitorBookPanel />}
         {active === "complaints" && <ComplaintPanel />}
         {active === "calls"      && <PhoneCallLogPanel />}

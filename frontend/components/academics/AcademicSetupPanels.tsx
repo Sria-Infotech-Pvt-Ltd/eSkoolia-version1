@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -494,10 +496,8 @@ export function AssignClassTeacherPanel() {
   };
 
   return (
-    <section>
-      <div style={{ marginBottom: 14 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>Assign Class Teacher</h1>
-      </div>
+    <section className="erp-frame erp-frame--solo">
+      <ErpTitle title="Assign Class Teacher" />
 
       <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)", padding: 12, marginBottom: 12 }}>
         <h3 style={{ margin: "0 0 10px", fontSize: 16 }}>Select Criteria</h3>
@@ -516,8 +516,8 @@ export function AssignClassTeacherPanel() {
               {filterSections.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </div>
-          <button type="button" onClick={() => void load()} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Search</button>
-          <button type="button" onClick={() => { setFilterClassId(""); setFilterSectionId(""); void load(); }} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Reset</button>
+          <button type="button" onClick={() => void load()} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Search</button>
+          <button type="button" onClick={() => { setFilterClassId(""); setFilterSectionId(""); void load(); }} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Reset</button>
         </div>
       </div>
 
@@ -556,9 +556,9 @@ export function AssignClassTeacherPanel() {
           <span style={{ display: "block", minHeight: 16, fontSize: 12, color: "#dc2626" }}>{fieldErrors.teacher || ""}</span>
         </div>
         <div style={{ alignSelf: "start", marginTop: 22 }}>
-          <button type="submit" disabled={saving} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>{saving ? "Saving..." : isEditMode ? "Update" : "Assign"}</button>
+          <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>{saving ? "Saving..." : isEditMode ? "Update" : "Assign"}</button>
         </div>
-        {isEditMode ? <div style={{ alignSelf: "start", marginTop: 22 }}><button type="button" onClick={() => resetForm()} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Cancel</button></div> : <span />}
+        {isEditMode ? <div style={{ alignSelf: "start", marginTop: 22 }}><button type="button" onClick={() => resetForm()} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Cancel</button></div> : <span />}
       </form>
 
       {message && (
@@ -626,8 +626,8 @@ export function AssignClassTeacherPanel() {
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{nameById(data.teachers, teacherValue, teacherDisplayName)}</td>
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
                     <button type="button" onClick={() => setViewingRow(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#6366f1", color: "#fff", cursor: "pointer", fontSize: 12 }}>View</button>
-                    <button type="button" onClick={() => edit(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#0284c7", color: "#fff", cursor: "pointer", fontSize: 12 }}>Edit</button>
-                    <button type="button" onClick={() => setDeleteCandidate(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: 12 }}>Delete</button>
+                    <button type="button" onClick={() => edit(row)} style={{ ...erpButtonColors("#0284c7"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+                    <button type="button" onClick={() => setDeleteCandidate(row)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
                   </td>
                 </tr>
               );
@@ -646,11 +646,11 @@ export function AssignClassTeacherPanel() {
               </select>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" onClick={() => setPage(1)} disabled={page <= 1} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>First</button>
-              <button type="button" onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>Previous</button>
+              <button type="button" onClick={() => setPage(1)} disabled={page <= 1} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>First</button>
+              <button type="button" onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>Previous</button>
               <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Page {page} of {totalPages}</span>
-              <button type="button" onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page >= totalPages} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Next</button>
-              <button type="button" onClick={() => setPage(totalPages)} disabled={page >= totalPages} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Last</button>
+              <button type="button" onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page >= totalPages} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Next</button>
+              <button type="button" onClick={() => setPage(totalPages)} disabled={page >= totalPages} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Last</button>
             </div>
           </div>
         ) : null}
@@ -707,7 +707,7 @@ export function AssignClassTeacherPanel() {
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 20, justifyContent: "flex-end" }}>
-              <button type="button" onClick={() => setViewingRow(null)} style={{ height: 36, padding: "0 16px", border: "none", borderRadius: 6, background: "#6b7280", color: "#fff", cursor: "pointer", fontSize: 13 }}>Close</button>
+              <button type="button" onClick={() => setViewingRow(null)} style={{ ...erpButtonColors("#6b7280"), height: 36, padding: "0 16px", borderRadius: 6, cursor: "pointer", fontSize: 13 }}>Close</button>
             </div>
           </div>
         </div>
@@ -730,7 +730,7 @@ export function AssignClassTeacherPanel() {
               </div>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setDeleteCandidate(null)} style={{ height: 36, padding: "0 14px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button>
+              <button type="button" onClick={() => setDeleteCandidate(null)} style={{ ...erpButtonColors("#64748b"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button>
               <button
                 type="button"
                 onClick={() => {
@@ -738,7 +738,7 @@ export function AssignClassTeacherPanel() {
                   setDeleteCandidate(null);
                   if (target) void remove(target);
                 }}
-                style={{ height: 36, padding: "0 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}
+                style={{ ...erpButtonColors("#dc2626"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}
               >
                 Delete
               </button>
@@ -1037,10 +1037,8 @@ export function AssignSubjectPanel() {
   };
 
   return (
-    <section>
-      <div style={{ marginBottom: 14 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>Assign Subject</h1>
-      </div>
+    <section className="erp-frame erp-frame--solo">
+      <ErpTitle title="Assign Subject" />
 
       <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)", padding: 12, marginBottom: 12 }}>
         <h3 style={{ margin: "0 0 10px", fontSize: 16 }}>Select Criteria</h3>
@@ -1059,8 +1057,8 @@ export function AssignSubjectPanel() {
               {filterSections.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </div>
-          <button type="button" onClick={() => void searchWithFilters()} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Search</button>
-          <button type="button" onClick={() => { setFilterClassId(""); setFilterSectionId(""); void load(); }} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Reset</button>
+          <button type="button" onClick={() => void searchWithFilters()} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Search</button>
+          <button type="button" onClick={() => { setFilterClassId(""); setFilterSectionId(""); void load(); }} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Reset</button>
         </div>
       </div>
 
@@ -1107,9 +1105,9 @@ export function AssignSubjectPanel() {
           <span style={{ display: "block", minHeight: 16, fontSize: 12, color: "#dc2626" }}>{fieldErrors.teacher_id || ""}</span>
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 22, fontSize: 13 }}><input type="checkbox" checked={isOptional} onChange={(e) => setIsOptional(e.target.checked)} /> Optional</label>
-        <button type="submit" disabled={saving} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer", alignSelf: "start", marginTop: 22 }}>{saving ? "Saving..." : isEditMode ? "Update" : "Assign"}</button>
-        <button type="button" onClick={() => { resetForm(); setYearId(initialYearId(data.years)); }} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer", alignSelf: "start", marginTop: 22 }}>Reset</button>
-        {isEditMode ? <button type="button" onClick={() => resetForm()} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer", alignSelf: "start", marginTop: 22 }}>Cancel</button> : <span />}
+        <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer", alignSelf: "start", marginTop: 22 }}>{saving ? "Saving..." : isEditMode ? "Update" : "Assign"}</button>
+        <button type="button" onClick={() => { resetForm(); setYearId(initialYearId(data.years)); }} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer", alignSelf: "start", marginTop: 22 }}>Reset</button>
+        {isEditMode ? <button type="button" onClick={() => resetForm()} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer", alignSelf: "start", marginTop: 22 }}>Cancel</button> : <span />}
       </form>
 
       {(lookupError || (error && !hasSubjectFieldError)) && <p style={{ color: "var(--warning)", margin: "8px 0" }}>{lookupError || error}</p>}
@@ -1144,8 +1142,8 @@ export function AssignSubjectPanel() {
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{row.is_optional ? "Yes" : "No"}</td>
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
                     <button type="button" onClick={() => setViewingRow(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#6366f1", color: "#fff", cursor: "pointer", fontSize: 12 }}>View</button>
-                    <button type="button" onClick={() => edit(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#0284c7", color: "#fff", cursor: "pointer", fontSize: 12 }}>Edit</button>
-                    <button type="button" onClick={() => void remove(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: 12 }}>Delete</button>
+                    <button type="button" onClick={() => edit(row)} style={{ ...erpButtonColors("#0284c7"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+                    <button type="button" onClick={() => void remove(row)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
                   </td>
                 </tr>
               );
@@ -1164,11 +1162,11 @@ export function AssignSubjectPanel() {
               </select>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" onClick={() => setPage(1)} disabled={page <= 1} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>First</button>
-              <button type="button" onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>Previous</button>
+              <button type="button" onClick={() => setPage(1)} disabled={page <= 1} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>First</button>
+              <button type="button" onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page <= 1 ? "not-allowed" : "pointer", opacity: page <= 1 ? 0.6 : 1 }}>Previous</button>
               <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Page {page} of {totalPages}</span>
-              <button type="button" onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page >= totalPages} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Next</button>
-              <button type="button" onClick={() => setPage(totalPages)} disabled={page >= totalPages} style={{ height: 34, padding: "0 12px", border: "1px solid #6b7280", background: "#6b7280", color: "#fff", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Last</button>
+              <button type="button" onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page >= totalPages} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Next</button>
+              <button type="button" onClick={() => setPage(totalPages)} disabled={page >= totalPages} style={{ ...erpButtonColors("#6b7280"), height: 34, padding: "0 12px", borderRadius: 8, cursor: page >= totalPages ? "not-allowed" : "pointer", opacity: page >= totalPages ? 0.6 : 1 }}>Last</button>
             </div>
           </div>
         )}
@@ -1209,7 +1207,7 @@ export function AssignSubjectPanel() {
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 20, justifyContent: "flex-end" }}>
-              <button type="button" onClick={() => setViewingRow(null)} style={{ height: 36, padding: "0 16px", border: "none", borderRadius: 6, background: "#6b7280", color: "#fff", cursor: "pointer", fontSize: 13 }}>Close</button>
+              <button type="button" onClick={() => setViewingRow(null)} style={{ ...erpButtonColors("#6b7280"), height: 36, padding: "0 16px", borderRadius: 6, cursor: "pointer", fontSize: 13 }}>Close</button>
             </div>
           </div>
         </div>
@@ -1396,10 +1394,8 @@ export function ClassRoomPanel() {
   };
 
   return (
-    <section>
-      <div style={{ marginBottom: 14 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>Class Room</h1>
-      </div>
+    <section className="erp-frame erp-frame--solo">
+      <ErpTitle title="Class Room" />
 
       <form onSubmit={submit} style={{ display: "grid", gridTemplateColumns: "1fr 160px auto auto", gap: 8, marginBottom: 12, alignItems: "end" }}>
         <div>
@@ -1413,9 +1409,9 @@ export function ClassRoomPanel() {
           <span style={{ display: "block", minHeight: 16, fontSize: 12, color: "#dc2626" }}>{capacityInlineError || ""}</span>
         </div>
         <div style={{ alignSelf: "start", marginTop: 22 }}>
-          <button type="submit" disabled={saving || isFormInvalid} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: saving || isFormInvalid ? "not-allowed" : "pointer", opacity: saving || isFormInvalid ? 0.6 : 1 }}>{saving ? "Saving..." : editingId ? "Update" : "Add"}</button>
+          <button type="submit" disabled={saving || isFormInvalid} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: saving || isFormInvalid ? "not-allowed" : "pointer", opacity: saving || isFormInvalid ? 0.6 : 1 }}>{saving ? "Saving..." : editingId ? "Update" : "Add"}</button>
         </div>
-        {editingId ? <div style={{ alignSelf: "start", marginTop: 22 }}><button type="button" onClick={() => resetForm()} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Cancel</button></div> : null}
+        {editingId ? <div style={{ alignSelf: "start", marginTop: 22 }}><button type="button" onClick={() => resetForm()} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Cancel</button></div> : null}
       </form>
 
       {error && !hasRoomFieldError && <p style={{ color: "var(--warning)", margin: "8px 0" }}>{error}</p>}
@@ -1438,8 +1434,8 @@ export function ClassRoomPanel() {
                 <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{row.room_no}</td>
                 <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{row.capacity ?? "-"}</td>
                 <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
-                  <button type="button" onClick={() => edit(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#0284c7", color: "#fff", cursor: "pointer", fontSize: 12 }}>Edit</button>
-                  <button type="button" onClick={() => void remove(row.id)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: 12 }}>Delete</button>
+                  <button type="button" onClick={() => edit(row)} style={{ ...erpButtonColors("#0284c7"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+                  <button type="button" onClick={() => void remove(row.id)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
                 </td>
               </tr>
             ))}
@@ -1668,10 +1664,8 @@ export function ClassRoutinePanel() {
   ];
 
   return (
-    <section>
-      <div style={{ marginBottom: 14 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>Class Routine</h1>
-      </div>
+    <section className="erp-frame erp-frame--solo">
+      <ErpTitle title="Class Routine" />
 
       <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)", padding: 12, marginBottom: 12 }}>
         <h3 style={{ margin: "0 0 10px", fontSize: 16 }}>Select Criteria</h3>
@@ -1690,8 +1684,8 @@ export function ClassRoutinePanel() {
               {filterSections.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </div>
-          <button type="button" onClick={() => void load()} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Search</button>
-          <button type="button" onClick={() => { setFilterClassId(""); setFilterSectionId(""); setActiveDayTab("monday"); void load({ classId: "", sectionId: "", day: "monday" }); }} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Reset</button>
+          <button type="button" onClick={() => void load()} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Search</button>
+          <button type="button" onClick={() => { setFilterClassId(""); setFilterSectionId(""); setActiveDayTab("monday"); void load({ classId: "", sectionId: "", day: "monday" }); }} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer" }}>Reset</button>
         </div>
       </div>
 
@@ -1777,8 +1771,8 @@ export function ClassRoutinePanel() {
           <input value={roomText} onChange={(e) => setRoomText(e.target.value)} placeholder="Override room label" style={{ marginTop: 4, width: "100%", height: 36, border: "1px solid var(--line)", borderRadius: 8, padding: "0 10px" }} />
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 6, paddingTop: 24, fontSize: 13 }}><input type="checkbox" checked={isBreak} onChange={(e) => { const checked = e.target.checked; setIsBreak(checked); if (checked) { setSubjectId(""); setTeacherId(""); setFieldErrors((prev) => ({ ...prev, subject_id: undefined, teacher_id: undefined })); } }} /> Break</label>
-        <button type="submit" disabled={saving || isRoutineFormInvalid} style={{ height: 36, background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: saving || isRoutineFormInvalid ? "not-allowed" : "pointer", marginTop: 24, opacity: saving || isRoutineFormInvalid ? 0.6 : 1 }}>{saving ? "Saving..." : editingId ? "Update" : "Save"}</button>
-        {editingId ? <button type="button" onClick={() => resetForm()} style={{ height: 36, background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, padding: "0 14px", cursor: "pointer", marginTop: 24 }}>Cancel</button> : null}
+        <button type="submit" disabled={saving || isRoutineFormInvalid} style={{ ...erpButtonColors("var(--primary)"),  height: 36, borderRadius: 8, padding: "0 14px", cursor: saving || isRoutineFormInvalid ? "not-allowed" : "pointer", marginTop: 24, opacity: saving || isRoutineFormInvalid ? 0.6 : 1 }}>{saving ? "Saving..." : editingId ? "Update" : "Save"}</button>
+        {editingId ? <button type="button" onClick={() => resetForm()} style={{ ...erpButtonColors("#6b7280"), height: 36, borderRadius: 8, padding: "0 14px", cursor: "pointer", marginTop: 24 }}>Cancel</button> : null}
       </form>
 
       {(lookupError || (error && !hasRoutineFieldError)) && <p style={{ color: "var(--warning)", margin: "8px 0" }}>{lookupError || error}</p>}
@@ -1838,8 +1832,8 @@ export function ClassRoutinePanel() {
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{nameById(data.teachers, teacherValue, teacherDisplayName)}</td>
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{roomLabel || "-"}</td>
                   <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
-                    <button type="button" onClick={() => edit(row)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#0284c7", color: "#fff", cursor: "pointer", fontSize: 12 }}>Edit</button>
-                    <button type="button" onClick={() => void remove(row.id)} style={{ height: 28, padding: "0 10px", border: "none", borderRadius: 6, background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: 12 }}>Delete</button>
+                    <button type="button" onClick={() => edit(row)} style={{ ...erpButtonColors("#0284c7"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+                    <button type="button" onClick={() => void remove(row.id)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
                   </td>
                 </tr>
               );

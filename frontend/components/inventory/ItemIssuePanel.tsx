@@ -216,7 +216,7 @@ export function ItemIssuePanel() {
   return (
     <div style={{ display: "grid", gap: "24px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ margin: 0, fontSize: "28px", fontWeight: "bold" }}>Item Issues</h1>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Item Issues</h2>
         <Button
           onClick={() => {
             setShowForm(!showForm);

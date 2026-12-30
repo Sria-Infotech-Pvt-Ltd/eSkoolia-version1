@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Examination › Results & Reports — "after marks are in" group: report-card
  * setup, then a single publish gate per class/section (readiness checklist +
@@ -306,41 +307,10 @@ export default function ResultsAndReportsPage() {
   const sectionName = criteria?.sections.find((s) => s.id === sectionId)?.section_name ?? "";
 
   return (
-    <div style={{ minHeight: "100%", background: T.page, padding: "12px 20px 40px" }}>
-      <div style={{ background: T.card, border: `1px solid ${T.cardBorder}`, borderRadius: 16, padding: 24 }}>
-        {/* Breadcrumb */}
-        <nav style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 12 }}>
-          <Link href="/dashboard" style={{ color: T.ink2, textDecoration: "none" }}>Dashboard</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <Link href="/exams/command-center" style={{ color: T.ink2, textDecoration: "none" }}>Examinations</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <span style={{ color: T.ink1, fontWeight: 600 }}>Results & Reports</span>
-        </nav>
-
-        <Link
-          href="/exams/command-center"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600,
-            color: T.ink1, textDecoration: "none", border: `1px solid ${T.borderStrong}`,
-            borderRadius: 8, padding: "6px 12px", background: "#fff", marginBottom: 16,
-          }}
-        >
-          <ArrowLeft size={13} /> Back to Command Center
-        </Link>
-
-        {/* Hero */}
-        <div style={{ marginBottom: 16 }}>
-          <Eyebrow>Results & Reports · {examTitle || "Loading…"}</Eyebrow>
-          <h1 style={{ margin: "6px 0 6px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 30 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: T.ink1 }}>One gate</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: "italic", fontWeight: 500, color: T.purple }}>
-              before results go live.
-            </span>
-          </h1>
-          <p style={{ fontSize: 13, color: T.ink2, lineHeight: 1.6, maxWidth: 640, margin: "0 0 14px" }}>
-            Marks entered, moderation cleared, principal signed off — then publish once.
-          </p>
-        </div>
+    <div className="erp-page">
+      <div className="erp-frame">
+        <ErpTitle title="Result Publish" sub={<>{examTitle || "Loading…"} · Marks entered, moderation cleared, principal signed off, then publish once.</>}
+          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
 
         <ExamContextBar
           icon={ClipboardList}

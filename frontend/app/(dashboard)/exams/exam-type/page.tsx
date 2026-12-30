@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Examination › Exam Configuration — "set once, rarely changes" group. Wired
  * to the real backend (apps/exams/views.py — ExamTypeViewSet extended with
@@ -262,42 +263,10 @@ export default function ExamConfigurationPage() {
   };
 
   return (
-    <div style={{ minHeight: "100%", background: T.page, padding: "12px 20px 40px" }}>
-      <div style={{ background: T.card, border: `1px solid ${T.cardBorder}`, borderRadius: 16, padding: 24 }}>
-        {/* Breadcrumb */}
-        <nav style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 12 }}>
-          <Link href="/dashboard" style={{ color: T.ink2, textDecoration: "none" }}>Dashboard</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <Link href="/exams/command-center" style={{ color: T.ink2, textDecoration: "none" }}>Examinations</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <span style={{ color: T.ink1, fontWeight: 600 }}>Exam Configuration</span>
-        </nav>
-
-        <Link
-          href="/exams/command-center"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600,
-            color: T.ink1, textDecoration: "none", border: `1px solid ${T.borderStrong}`,
-            borderRadius: 8, padding: "6px 12px", background: "#fff", marginBottom: 16,
-          }}
-        >
-          <ArrowLeft size={13} /> Back to Command Center
-        </Link>
-
-        {/* Hero */}
-        <div style={{ marginBottom: 20 }}>
-          <Eyebrow>Exam Configuration · Set once, rarely changes</Eyebrow>
-          <h1 style={{ margin: "6px 0 6px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 30 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: T.ink1 }}>Defined by</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: "italic", fontWeight: 500, color: T.purple }}>
-              your school, not by us.
-            </span>
-          </h1>
-          <p style={{ fontSize: 13, color: T.ink2, lineHeight: 1.6, maxWidth: 640, margin: 0 }}>
-            Name your own exam types, weight them however your report cards actually work, and build a
-            grading scale from a blank table. Change it here once and every future Exam Setup inherits it.
-          </p>
-        </div>
+    <div className="erp-page">
+      <div className="erp-frame">
+        <ErpTitle title="Exam Types" sub={<>Name your exam types, set their weight and build the grading scale. Every new exam uses them.</>}
+          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
 
         {saveError && (
           <div style={{ background: T.dangerSoft, color: T.danger, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 14 }}>{saveError}</div>

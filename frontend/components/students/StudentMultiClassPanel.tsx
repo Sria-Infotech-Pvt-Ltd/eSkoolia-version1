@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import s from "./StudentMultiClassPanel.module.css";
@@ -846,19 +847,7 @@ export function StudentMultiClassPanel() {
     <div className={s.root}>
       <div className={s.pageCard}>
       {/* Header */}
-      <div className={s.pageHeader}>
-        <div className={s.breadcrumb}>
-          <span>Dashboard</span>
-          <svg className={s.breadSep} viewBox="0 0 11 11" fill="none"><path d="M4 2.5L7.5 5.5L4 8.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>
-          <span>Student Information</span>
-          <svg className={s.breadSep} viewBox="0 0 11 11" fill="none"><path d="M4 2.5L7.5 5.5L4 8.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>
-          <span>Multi Subject Assignment</span>
-        </div>
-        <div className={s.titleRow}>
-          <div>
-            <h1 className={s.pageTitle} style={{ margin: 0, fontFamily: 'var(--font-playfair), Georgia, "Times New Roman", serif', fontSize: '32px', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.15, color: '#0f172a' }}>Multi Subject <em style={{ fontFamily: 'var(--font-playfair), Georgia, "Times New Roman", serif', fontStyle: 'italic', fontSize: '32px', fontWeight: 400, color: '#6c3ce1' }}>Assignment</em></h1>
-            <p className={s.pageSubtitle}>One-time setup per student &mdash; locked until a change is requested</p>
-          </div>
+      <ErpTitle title="Multi Subject Assignment" sub={<>One-time setup per student &mdash; locked until a change is requested</>} actions={
           <div className={s.kpiBlock}>
             {([
               {key:"enrolled" as const, label:"ENROLLED", color:"var(--ink)"},
@@ -875,7 +864,7 @@ export function StudentMultiClassPanel() {
               </div>
             ))}
           </div>
-        </div>
+      } />
         <div className={s.activityTicker}>
           {tickerRows.map(row=>(
             <div key={row.label} className={s.tickerRow}>
@@ -890,7 +879,6 @@ export function StudentMultiClassPanel() {
             </div>
           ))}
         </div>
-      </div>
 
       {/* Body */}
       <div className={s.pageBody}>

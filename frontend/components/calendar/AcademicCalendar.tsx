@@ -46,11 +46,11 @@ export function AcademicCalendar({ childId, childName }: { childId?: number; chi
   const on = (iso: string) => (items ?? []).filter((i) => i.date <= iso && iso <= i.end_date);
 
   return (
-    <div style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 18, boxShadow: "var(--sh-1)", padding: "24px 26px" }}>
-      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+    <div className="erp-frame erp-frame--solo">
+      <div className="erp-head">
         <div style={{ flex: 1, minWidth: 200 }}>
-          <h1 style={{ fontSize: 26, fontWeight: 700, color: "var(--ink-1)", margin: 0 }}>Academic Calendar</h1>
-          <p style={{ fontSize: 13, color: "var(--ink-2)", margin: "4px 0 0" }}>Holidays, school events and {childName ? `${childName}\u2019s exams` : "exam days"}.</p>
+          <h1 className="erp-title">Academic <em>Calendar</em></h1>
+          <p className="erp-sub">Holidays, school events and {childName ? `${childName}\u2019s exams` : "exam days"}.</p>
         </div>
         <button aria-label="Previous month" onClick={() => move(-1)} style={navButton}><ChevronLeft size={16} /></button>
         <strong style={{ minWidth: 140, textAlign: "center", color: "var(--ink-1)" }}>{month.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</strong>

@@ -228,7 +228,7 @@ export function AdminSetupPanel() {
   };
 
   return (
-    <div className={s.root} style={{ padding: "16px 24px" }}>
+    <div className={s.root}>
       <ToastContainer position="top-right" newestOnTop closeOnClick pauseOnHover />
       
       {/* Custom accordion CSS for list view */}
@@ -274,7 +274,7 @@ export function AdminSetupPanel() {
       `}</style>
 
       <div className={s.pageCard}>
-        <div className={s.pageBody} style={{ padding: "20px" }}>
+        <div className={s.pageBody} style={{ padding: 0 }}>
           
           <div className={s.actionNav}>
             {[

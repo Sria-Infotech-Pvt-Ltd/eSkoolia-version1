@@ -1,5 +1,6 @@
 'use client';
 
+import { ErpPage } from '@/components/common/ErpPage';
 import { API_BASE_URL } from '@/lib/api';
 import { useEffect, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
@@ -115,14 +116,15 @@ export default function LiveTrackingPage() {
   }
 
   return (
-    <div className="flex h-screen bg-slate-50">
+    <ErpPage title="Live Tracking" sub="Where each bus is now, and its latest alerts">
+    <div className="flex h-[72vh] min-h-[460px] overflow-hidden rounded-xl border border-[var(--erp-line)] bg-white">
       {/* Map */}
       <div className="flex-1">
         <MapComponent buses={buses} selectedBusId={selectedBusId} />
       </div>
 
       {/* Sidebar */}
-      <div className="w-80 border-l border-slate-200 bg-white shadow-lg flex flex-col">
+      <div className="w-80 border-l border-slate-200 bg-white flex flex-col">
         {/* Bus List */}
         <div className="flex-1 overflow-y-auto">
           <div className="border-b border-slate-200 p-4">
@@ -190,5 +192,6 @@ export default function LiveTrackingPage() {
         </div>
       </div>
     </div>
+    </ErpPage>
   );
 }

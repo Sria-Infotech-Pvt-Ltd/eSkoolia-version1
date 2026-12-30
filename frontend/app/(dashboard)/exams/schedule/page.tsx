@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Examination › Schedule & Logistics — "every cycle" group: Timetable →
  * Admit Cards → Seat Plan. Wired to the real backend (apps/exams/views.py::
@@ -728,42 +729,12 @@ export default function ScheduleLogisticsPage() {
   const seatSetting = seatSettingData?.setting;
 
   return (
-    <div style={{ minHeight: "100%", background: T.page, padding: "12px 20px 40px" }}>
-      <div style={{ background: T.card, border: `1px solid ${T.cardBorder}`, borderRadius: 16, padding: 24 }}>
-        {/* Breadcrumb */}
-        <nav style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 12 }}>
-          <Link href="/dashboard" style={{ color: T.ink2, textDecoration: "none" }}>Dashboard</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <Link href="/exams/command-center" style={{ color: T.ink2, textDecoration: "none" }}>Examinations</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <span style={{ color: T.ink1, fontWeight: 600 }}>Schedule & Logistics</span>
-        </nav>
+    <div className="erp-page">
+      <div className="erp-frame">
+        <ErpTitle title="Exam Schedule" sub={<>{examTypeTitle || "Loading…"} · Dates, rooms and invigilators. Admit cards and seating are built from this timetable.</>}
+          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
 
-        <Link
-          href="/exams/command-center"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600,
-            color: T.ink1, textDecoration: "none", border: `1px solid ${T.borderStrong}`,
-            borderRadius: 8, padding: "6px 12px", background: "#fff", marginBottom: 16,
-          }}
-        >
-          <ArrowLeft size={13} /> Back to Command Center
-        </Link>
-
-        {/* Hero */}
         <div style={{ marginBottom: 18 }}>
-          <Eyebrow>Schedule & Logistics · {examTypeTitle || "Loading…"}</Eyebrow>
-          <h1 style={{ margin: "6px 0 6px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 30 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: T.ink1 }}>The part that&apos;s</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: "italic", fontWeight: 500, color: T.purple }}>
-              different every time.
-            </span>
-          </h1>
-          <p style={{ fontSize: 13, color: T.ink2, lineHeight: 1.6, maxWidth: 640, margin: "0 0 14px" }}>
-            Dates, rooms and invigilators change every cycle even when the exam pattern doesn&apos;t.
-            Admit cards and seating both build off this timetable.
-          </p>
-
           <div style={{ display: "flex", gap: 8 }}>
             {STEPS.map((s) => {
               const done = s.id < step;

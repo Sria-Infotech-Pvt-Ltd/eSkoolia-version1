@@ -1,5 +1,6 @@
 'use client';
 
+import { MessageCircle } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import styles from './ChatWindow.module.css';
@@ -644,7 +645,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ activeUser, activeGroup, onClos
     return (
       <div className={styles.container}>
         <div className={styles.emptyState}>
-          <div className={styles.emptyIcon}>💬</div>
+          <MessageCircle className={styles.emptyIcon} size={56} strokeWidth={1.2} aria-hidden />
           <p>Select a user or group to start chatting</p>
         </div>
       </div>

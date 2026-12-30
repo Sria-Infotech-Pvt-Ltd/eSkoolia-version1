@@ -29,7 +29,7 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #0f766e, #1d4ed8);
+  background: var(--erp-primary);
   color: white;
   border: none;
   cursor: pointer;
@@ -69,8 +69,8 @@
 }
 
 .tab.active {
-  color: #1d4ed8;
-  border-bottom-color: #1d4ed8;
+  color: var(--erp-primary);
+  border-bottom-color: var(--erp-primary);
 }
 
 .searchBox {
@@ -115,8 +115,8 @@
 }
 
 .chatItem.active {
-  background: linear-gradient(135deg, rgba(14, 116, 144, 0.14), rgba(37, 99, 235, 0.16));
-  border-left-color: #1d4ed8;
+  background: var(--pu-soft);
+  border-left-color: var(--erp-primary);
 }
 
 .avatar {
@@ -128,7 +128,7 @@
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #0f766e 0%, #1d4ed8 100%);
+  background: var(--erp-primary);
   color: white;
   display: flex;
   align-items: center;
@@ -233,7 +233,7 @@
 .createGroupBtn {
   margin-top: 12px;
   padding: 8px 16px;
-  background: linear-gradient(135deg, #0f766e, #1d4ed8);
+  background: var(--erp-primary);
   color: white;
   border: none;
   border-radius: 999px;

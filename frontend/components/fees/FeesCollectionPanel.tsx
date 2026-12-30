@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { toLocalISODate } from "@/lib/local-date";
 import { feesApi, listData } from "@/lib/fees-api";
@@ -746,13 +747,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
 
       {/* ── Header ──────────────────────────────────────────────────── */}
       <div style={{marginBottom:24}}>
-        <div style={{fontSize:11,fontWeight:700,letterSpacing:"0.09em",color:"#6D4AFF",marginBottom:5,textTransform:"uppercase"}}>Payment Desk</div>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:20}}>
-          <div>
-            <h1 style={{margin:"0 0 6px",fontSize:34,fontWeight:700,color:"#181B2A",lineHeight:1.1}}>Collection</h1>
-            <p style={{margin:0,fontSize:14,color:"#A0A3B8"}}>Search a student, record payment across one or more assignments, and issue a receipt.</p>
-          </div>
-        </div>
+        <ErpTitle title="Fee Collection" sub="Search a student, record payment across one or more assignments, and issue a receipt." />
 
         {/* ── Tab Navigation ── */}
         <div style={{display:"flex",gap:4,borderBottom:"2px solid #E8E8EE",paddingBottom:0}}>

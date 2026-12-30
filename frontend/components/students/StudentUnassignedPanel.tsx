@@ -1,4 +1,7 @@
 "use client";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -69,10 +72,8 @@ function boxStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 34,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 10px",
     cursor: "pointer",
@@ -323,7 +324,7 @@ export function StudentUnassignedPanel() {
   };
 
   return (
-    <div className={`${studentThemeClassName} legacy-panel unassigned-panel`}>
+    <div className={`${studentThemeClassName} legacy-panel unassigned-panel erp-frame erp-frame--solo`}>
       <style>{`
         @keyframes unassignedShimmer {
           0% { background-position: 200% 0; }
@@ -337,33 +338,7 @@ export function StudentUnassignedPanel() {
           outline-offset: 2px;
         }
       `}</style>
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="student-page-header student-page-header-actions">
-            <h1 className="student-page-title">Unassigned Student</h1>
-            <div className="student-page-side">
-              <div className="student-page-jump-wrap">
-                <span className="student-page-jump-label">Jump To</span>
-                <div className="student-page-links-row">
-                <Link href="/students/multi-class" style={{ ...buttonStyle("#16a34a"), display: "inline-flex", alignItems: "center", textDecoration: "none" }}>
-                  Multi Class Student
-                </Link>
-                <Link href="/students/delete-record" style={{ ...buttonStyle("#dc2626"), display: "inline-flex", alignItems: "center", textDecoration: "none" }}>
-                  Delete Student Record
-                </Link>
-              </div>
-              </div>
-              <div className="student-page-crumbs">
-                <Link href="/dashboard" style={{ color: "inherit", textDecoration: "none" }}>Dashboard</Link>
-                <span>/</span>
-                <Link href="/students/list" style={{ color: "inherit", textDecoration: "none" }}>Student Information</Link>
-                <span>/</span>
-                <Link href="/students/unassigned" style={{ color: "inherit", textDecoration: "none" }}>Unassigned Student</Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <ErpTitle title="Unassigned Student" sub="Students who do not have a class and section yet" actions={<><Link href="/students/multi-class" className="erp-btn">Multi Class Student</Link><Link href="/students/delete-record" className="erp-btn">Delete Student Record</Link><Link href="/students/list" className="erp-btn">Student List</Link></>} />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0" style={{ display: "grid", gap: 12 }}>
@@ -548,10 +523,10 @@ export function StudentUnassignedPanel() {
                 </label>
 
                 <div style={{ display: "inline-flex", gap: 6 }}>
-                  <button type="button" aria-label="First page" style={buttonStyle("#64748b")} disabled={page <= 1 || listLoading} onClick={() => goToPage(1)}>⏮</button>
-                  <button type="button" aria-label="Previous page" style={buttonStyle("#64748b")} disabled={page <= 1 || listLoading} onClick={() => goToPage(page - 1)}>⏪</button>
-                  <button type="button" aria-label="Next page" style={buttonStyle("#64748b")} disabled={page >= totalPages || listLoading} onClick={() => goToPage(page + 1)}>⏩</button>
-                  <button type="button" aria-label="Last page" style={buttonStyle("#64748b")} disabled={page >= totalPages || listLoading} onClick={() => goToPage(totalPages)}>⏭</button>
+                  <button type="button" aria-label="First page" style={buttonStyle("#64748b")} disabled={page <= 1 || listLoading} onClick={() => goToPage(1)}><ChevronsLeft size={16} aria-hidden /></button>
+                  <button type="button" aria-label="Previous page" style={buttonStyle("#64748b")} disabled={page <= 1 || listLoading} onClick={() => goToPage(page - 1)}><ChevronLeft size={16} aria-hidden /></button>
+                  <button type="button" aria-label="Next page" style={buttonStyle("#64748b")} disabled={page >= totalPages || listLoading} onClick={() => goToPage(page + 1)}><ChevronRight size={16} aria-hidden /></button>
+                  <button type="button" aria-label="Last page" style={buttonStyle("#64748b")} disabled={page >= totalPages || listLoading} onClick={() => goToPage(totalPages)}><ChevronsRight size={16} aria-hidden /></button>
                 </div>
               </div>
             </div>

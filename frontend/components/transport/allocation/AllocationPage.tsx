@@ -157,13 +157,6 @@ export function AllocationPage() {
 
   return (
     <TransportPage>
-      <ContextBar icon={Users} note="Current academic year allocations" selects={[
-        { label: "Class", value: ctxClass, onChange: (v) => { setCtxClass(v); if (v !== ALL) groups.openOnly(v); },
-          options: [{ value: ALL, label: "All classes" }, ...CLASSES.map((c) => ({ value: c, label: classLabel(c) }))] },
-        { label: "Section", value: ctxSection, onChange: setCtxSection,
-          options: [{ value: ALL, label: "All sections" }, ...SECTIONS.map((s) => ({ value: s, label: `Section ${s}` }))] },
-      ]} />
-
       <PageHero eyebrow="Transport · Students" title="Student" accent="allocation"
         sub={FEES
           ? "Who rides which bus, from which stop, at what fare. Resolve pending requests and the waitlist before the term fee run."
@@ -172,6 +165,13 @@ export function AllocationPage() {
           <HeroSecondary onClick={exportVisible}>Export CSV</HeroSecondary>
           <HeroPrimary icon={false} onClick={() => openWizard()}>Bulk Allocate</HeroPrimary>
         </>} />
+
+      <ContextBar icon={Users} note="Current academic year allocations" selects={[
+        { label: "Class", value: ctxClass, onChange: (v) => { setCtxClass(v); if (v !== ALL) groups.openOnly(v); },
+          options: [{ value: ALL, label: "All classes" }, ...CLASSES.map((c) => ({ value: c, label: classLabel(c) }))] },
+        { label: "Section", value: ctxSection, onChange: setCtxSection,
+          options: [{ value: ALL, label: "All sections" }, ...SECTIONS.map((s) => ({ value: s, label: `Section ${s}` }))] },
+      ]} />
 
       <KpiGrid cols={FEES ? 4 : 3}>
         <KpiCard loading={loading} label="Allocated" value={allocated.length} sub="Students with a seat this term" color={T.green} />

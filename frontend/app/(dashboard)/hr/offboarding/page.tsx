@@ -624,7 +624,6 @@ export default function HrOffboardingPage() {
   return (
     <div>
       <HrHero
-        eyebrow="HR Operations"
         title="Staff"
         accent="Offboarding"
         sub="Manage exits, clearance checklists, and maintain an ex-staff directory."

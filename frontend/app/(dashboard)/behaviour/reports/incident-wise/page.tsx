@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { API_BASE_URL } from "@/lib/api";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -293,21 +294,8 @@ export default function BehaviourIncidentWiseReportPage() {
   const shouldShowData = hasSearched && !loading && !error;
 
   return (
-    <div className="legacy-panel">
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>Incident Wise Report</h1>
-            <div style={{ display: "flex", gap: 8, color: "rgb(100,116,139)", fontSize: 13 }}>
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Behaviour Records</span>
-              <span>/</span>
-              <span>Incident Wise Report</span>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="erp-frame erp-frame--solo legacy-panel">
+      <ErpTitle title="Incident Wise Report" />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">

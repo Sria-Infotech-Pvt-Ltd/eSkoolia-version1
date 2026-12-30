@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -103,10 +105,8 @@ function boxStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 34,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 10px",
     cursor: "pointer",
@@ -465,7 +465,7 @@ export function StudentDeleteRecordPanel() {
   };
 
   return (
-    <div className={`${studentThemeClassName} legacy-panel`}>
+    <div className={`${studentThemeClassName} legacy-panel erp-frame erp-frame--solo`}>
       {toast ? (
         <TopToast
           message={toast.message}
@@ -473,30 +473,7 @@ export function StudentDeleteRecordPanel() {
           onClose={() => setToast(null)}
         />
       ) : null}
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="student-page-header student-page-header-actions">
-            <h1 className="student-page-title">Delete Student Record</h1>
-            <div className="student-page-side">
-              <div className="student-page-links-row">
-                <Link href="/students/list" style={{ ...buttonStyle("#0ea5e9"), display: "inline-flex", alignItems: "center", textDecoration: "none" }}>
-                  Student List
-                </Link>
-                <Link href="/students/multi-class" style={{ ...buttonStyle("#16a34a"), display: "inline-flex", alignItems: "center", textDecoration: "none" }}>
-                  Multi Subject Assignment
-                </Link>
-              </div>
-              <div className="student-page-crumbs">
-                <span>Dashboard</span>
-                <span>/</span>
-                <span>Student Information</span>
-                <span>/</span>
-                <span>Delete Student Record</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <ErpTitle title="Delete Student Record" sub="Deleted student records, to restore or remove for good" actions={<><Link href="/students/list" className="erp-btn">Student List</Link><Link href="/students/multi-class" className="erp-btn">Multi Subject Assignment</Link></>} />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0" style={{ display: "grid", gap: 12 }}>
@@ -507,11 +484,11 @@ export function StudentDeleteRecordPanel() {
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Search by admission, roll, name"
-                  style={{ ...fieldStyle(), minWidth: 260 }}
+                  style={{ ...fieldStyle(), width: 320 }}
                 />
                 {fieldErrors.search && <p style={{ margin: "6px 0 0", color: "var(--warning)", fontSize: 12 }}>{fieldErrors.search}</p>}
               </div>
-              <select value={classId} onChange={(event) => { setClassId(event.target.value); setSectionId(""); }} style={{ ...fieldStyle(), minWidth: 160 }}>
+              <select value={classId} onChange={(event) => { setClassId(event.target.value); setSectionId(""); }} style={{ ...fieldStyle(), width: 200 }}>
                 <option value="">All Classes</option>
                 {classes.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -519,7 +496,7 @@ export function StudentDeleteRecordPanel() {
                   </option>
                 ))}
               </select>
-              <select value={sectionId} onChange={(event) => setSectionId(event.target.value)} style={{ ...fieldStyle(), minWidth: 160 }}>
+              <select value={sectionId} onChange={(event) => setSectionId(event.target.value)} style={{ ...fieldStyle(), width: 200 }}>
                 <option value="">All Sections</option>
                 {sectionOptions.map((item) => (
                   <option key={item.id} value={item.id}>

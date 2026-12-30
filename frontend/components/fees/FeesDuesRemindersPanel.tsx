@@ -402,11 +402,10 @@ export default function FeesDuesRemindersPanel() {
       `}</style>
 
       {/* ── Page header ───────────────────────────────────────── */}
-      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:24 }}>
+      <div className="erp-head">
         <div>
-          <div style={{ fontSize:11, fontWeight:700, letterSpacing:"0.09em", color:"#6D4AFF", marginBottom:5, textTransform:"uppercase" }}>Collections Follow-up</div>
-          <h1 style={{ margin:"0 0 6px", fontSize:34, fontWeight:800, color:"#181B2A", lineHeight:1.1 }}>Dues &amp; Reminders</h1>
-          <p style={{ margin:0, fontSize:14, color:"#A0A3B8" }}>Escalation tiers, class-wise due lists, and a detailed interaction log for each student.</p>
+          <h1 className="erp-title">Dues &amp; <em>Reminders</em></h1>
+          <p className="erp-sub">Escalation tiers, class-wise due lists, and a detailed interaction log for each student.</p>
         </div>
         <button style={{ ...oBtn(), marginTop:8 }} onClick={exportCSV}>Export CSV</button>
       </div>

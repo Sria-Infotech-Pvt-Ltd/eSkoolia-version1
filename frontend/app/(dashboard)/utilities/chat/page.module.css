@@ -34,8 +34,8 @@
 .moduleTabActive {
   border-color: transparent;
   color: #fff;
-  background: linear-gradient(135deg, #0f766e, #1d4ed8);
-  box-shadow: 0 12px 24px rgba(29, 78, 216, 0.2);
+  background: var(--erp-primary);
+  box-shadow: 0 12px 24px rgba(91, 79, 207, 0.2);
 }
 
 .panel {
@@ -76,7 +76,7 @@
 
 .primaryBtn {
   border: 1px solid transparent;
-  background: linear-gradient(135deg, #0f766e, #1d4ed8);
+  background: var(--erp-primary);
   color: #fff;
 }
 

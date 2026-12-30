@@ -1,4 +1,6 @@
 "use client";
+import { LiveNumber } from "@/components/common/LiveNumber";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * HR shared UI components — Modal, Drawer, Toast, Badge, Button, etc.
  * All use CSS variables defined in globals.css.
@@ -134,7 +136,7 @@ export function HrKpiCard({
 }) {
   return (
     <div
-      className="bg-white border border-[var(--line)] rounded-[14px] p-[14px] min-h-[96px]"
+      className="erp-live bg-white border border-[var(--line)] rounded-[14px] p-[14px] min-h-[96px]"
       style={{ boxShadow: "var(--shadow)" }}
     >
       <div className="text-[11px] uppercase tracking-[0.08em] text-[#64748b] font-[850]">{label}</div>
@@ -142,7 +144,7 @@ export function HrKpiCard({
         className="text-[34px] font-[850] leading-none mt-2"
         style={{ color: color ?? "var(--ink)" }}
       >
-        {value}
+        <LiveNumber value={value} />
       </div>
       {sub && <div className="text-[12px] text-[var(--muted)] mt-2">{sub}</div>}
     </div>
@@ -646,31 +648,15 @@ export function HrSkeleton({ rows = 4 }: { rows?: number }) {
 // Page hero
 // ─────────────────────────────────────────────────────────────────────────────
 export function HrHero({
-  eyebrow,
   title,
   accent,
   sub,
   actions,
 }: {
-  eyebrow: string;
   title: string;
   accent: string;
   sub?: string;
   actions?: React.ReactNode;
 }) {
-  return (
-    <div className="flex justify-between items-start gap-6 mb-5">
-      <div>
-        <p className="text-[13px] text-[var(--muted)] m-0 mb-1">{eyebrow}</p>
-        <h1
-          className="m-0 text-[38px] font-[700] leading-[1.08] tracking-[-0.02em]"
-          style={{ fontFamily: "var(--serif)" }}
-        >
-          {title} <em className="text-[var(--brand)] not-italic font-[400]">{accent}</em>
-        </h1>
-        {sub && <p className="mt-2 text-[var(--muted)] m-0 leading-[1.55]">{sub}</p>}
-      </div>
-      {actions && <div className="flex gap-2 items-center flex-wrap">{actions}</div>}
-    </div>
-  );
+  return <ErpTitle title={title} accent={accent} sub={sub} actions={actions} />;
 }

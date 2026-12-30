@@ -52,16 +52,13 @@ export function AuditLogPanel() {
   }, []);
 
   return (
-    <div style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 18, boxShadow: "var(--sh-1)", padding: "28px 30px" }}>
-      <h1 style={{ fontSize: 34, fontWeight: 600, color: "var(--ink-1)", margin: "0 0 5px", lineHeight: 1.05, letterSpacing: "-0.03em", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-        Audit{" "}
-        <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "var(--pu)", fontSize: 38, letterSpacing: "-0.02em" }}>
-          Log
-        </em>
-      </h1>
-      <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55 }}>
+    <div className="erp-frame erp-frame--solo">
+      <div className="erp-head"><div className="erp-head__text">
+        <h1 className="erp-title">Audit{" "}<em>Log</em></h1>
+        <p className="erp-sub">
         Every change made through the Settings module — leave policy, holidays, SMTP, documents, attendance rules.
       </p>
+      </div></div>
 
       <div style={{ marginTop: 20, display: "flex", gap: 10, flexWrap: "wrap" }}>
         <input placeholder="Module (e.g. LeaveType)" value={filters.module} onChange={(e) => change({ module: e.target.value })} style={{ border: "1px solid var(--bd)", borderRadius: 10, padding: "8px 10px", fontSize: 13 }} />

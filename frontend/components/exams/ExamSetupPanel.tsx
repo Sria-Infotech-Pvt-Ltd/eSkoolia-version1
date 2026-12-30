@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE_URL } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
@@ -73,10 +74,8 @@ function boxStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 38,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 10,
     padding: "0 14px",
     cursor: "pointer",

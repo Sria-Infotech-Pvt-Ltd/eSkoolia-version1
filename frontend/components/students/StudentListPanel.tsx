@@ -1,5 +1,6 @@
 "use client";
 
+import { LiveNumber } from "@/components/common/LiveNumber";
 import Link from "next/link";
 import type { HubEvent } from "@/components/competitions/inspireHubStore";
 import { useSearchParams } from "next/navigation";
@@ -1361,7 +1362,7 @@ export function StudentListPanel() {
         <div className="stats-grid">
           <article className="stat-card">
             <p className="stat-label">Total enrolled</p>
-            <p className="stat-value">{loadingStats ? "..." : formatCount(totalEnrolledCount)}</p>
+            <p className="stat-value"><LiveNumber value={loadingStats ? "..." : formatCount(totalEnrolledCount)} /></p>
             <p className="stat-hint">
               {loadingStats || newLast7DaysCount === null
                 ? "\u00A0"
@@ -1372,17 +1373,17 @@ export function StudentListPanel() {
           </article>
           <article className="stat-card">
             <p className="stat-label">Active</p>
-            <p className="stat-value">{loadingStats ? "..." : formatCount(activeCount)}</p>
+            <p className="stat-value"><LiveNumber value={loadingStats ? "..." : formatCount(activeCount)} /></p>
             <p className="stat-hint">{totalEnrolledCount > 0 ? `${Math.round((activeCount / totalEnrolledCount) * 100)}% of total` : "No data"}</p>
           </article>
           <article className="stat-card">
             <p className="stat-label">New this month</p>
-            <p className="stat-value">{newThisMonthCount === null ? "..." : formatCount(newThisMonthCount)}</p>
+            <p className="stat-value"><LiveNumber value={newThisMonthCount === null ? "..." : formatCount(newThisMonthCount)} /></p>
             <p className="stat-hint">Enrolled in {currentMonthLabel}</p>
           </article>
           <article className={docsPendingCount > 0 ? "stat-card attention" : "stat-card"}>
             <p className="stat-label">Docs pending</p>
-            <p className="stat-value">{formatCount(docsPendingCount)}</p>
+            <p className="stat-value"><LiveNumber value={formatCount(docsPendingCount)} /></p>
             <p className="stat-hint">
               {docsPendingCount === 0
                 ? "All documents up to date"

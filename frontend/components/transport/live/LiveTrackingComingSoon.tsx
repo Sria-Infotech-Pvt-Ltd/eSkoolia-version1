@@ -20,13 +20,8 @@ export function LiveTrackingComingSoon() {
         <div aria-hidden style={{ width: 72, height: 72, borderRadius: 999, background: T.puSoft, border: `1px solid ${T.hlBd}`, display: "grid", placeItems: "center", marginBottom: 20 }}>
           <Navigation size={30} strokeWidth={1.8} color={T.pu} />
         </div>
-        <p style={{ margin: "0 0 10px", fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", color: T.muted }}>
-          Transport · Live
-        </p>
-        <h1 id="tp-live-soon-title" className="tp-serif"
-          style={{ margin: 0, fontSize: "clamp(28px, 4.5vw, 40px)", lineHeight: 1.15, fontWeight: 700, letterSpacing: "-0.02em", color: T.ink }}>
-          Live Tracking{" "}
-          <span className="tp-serif" style={{ fontStyle: "italic", fontWeight: 400, color: T.pu }}>Coming Soon</span>
+        <h1 id="tp-live-soon-title" className="erp-title">
+          Live Tracking <em>Coming Soon</em>
         </h1>
         <p style={{ margin: "14px 0 0", fontSize: 14, lineHeight: 1.6, color: T.muted, maxWidth: 520 }}>
           Real-time school bus tracking is coming soon. You&apos;ll be able to monitor vehicle locations, route progress and estimated arrival times.

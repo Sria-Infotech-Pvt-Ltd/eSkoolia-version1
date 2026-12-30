@@ -58,10 +58,10 @@ export default function BusListPage() {
   if (error) return <div className="p-6 text-center text-red-600">Error: {error}</div>;
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-slate-900">Bus Management</h1>
-        <Link href="/transport/vehicles" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
+    <div className="erp-frame erp-frame--solo">
+      <div className="erp-head">
+        <h1 className="erp-title">Bus <em>Management</em></h1>
+        <Link href="/transport/vehicles" className="erp-btn erp-btn--primary">
           + Add Bus
         </Link>
       </div>

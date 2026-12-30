@@ -106,9 +106,9 @@ export function AssignVehiclePanel() {
   };
 
   return (
-    <div style={{ display: "grid", gap: "24px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ margin: 0, fontSize: "28px", fontWeight: "bold" }}>Assign Vehicles to Routes</h1>
+    <div className="erp-frame erp-frame--solo" style={{ display: "grid", gap: 16 }}>
+      <div className="erp-head" style={{ marginBottom: 0 }}>
+        <h1 className="erp-title">Assign Vehicles <em>to Routes</em></h1>
         <Button onClick={() => { setShowForm(!showForm); setEditingId(null); setFormData({ vehicle: "", route: "" }); }}>
           {showForm ? "Cancel" : "Add Assignment"}
         </Button>

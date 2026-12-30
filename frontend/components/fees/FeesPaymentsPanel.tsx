@@ -142,15 +142,10 @@ export default function FeesPaymentsPanel() {
 
       <div>
         {/* ── Page header ──────────────────────────────────────────── */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+        <div className="erp-head">
           <div>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.09em", color: "var(--pu, #6D4AFF)", marginBottom: 6, textTransform: "uppercase" }}>
-              Fees Command Center
-            </div>
-            <h1 style={{ margin: "0 0 8px", fontSize: 32, fontWeight: 700, color: "var(--ink-1, #181B2A)", lineHeight: 1.1 }}>
-              Home
-            </h1>
-            <p style={{ margin: 0, fontSize: 14, color: "var(--ink-3, #A0A3B8)", lineHeight: 1.5 }}>
+            <h1 className="erp-title">Fees <em>Home</em></h1>
+          <p className="erp-sub">
               Daily fee operations, live payment updates, and priority queue for the finance desk.
             </p>
           </div>

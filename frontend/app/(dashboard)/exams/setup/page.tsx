@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, RotateCcw, CalendarClock, Plus, X, LayoutGrid, Check, Trash2, ChevronDown, ChevronUp } from "lucide-react";
@@ -365,35 +366,12 @@ export default function ExamSetupPage() {
   };
 
   return (
-    <div style={{ minHeight: "100%", background: T.page, padding: "12px 20px 40px" }}>
-      <div style={{ background: T.card, border: `1px solid ${T.cardBorder}`, borderRadius: 16, padding: 24 }}>
-        <nav style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 12 }}>
-          <Link href="/dashboard" style={{ color: T.ink2, textDecoration: "none" }}>Dashboard</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <Link href="/exams/command-center" style={{ color: T.ink2, textDecoration: "none" }}>Examinations</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <span style={{ color: T.ink1, fontWeight: 600 }}>Exam Setup</span>
-        </nav>
-
-        <Link
-          href="/exams/command-center"
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: T.ink1, textDecoration: "none", border: `1px solid ${T.borderStrong}`, borderRadius: 8, padding: "6px 12px", background: "#fff", marginBottom: 16 }}
-        >
-          <ArrowLeft size={13} /> Back to Command Center
-        </Link>
+    <div className="erp-page">
+      <div className="erp-frame">
+        <ErpTitle title="Exam Setup" sub={<>{examTypeTitle || "Loading…"} · Choose the classes that sit it and how it is marked. Start from last term instead of from scratch.</>}
+          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
 
         <div style={{ marginBottom: 18 }}>
-          <Eyebrow>Exam Setup · {examTypeTitle || "Loading…"} · Per exam cycle</Eyebrow>
-          <h1 style={{ margin: "6px 0 6px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 30 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: T.ink1 }}>Which classes sit it,</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: "italic", fontWeight: 500, color: T.purple }}>
-              and how it&apos;s marked.
-            </span>
-          </h1>
-          <p style={{ fontSize: 13, color: T.ink2, lineHeight: 1.6, maxWidth: 640, margin: "0 0 14px" }}>
-            The pattern rarely changes cycle to cycle — start from last term instead of rebuilding it from scratch.
-          </p>
-
           <div style={{ display: "flex", gap: 8 }}>
             {([[1, "Step 1 · Choose Classes & Criteria"], [2, "Step 2 · Class Configurations"]] as const).map(([n, label]) => {
               const done = n < step;

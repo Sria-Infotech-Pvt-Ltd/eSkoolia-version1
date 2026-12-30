@@ -15,7 +15,7 @@ export default function TransportLayout({ children }: { children: React.ReactNod
     <TransportProvider>
       <OverlayProvider>
         <TpToastProvider>
-          <div className="tp" style={{ minHeight: "100%" }}><SyncBanner />{children}</div>
+          <div className="tp tp-root" style={{ minHeight: "100%" }}><SyncBanner />{children}</div>
         </TpToastProvider>
       </OverlayProvider>
     </TransportProvider>

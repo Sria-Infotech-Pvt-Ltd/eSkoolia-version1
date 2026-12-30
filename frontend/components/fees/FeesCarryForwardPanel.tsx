@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { useEffect, useState } from "react";
 import { AcademicYear, feesApi, listData } from "@/lib/fees-api";
 
@@ -8,7 +9,7 @@ function field() {
 }
 
 function btn(color = "var(--primary)") {
-  return { height: 34, border: `1px solid ${color}`, background: color, color: "#fff", borderRadius: 8, padding: "0 10px", cursor: "pointer" } as const;
+  return { ...erpButtonColors(color), height: 34, borderRadius: 8, padding: "0 10px", cursor: "pointer" } as const;
 }
 
 export default function FeesCarryForwardPanel() {

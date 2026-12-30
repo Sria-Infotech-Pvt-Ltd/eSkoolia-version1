@@ -414,12 +414,13 @@ export default function LoginPermissionPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-[var(--bg-0,#f8fafc)] pb-20">
+    <div className="pb-20">
+      <div className="erp-frame erp-frame--solo">
       <Hero activeTab={activeTab} />
 
       {/* ── Portal tab bar ────────────────────────────────────────────── */}
-      <div className="bg-white border-b border-[var(--bd,#dbe4f0)] sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+      <div className="bg-white border border-[var(--erp-line)] rounded-xl sticky top-0 z-10">
+        <div className="px-3">
           <div className="flex items-end gap-1 overflow-x-auto hide-scrollbar">
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -456,7 +457,7 @@ export default function LoginPermissionPage() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-3">
+      <div className="pt-3 space-y-3">
         {/* Role has no users matching the tab */}
         {metaLoaded && tabRoles.length === 0 && (
           <div className="flex flex-col items-center justify-center py-20 rounded-xl border border-dashed border-[var(--bd,#dbe4f0)] bg-white text-center">
@@ -573,6 +574,7 @@ export default function LoginPermissionPage() {
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
+      </div>
     </div>
   );
 }

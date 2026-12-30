@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from "react";
@@ -129,12 +130,8 @@ export default function PlanningStudioWorkspace() {
   };
 
   return (
-    <div className="min-h-screen" style={{ background: "var(--page)", padding: "20px 24px 60px" }}>
-      <div className="mb-5">
-        <div className="text-[11px] font-bold text-[#6F767E] tracking-[0.05em] uppercase mb-1">ACADEMICS</div>
-        <h1 className="m-0 text-[28px] font-extrabold text-[#15172A]">Planning Studio</h1>
-        <p className="mt-1.5 text-[13px] text-[#5B5E72]">Chapters, lessons, homework, and the syllabus — for every class, subject, and teacher.</p>
-      </div>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="Planning Studio" sub={<>Chapters, lessons, homework, and the syllabus — for every class, subject, and teacher.</>} />
 
       <div className="inline-flex gap-1 bg-[#F5F5FB] rounded-xl p-1 mb-5 flex-wrap">
         {([

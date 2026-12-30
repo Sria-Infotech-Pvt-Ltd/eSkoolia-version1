@@ -17,8 +17,10 @@ function Bar({ tone, children }: { tone: "info" | "error"; children: React.React
   const error = tone === "error";
   return (
     <div role={error ? "alert" : "status"} style={{
-      display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", margin: "12px 16px 0", padding: "10px 14px",
+      display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "10px 14px",
       borderRadius: 12, fontSize: 13, fontWeight: 600,
+      // A short "loading" note floats, so the page below it does not jump. An error stays in the page.
+      ...(error ? { margin: "12px 16px 0" } : { position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", zIndex: 40, borderRadius: 999, padding: "8px 16px" } as const),
       background: error ? T.redSoft : T.infoSoft, color: error ? T.danger : T.info,
       border: `1px solid ${error ? T.redBd : T.hlBd}`,
     }}>

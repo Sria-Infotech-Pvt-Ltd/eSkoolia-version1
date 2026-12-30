@@ -584,21 +584,18 @@ export function AdmissionsCommandCenter() {
     <div style={{ fontFamily: "inherit" }}>
       <ToastContainer position="top-right" newestOnTop />
       {error && (<div className="mx-4 mt-3 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm flex items-center gap-2">{error}<button onClick={() => void loadAll()} className="ml-2 underline">Retry</button></div>)}
-      <div className="p-4 md:p-6">
+      <div className="erp-page">
         {loading ? (
-          <div className="rounded-2xl shadow-sm border border-gray-100 bg-white p-6 space-y-4">
+          <div className="erp-frame space-y-4">
             {[1, 2, 3].map((i) => (<div key={i} className="animate-pulse"><div className="h-6 bg-gray-100 rounded-lg w-48 mb-3" /><div className="grid grid-cols-4 gap-3">{[1,2,3,4].map((j) => <div key={j} className="h-20 bg-gray-50 rounded-xl" />)}</div></div>))}
           </div>
         ) : (
-          <div className="rounded-2xl shadow-sm border border-gray-100 bg-white p-6 space-y-1">
+          <div className="erp-frame">
 
             {/* Page title + actions row */}
-            <div className="flex flex-wrap items-center gap-3 pb-4 border-b border-gray-100">
+            <div className="erp-head">
               <div className="flex items-center gap-2">
-                <BarChart2 size={18} className="text-indigo-500" />
-                <h1 className="text-xl font-bold text-gray-900">
-                  Admissions{" "}<em className="text-indigo-500 not-italic font-light">Command Center</em>
-                </h1>
+                <h1 className="erp-title">Admissions <em>Command Center</em></h1>
                 <span className="flex items-center gap-1 text-xs text-green-600 font-medium ml-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-green-500 flex-shrink-0" />Live
                 </span>
@@ -617,7 +614,7 @@ export function AdmissionsCommandCenter() {
                 <button onClick={() => void loadAll()} title="Refresh" className="border border-gray-200 rounded-lg p-2 text-gray-400 hover:text-gray-700 transition-colors"><RefreshCw size={14} /></button>
                 {/* <button onClick={() => { setBroadcastMsg(""); setBroadcastDone(0); setShowBroadcastModal(true); }} className="flex items-center gap-1.5 border border-indigo-200 bg-indigo-50 text-indigo-700 rounded-lg px-3 py-1.5 text-sm hover:bg-indigo-100 transition-colors"><Send size={12} /> Broadcast</button> */}
                 <button onClick={() => exportCSV(shownInquiries, "all_enquiries.csv")} disabled={shownInquiries.length === 0} className="flex items-center gap-1.5 border border-gray-200 text-gray-700 rounded-lg px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 transition-colors"><Download size={13} /> Export</button>
-                <button onClick={openNewAdmission} className="flex items-center gap-1.5 bg-indigo-600 text-white rounded-lg px-4 py-1.5 text-sm font-semibold shadow-sm hover:bg-indigo-700 transition-colors"><Plus size={13} /> New Enquiry</button>
+                <button onClick={openNewAdmission} className="flex items-center gap-1.5 bg-[var(--erp-primary)] text-white rounded-lg px-4 py-1.5 text-sm font-semibold shadow-sm hover:bg-[var(--erp-primary-hover)] transition-colors"><Plus size={13} /> New Enquiry</button>
               </div>
             </div>
 

@@ -8,10 +8,20 @@
   border-radius: 16px;
   padding: 18px;
   min-width: 0;
+  font-size: 14px;
+  --card-shadow: none;
 }
+/* The older panels, and the pop-ups they open outside the page, take these from globals.css, where they are blue. */
+body:has(#main-content) { --primary: var(--erp-primary); --primary-soft: var(--pu-soft); }
 
-.erp-frame :where(h2, h3) { font-weight: 600; }
-.erp-frame :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus {
+/* The same frame on one element, for a page with a single root. */
+.erp-frame--solo { margin: 8px; }
+/* Old markup inside the frame: its side gaps would push content out of line with the title. */
+.erp-frame .container-fluid { padding-left: 0; padding-right: 0; }
+
+/* Headings and fields of the Library only: other modules keep their own. */
+.erp-library :where(h2, h3) { font-weight: 600; }
+.erp-library :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus {
   outline: none; border-color: var(--erp-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--erp-primary) 12%, transparent);
 }
 
@@ -31,16 +41,20 @@
 .erp-sub { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: #6b6a65; }
 .erp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
+.erp-crumbs { font-size: 12px; color: var(--ink-3); }
+.erp-crumbs a { color: inherit; text-decoration: none; }
+.erp-crumbs a:hover { color: var(--erp-primary); }
+
 /* Tabs in the title card */
 .erp-tabs { flex: 1 0 100%; display: flex; gap: 6px; flex-wrap: wrap; }
 .erp-tab {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px;
   border: 1px solid var(--erp-line); background: var(--erp-frame-bg); color: var(--ink-2);
-  font-size: 12.5px; font-weight: 600; line-height: 1.4; text-decoration: none; transition: all 0.12s;
+  font-size: 12.5px; font-weight: 600; line-height: 1.4; text-decoration: none; cursor: pointer; transition: all 0.12s;
 }
 .erp-tab:hover { border-color: var(--erp-primary); color: var(--erp-primary); }
 .erp-tab:focus-visible { outline: 2px solid var(--erp-primary); outline-offset: 2px; }
-.erp-tab[aria-current="page"] { background: var(--erp-primary); border-color: var(--erp-primary); color: var(--bg-1); }
+.erp-tab:is([aria-current="page"], [aria-selected="true"]) { background: var(--erp-primary); border-color: var(--erp-primary); color: var(--bg-1); }
 .erp-tab__count { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: var(--bg-1); font-size: 10.5px; text-align: center; }
 
 /* Buttons */
@@ -97,6 +111,7 @@
 
 @media (max-width: 640px) {
   .erp-page { padding: 0; }
+  .erp-frame--solo { margin: 0; }
   .erp-frame { padding: 12px; }
   .erp-head { padding: 12px 14px; }
 }

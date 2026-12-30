@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 /** The signed-in person's own login: details, password and recent sign-ins. Every portal shows this one. */
 import { useEffect, useState } from "react";
@@ -44,10 +45,7 @@ export function MyAccount({ staffProfile = false }: { staffProfile?: boolean }) 
 
   return (
     <div>
-      <div style={{ marginBottom: 20 }}>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--ink-1)" }}>My account</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Your sign-in details, password and recent sign-ins.</p>
-      </div>
+      <ErpTitle title="My Account" sub="Your sign-in details, password and recent sign-ins." />
       <Card title="Sign-in details">
         <div style={{ display: "grid", gridTemplateColumns: GRID, gap: "16px 20px", marginTop: 8 }}>
           <Field label="Name" value={account.name} />

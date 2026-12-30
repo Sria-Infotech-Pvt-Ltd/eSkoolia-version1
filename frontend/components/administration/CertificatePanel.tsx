@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { toLocalISODate } from "@/lib/local-date";
 import { openUploadedFile } from "@/lib/open-uploaded-file";
@@ -400,20 +401,7 @@ export function CertificatePanel() {
           setSuccess("");
         }}
       />
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="breadcrumb-row">
-            <h1 className="page-title">Certificate</h1>
-            <div className="breadcrumb-path" aria-label="Breadcrumb">
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Admin Section</span>
-              <span>/</span>
-              <span>Certificate</span>
-            </div>
-          </div>
-        </div>
-      </section>
+      <ErpTitle title="Certificate" />
 
       <section className="admin-visitor-area up_admin_visitor">
         <div className="container-fluid p-0">

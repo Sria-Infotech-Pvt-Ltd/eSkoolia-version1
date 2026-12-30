@@ -1,5 +1,6 @@
 "use client";
 
+import { LiveNumber } from "@/components/common/LiveNumber";
 import { useCallback, useEffect, useState } from "react";
 import {
   Users, UserCheck, Activity, AlertTriangle,
@@ -174,9 +175,9 @@ function KpiCards({ kpi }: { kpi: KPI | null }) {
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
       {cards.map((c) => (
-        <div key={c.label} className="bg-white border border-[var(--line)] rounded-2xl p-4 shadow-sm">
+        <div key={c.label} className="erp-live bg-white border border-[var(--line)] rounded-2xl p-4 shadow-sm">
           <div className={`w-9 h-9 rounded-xl flex items-center justify-center mb-2 ${c.color}`}>{c.icon}</div>
-          <div className="text-2xl font-extrabold text-gray-900">{c.value}</div>
+          <div className="text-2xl font-extrabold text-gray-900"><LiveNumber value={c.value} /></div>
           <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mt-0.5">{c.label}</div>
         </div>
       ))}
@@ -1065,16 +1066,10 @@ export function StaffAssignmentPanels() {
       <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3 mb-2 mt-1">
+      <div className="erp-head">
         <div>
-          <div className="text-[11px] font-bold text-[#6F767E] tracking-[0.05em] uppercase mb-1">
-            STAFF RECORDS
-          </div>
-          <h1 className="m-0 flex items-baseline gap-2" style={{ fontSize: 36 }}>
-            <span style={{ fontFamily: 'Georgia, serif', fontWeight: 900, color: '#1A1D1F' }}>Staff</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: 'italic', fontWeight: 500, color: '#5B4FCF' }}>Assignment</span>
-          </h1>
-          <p className="mt-1.5 text-[13px] text-[#6F767E]">
+          <h1 className="erp-title">Staff <em>Assignment</em></h1>
+          <p className="erp-sub">
             Assign class teachers and subject teachers to every section
           </p>
         </div>

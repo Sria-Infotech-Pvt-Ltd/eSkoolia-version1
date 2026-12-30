@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
@@ -51,15 +52,12 @@ export function StaffProfilePanel() {
   });
 
   return (
-    <div>
-      <div style={{ marginBottom: 20 }}>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--ink-1)" }}>Staff Profile</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="Staff Profile" sub={<>
           {isAdmin
             ? "Details, classes, attendance, leave and documents of any staff member."
             : "Your details, classes, attendance, leave and documents."}
-        </p>
-      </div>
+        </>} />
 
       {isAdmin && (
         <div style={cardStyle}>

@@ -6,6 +6,7 @@
  * sign-in/out, lunch, notes, edit), then Save. Persisted via
  * /api/v1/hr/staff-attendance/bulk-store/.
  */
+import { LiveNumber } from "@/components/common/LiveNumber";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   useStaffList, useAllDepartments, useStaffAttendanceForDate, saveStaffAttendanceBulk,
@@ -123,12 +124,12 @@ function KpiCard({ label, value, sub, badge, badgeBg, badgeColor }: {
   label: string; value: string | number; sub?: string; badge: string; badgeBg: string; badgeColor: string;
 }) {
   return (
-    <article className="min-w-0 rounded-2xl border border-[#E5E7EB] bg-white px-4 py-3">
+    <article className="erp-live min-w-0 rounded-2xl border border-[#E5E7EB] bg-white px-4 py-3">
       <div className="flex items-center justify-between">
         <span className="truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-[#64748B]">{label}</span>
         <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[10px] font-bold" style={{ background: badgeBg, color: badgeColor }}>{badge}</span>
       </div>
-      <div className="mt-2 text-[40px] font-bold leading-none text-[#111827]">{value}</div>
+      <div className="mt-2 text-[40px] font-bold leading-none text-[#111827]"><LiveNumber value={value} /></div>
       {sub ? <span className="mt-2 block text-xs text-[#64748B]">{sub}</span> : null}
     </article>
   );
@@ -292,25 +293,23 @@ export default function HrStaffAttendancePage() {
   };
 
   return (
-    <div className="p-6 bg-[#F0EFFE] min-h-full overflow-x-hidden">
+    <div className="overflow-x-clip">
       {/* Header */}
-      <div className="flex items-center justify-between mb-5">
+      <div className="erp-head">
         <div>
-          <h1 style={{ margin: 0, fontFamily: 'var(--font-playfair), "Playfair Display", Georgia, serif', fontSize: 32, fontWeight: 700, lineHeight: 1.15, letterSpacing: "-0.02em", color: "#0f172a" }}>
-            Staff <span style={{ color: "#6c3ce1", fontFamily: 'var(--font-playfair), "Playfair Display", Georgia, serif', fontStyle: "italic", fontSize: 32, fontWeight: 400 }}>Attendance</span>
-          </h1>
-          <p className="text-sm text-[#6B6B80] mt-0.5">Track and manage daily staff attendance by department</p>
+          <h1 className="erp-title">Staff <em>Attendance</em></h1>
+          <p className="erp-sub">Track and manage daily staff attendance by department</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={handleDownloadSample} className="h-9 px-4 text-[13px] font-semibold text-[#3A3A4A] bg-white border border-[#E6E6EC] rounded-lg shadow-sm flex items-center gap-2 hover:bg-[#FAFAFD] transition-colors">
+          <button onClick={handleDownloadSample} className="erp-btn">
             <svg className="w-4 h-4 text-[#6B6B7B]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
             Download Sample
           </button>
-          <button onClick={() => setImportOpen(true)} className="h-9 px-4 text-[13px] font-semibold text-[#3A3A4A] bg-white border border-[#E6E6EC] rounded-lg shadow-sm flex items-center gap-2 hover:bg-[#FAFAFD] transition-colors">
+          <button onClick={() => setImportOpen(true)} className="erp-btn">
             <svg className="w-4 h-4 text-[#6B6B7B]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
             Import
           </button>
-          <button onClick={handleExport} className="h-9 px-4 text-[13px] font-semibold text-[#3A3A4A] bg-white border border-[#E6E6EC] rounded-lg shadow-sm flex items-center gap-2 hover:bg-[#FAFAFD] transition-colors">
+          <button onClick={handleExport} className="erp-btn">
             <svg className="w-4 h-4 text-[#6B6B7B]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
             Export
           </button>

@@ -112,7 +112,7 @@ export function SupplierPanel() {
   return (
     <div style={{ display: "grid", gap: "24px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ margin: 0, fontSize: "28px", fontWeight: "bold" }}>Suppliers</h1>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Suppliers</h2>
         <Button onClick={() => { setShowForm(!showForm); setEditingId(null); setFormData({ name: "", contact: "", email: "", phone: "", address: "", tax_id: "", payment_terms: "NET30" }); }}>
           {showForm ? "Cancel" : "Add Supplier"}
         </Button>

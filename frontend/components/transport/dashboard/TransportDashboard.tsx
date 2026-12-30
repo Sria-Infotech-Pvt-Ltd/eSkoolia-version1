@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Transport Command Center — /transport (Master Prompt §7.1). Exam Command
  * Center layout. Figures come from stored records: the dashboard summary API
@@ -93,27 +94,12 @@ export function TransportDashboard() {
 
   return (
     <TransportPage hub>
-      <Breadcrumb items={[{ label: "Dashboard", href: "/dashboard" }, { label: "Transport", href: "/transport" }, { label: "Command Center" }]} />
-
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 16, marginBottom: 22 }}>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: T.exInk2 }}>
-            Transport · {TODAY.toLocaleDateString("en-IN", { weekday: "long", day: "2-digit", month: "short", year: "numeric" })}
-          </div>
-          <h1 style={{ margin: "6px 0 8px", fontSize: 34, lineHeight: 1.15, letterSpacing: "-0.01em" }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: T.exInk1 }}>Every route, </span>
-            <span className="tp-serif" style={{ fontStyle: "italic", fontWeight: 500, color: T.exPu }}>every child, accounted for.</span>
-          </h1>
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: T.exInk2, maxWidth: 640 }}>
-            {plural(state.routes.length, "active route")} and {plural(vehicles.length, "vehicle")} on record. Track buses live, clear today&apos;s
-            alerts and keep fleet compliance current — all from one place.
-          </p>
-        </div>
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: T.exInk2 }}>
+      <ErpTitle title="Transport" accent="Command Center"
+        sub={<>{plural(state.routes.length, "active route")} and {plural(vehicles.length, "vehicle")} on record. Track buses, clear today&apos;s alerts and keep vehicle papers current.</>}
+        actions={<div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: T.exInk2 }}>
           <span aria-hidden style={{ width: 8, height: 8, borderRadius: 999, background: T.dotOk }} />
           {d?.lastSynced ? `Last GPS sync ${clockOf(d.lastSynced)}` : "No GPS positions received yet"}
-        </div>
-      </div>
+        </div>} />
 
       <div className="tp-stat-grid">
         <StatTile loading={loading} icon={Bus} tone="neutral" label="Buses on road now" value={`${onRoad} / ${vehicles.length}`}

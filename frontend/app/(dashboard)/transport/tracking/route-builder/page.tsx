@@ -1,4 +1,5 @@
 'use client';
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { API_BASE_URL } from '@/lib/api';
 import { useEffect, useState, useCallback } from 'react';
@@ -143,14 +144,11 @@ export default function RouteBuilderPage() {
   };
 
   return (
-    <div className="grid gap-6 p-6 lg:grid-cols-3">
+    <div className="erp-frame erp-frame--solo">
+    <ErpTitle title="Route Builder" sub="Click on map to add stops, then save your route" />
+    <div className="grid gap-4 lg:grid-cols-3">
       {/* Left: Route Details & Stops List */}
       <div className="lg:col-span-1 space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Route Builder</h1>
-          <p className="text-sm text-slate-500">Click on map to add stops, then save your route</p>
-        </div>
-
         {/* Messages */}
         {message && (
           <div className={`rounded-lg p-3 text-sm ${message.type === 'success' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}>
@@ -284,6 +282,7 @@ export default function RouteBuilderPage() {
           </div>
         )}
       </div>
+    </div>
     </div>
   );
 }

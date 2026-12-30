@@ -838,26 +838,12 @@ export function StudentCategoryManagerPanel() {
   return (
     <div className="legacy-panel student-category-manager">
       <main className="page">
-        <section className="sms-breadcrumb mb-20">
-          <div className="container-fluid">
-          <div className="crumbs">
-            <Link href="/dashboard">Dashboard</Link>
-            <span>/</span>
-            <Link href="/students">Student Info</Link>
-            <span>/</span>
-            <span>Categories</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="admin-visitor-area up_st_admin_visitor">
+        <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">
-          <div className="head-row">
+          <div className="erp-head">
             <div>
-              <h1>
-                Student <span>Categories</span>
-              </h1>
-              <p>Classification tags used across admissions, fee rules, and reporting.</p>
+              <h1 className="erp-title">Student <em>Categories</em></h1>
+              <p className="erp-sub">Classification tags used across admissions, fee rules, and reporting.</p>
             </div>
             <button type="button" className="btn-primary" onClick={openCreateDrawer}>
               <Plus size={16} strokeWidth={2} className="btn-icon" aria-hidden="true" />

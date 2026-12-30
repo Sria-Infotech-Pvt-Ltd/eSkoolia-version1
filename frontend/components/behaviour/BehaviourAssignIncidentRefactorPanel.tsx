@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -285,21 +286,8 @@ export default function BehaviourAssignIncidentRefactorPanel() {
   };
 
   return (
-    <div className="legacy-panel pb-28">
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="m-0 text-2xl font-bold">Student Incident Assignment</h1>
-            <div className="flex gap-2 text-sm text-[var(--text-muted)]">
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Behaviour Records</span>
-              <span>/</span>
-              <span>Assign Incident</span>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="erp-frame erp-frame--solo legacy-panel pb-28">
+      <ErpTitle title="Student Incident Assignment" />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">

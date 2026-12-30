@@ -331,15 +331,13 @@ export function DocumentBrandingPanel() {
   );
 
   return (
-    <div>
+    <div className="erp-frame erp-frame--solo">
 
       {/* ── Minimal page header ─────────────────────────────────── */}
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 22, gap: 16, flexWrap: "wrap" }}>
+      <div className="erp-head">
         <div>
-          <h1 style={{ fontSize: 21, fontWeight: 700, color: "var(--ink-1)", margin: 0, display: "flex", alignItems: "baseline", gap: 8 }}>
-            Document <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "var(--pu)", fontSize: 25 }}>Branding</em>
-          </h1>
-          <p style={{ margin: "3px 0 0", fontSize: 12, color: "var(--ink-3)" }}>Header applied to every PDF in the ERP</p>
+          <h1 className="erp-title">Document <em>Branding</em></h1>
+          <p className="erp-sub">Header applied to every PDF in the ERP</p>
         </div>
         <button className="db-save-btn" onClick={() => { void handleSave().catch(() => {}); }} disabled={saving || loading}
           style={{ display: "inline-flex", alignItems: "center", gap: 7, background: "linear-gradient(135deg,var(--pu) 0%,var(--pu-deep) 100%)", color: "#fff", border: "none", borderRadius: 9, padding: "9px 20px", fontSize: 13, fontWeight: 700, cursor: saving || loading ? "default" : "pointer", opacity: saving || loading ? 0.6 : 1, boxShadow: "0 6px 18px -8px var(--pu)", flexShrink: 0 }}>

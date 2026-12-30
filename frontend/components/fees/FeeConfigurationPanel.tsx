@@ -3726,15 +3726,10 @@ export default function FeeConfigurationPanel() {
 
       <div>
         {/* ── Page header ────────────────────────────────────────────── */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+        <div className="erp-head">
           <div>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.09em", color: "#6D4AFF", marginBottom: 6, textTransform: "uppercase" }}>
-              Configurable Fee Engine
-            </div>
-            <h1 style={{ margin: "0 0 8px", fontSize: 32, fontWeight: 700, color: "#181B2A", lineHeight: 1.1 }}>
-              Fee Configuration
-            </h1>
-            <p style={{ margin: 0, fontSize: 14, color: "#A0A3B8", lineHeight: 1.5 }}>
+            <h1 className="erp-title">Fee <em>Configuration</em></h1>
+          <p className="erp-sub">
               Create groups, fee types, schedules, concessions, and late fee rules without hardcoded school assumptions.
             </p>
           </div>

@@ -1265,7 +1265,7 @@ export default function AssignPermissionPanel({ roleId, onBack }: AssignPermissi
 
       <style jsx>{`
         .assign-permission-panel { font-family: var(--font-manrope), system-ui, sans-serif; }
-        .page { background: #f8f8fc; border-radius: 16px; padding: 18px; }
+        .page { margin: 8px; background: var(--erp-frame-bg); border: 1px solid var(--erp-line); border-radius: 16px; padding: 18px; }
         .page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 24px; background: #ffffff; border: 1px solid rgba(0,0,0,.08); border-radius: 12px; }
         .page-head h1 { margin: 0; font-size: 32px; font-weight: 700; line-height: 1.15; letter-spacing: -.02em; color: #0f172a; font-family: var(--font-playfair-display), Georgia, serif; }
         .page-head h1 em { color: #6c3ce1; font-family: var(--font-playfair-display), Georgia, serif; font-style: italic; font-weight: 400; }

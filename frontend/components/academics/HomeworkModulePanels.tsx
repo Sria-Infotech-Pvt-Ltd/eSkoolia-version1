@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { toLocalISODate } from "@/lib/local-date";
 import { openUploadedFile } from "@/lib/open-uploaded-file";
 import { FormEvent, useEffect, useMemo, useState } from "react";
@@ -156,11 +157,9 @@ function fieldStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
     padding: "0 12px",
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     cursor: "pointer",
   } as const;

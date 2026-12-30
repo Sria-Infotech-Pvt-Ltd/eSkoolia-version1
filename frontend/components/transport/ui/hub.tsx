@@ -5,6 +5,7 @@
  * ModuleCard, Needs-attention item, Quick-action row. Those are private to that
  * page, so they are rebuilt here to the same spec (Master Prompt §4.3, §4.6–§4.8).
  */
+import { LiveNumber } from "@/components/common/LiveNumber";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { RhythmPill } from "./controls";
@@ -40,7 +41,7 @@ export function StatTile({
 }: { icon: React.ElementType; label: string; value: string; note: string; tone?: StatTone; loading?: boolean }) {
   const c = STAT_TONE[tone];
   return (
-    <div style={{ background: "#fff", border: `1px solid ${T.exBd}`, borderRadius: 14, padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
+    <div className="erp-live" style={{ background: "#fff", border: `1px solid ${T.exBd}`, borderRadius: 14, padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
       {loading ? (
         <>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -57,7 +58,7 @@ export function StatTile({
               <Icon size={13} color={c.icon} strokeWidth={2} />
             </span>
           </div>
-          <div style={{ fontSize: 30, fontWeight: 700, lineHeight: 1, color: c.value }}>{value}</div>
+          <div style={{ fontSize: 30, fontWeight: 700, lineHeight: 1, color: c.value }}><LiveNumber value={value} /></div>
           <div style={{ fontSize: 12, lineHeight: 1.4, color: T.exInk2 }}>{note}</div>
         </>
       )}

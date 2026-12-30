@@ -1,4 +1,7 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
+import { ErpSwitch } from "@/components/common/ErpSwitch";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -288,8 +291,8 @@ function AcademicYearsSection() {
           {fieldErrors.date ? <span style={{ display: "block", fontSize: 12, color: "#dc2626" }}>{fieldErrors.date}</span> : null}
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer", paddingBottom: 4 }}><input type="checkbox" checked={isCurrent} onChange={e => setIsCurrent(e.target.checked)} style={{ accentColor: "var(--primary)" }} /> Current</label>
-        <button type="submit" disabled={saving} style={{ height: 36, padding: "0 14px", background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", opacity: saving ? 0.85 : 1 }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>
-        {isEditMode ? <button type="button" onClick={reset} style={{ height: 36, padding: "0 14px", background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
+        <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer", opacity: saving ? 0.85 : 1 }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>
+        {isEditMode ? <button type="button" onClick={reset} style={{ ...erpButtonColors("#6b7280"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
       </form>
       {error && <p style={{ color: "var(--warning)", fontSize: 13, marginBottom: 8 }}>{error}</p>}
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -303,8 +306,8 @@ function AcademicYearsSection() {
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", fontSize: 13, color: "var(--text-muted)" }}>{formatDisplayDate(y.end_date)}</td>
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{y.is_current ? <span style={{ color: "#22c55e", fontSize: 12, fontWeight: 600 }}>✓ Active</span> : null}</td>
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
-              <button type="button" onClick={() => edit(y)} style={{ height: 28, padding: "0 10px", background: "#0ea5e9", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
-              <button type="button" onClick={() => void remove(y)} style={{ height: 28, padding: "0 10px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
+              <button type="button" onClick={() => edit(y)} style={{ ...erpButtonColors("#0ea5e9"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+              <button type="button" onClick={() => void remove(y)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
             </td>
           </tr>
         ))}</tbody>
@@ -318,8 +321,8 @@ function AcademicYearsSection() {
               {CORE_PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
         </div>
       </div>
     </div>
@@ -643,8 +646,8 @@ function ClassesSection() {
           <span style={classErrorStyle}>{fieldErrors.name || ""}</span>
         </div>
         <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
-          <button type="submit" disabled={saving} style={{ height: 36, padding: "0 14px", background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>
-          {isEditMode ? <button type="button" onClick={reset} style={{ height: 36, padding: "0 14px", background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
+          <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>
+          {isEditMode ? <button type="button" onClick={reset} style={{ ...erpButtonColors("#6b7280"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
         </div>
       </form>
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
@@ -658,7 +661,7 @@ function ClassesSection() {
             setBulkDeleteOpen(true);
           }}
           disabled={!selectedIds.length || bulkDeleting}
-          style={{ height: 32, padding: "0 12px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: selectedIds.length && !bulkDeleting ? "pointer" : "not-allowed", opacity: selectedIds.length && !bulkDeleting ? 1 : 0.6 }}
+          style={{ ...erpButtonColors("#dc2626"), height: 32, padding: "0 12px", borderRadius: 8, cursor: selectedIds.length && !bulkDeleting ? "pointer" : "not-allowed", opacity: selectedIds.length && !bulkDeleting ? 1 : 0.6 }}
         >
           {bulkDeleting ? "Deleting..." : "Delete Selected"}
         </button>
@@ -675,8 +678,8 @@ function ClassesSection() {
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{c.name}</td>
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", fontSize: 13, color: "var(--text-muted)" }}>{(c.sections || []).map(s => s.name).join(", ") || "—"}</td>
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
-              <button type="button" onClick={() => edit(c)} style={{ height: 28, padding: "0 10px", background: "#0ea5e9", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
-              <button type="button" onClick={() => setDeleteCandidate(c)} style={{ height: 28, padding: "0 10px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
+              <button type="button" onClick={() => edit(c)} style={{ ...erpButtonColors("#0ea5e9"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+              <button type="button" onClick={() => setDeleteCandidate(c)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
             </td>
           </tr>
         ))}</tbody>
@@ -697,8 +700,8 @@ function ClassesSection() {
               {CORE_PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
         </div>
       </div>
 
@@ -735,7 +738,7 @@ function ClassesSection() {
               <button
                 type="button"
                 onClick={() => setDeleteCandidate(null)}
-                style={{ height: 36, padding: "0 14px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}
+                style={{ ...erpButtonColors("#64748b"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}
               >
                 Cancel
               </button>
@@ -748,7 +751,7 @@ function ClassesSection() {
                     void remove(target);
                   }
                 }}
-                style={{ height: 36, padding: "0 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}
+                style={{ ...erpButtonColors("#dc2626"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}
               >
                 Delete
               </button>
@@ -765,8 +768,8 @@ function ClassesSection() {
               Are you sure you want to delete {selectedIds.length} selected class{selectedIds.length === 1 ? "" : "es"}?
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setBulkDeleteOpen(false)} disabled={bulkDeleting} style={{ height: 36, padding: "0 14px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>Cancel</button>
-              <button type="button" onClick={() => void deleteSelected()} disabled={bulkDeleting} style={{ height: 36, padding: "0 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>
+              <button type="button" onClick={() => setBulkDeleteOpen(false)} disabled={bulkDeleting} style={{ ...erpButtonColors("#64748b"), height: 36, padding: "0 14px", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>Cancel</button>
+              <button type="button" onClick={() => void deleteSelected()} disabled={bulkDeleting} style={{ ...erpButtonColors("#dc2626"), height: 36, padding: "0 14px", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>
                 {bulkDeleting ? "Deleting..." : "Delete"}
               </button>
             </div>
@@ -1047,12 +1050,12 @@ function SubjectsSection() {
           <span style={subjectErrorStyle}>{fieldErrors.subject_type || ""}</span>
         </div>
         <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
-          <button type="submit" disabled={saving} style={{ height: 36, padding: "0 14px", background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", opacity: saving ? 0.85 : 1 }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>
-          {isEditMode ? <button type="button" onClick={reset} style={{ height: 36, padding: "0 14px", background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
+          <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer", opacity: saving ? 0.85 : 1 }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>
+          {isEditMode ? <button type="button" onClick={reset} style={{ ...erpButtonColors("#6b7280"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
         </div>
       </form>
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
-        <button type="button" onClick={() => { if (!selectedIds.length) { setError("Select at least one subject to delete."); return; } setBulkDeleteOpen(true); }} disabled={!selectedIds.length || bulkDeleting} style={{ height: 32, padding: "0 12px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: selectedIds.length && !bulkDeleting ? "pointer" : "not-allowed", opacity: selectedIds.length && !bulkDeleting ? 1 : 0.6 }}>
+        <button type="button" onClick={() => { if (!selectedIds.length) { setError("Select at least one subject to delete."); return; } setBulkDeleteOpen(true); }} disabled={!selectedIds.length || bulkDeleting} style={{ ...erpButtonColors("#dc2626"), height: 32, padding: "0 12px", borderRadius: 8, cursor: selectedIds.length && !bulkDeleting ? "pointer" : "not-allowed", opacity: selectedIds.length && !bulkDeleting ? 1 : 0.6 }}>
           {bulkDeleting ? "Deleting..." : "Delete Selected"}
         </button>
       </div>
@@ -1067,8 +1070,8 @@ function SubjectsSection() {
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", fontSize: 13, color: "var(--text-muted)" }}>{s.code || "—"}</td>
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", fontSize: 13, textTransform: "capitalize" }}>{s.subject_type}</td>
             <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
-              <button type="button" onClick={() => edit(s)} style={{ height: 28, padding: "0 10px", background: "#0ea5e9", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
-              <button type="button" onClick={() => setDeleteCandidate(s)} style={{ height: 28, padding: "0 10px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
+              <button type="button" onClick={() => edit(s)} style={{ ...erpButtonColors("#0ea5e9"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+              <button type="button" onClick={() => setDeleteCandidate(s)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
             </td>
           </tr>
         ))}</tbody>
@@ -1082,8 +1085,8 @@ function SubjectsSection() {
               {CORE_PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
         </div>
       </div>
 
@@ -1097,7 +1100,7 @@ function SubjectsSection() {
               {deleteCandidate.code ? <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: 13 }}>({deleteCandidate.code})</span> : null}
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setDeleteCandidate(null)} style={{ height: 36, padding: "0 14px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button>
+              <button type="button" onClick={() => setDeleteCandidate(null)} style={{ ...erpButtonColors("#64748b"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button>
               <button
                 type="button"
                 onClick={() => {
@@ -1105,7 +1108,7 @@ function SubjectsSection() {
                   setDeleteCandidate(null);
                   if (target) void remove(target);
                 }}
-                style={{ height: 36, padding: "0 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}
+                style={{ ...erpButtonColors("#dc2626"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}
               >
                 Delete
               </button>
@@ -1122,8 +1125,8 @@ function SubjectsSection() {
               Are you sure you want to delete {selectedIds.length} selected subject{selectedIds.length === 1 ? "" : "s"}?
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setBulkDeleteOpen(false)} disabled={bulkDeleting} style={{ height: 36, padding: "0 14px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>Cancel</button>
-              <button type="button" onClick={() => void deleteSelected()} disabled={bulkDeleting} style={{ height: 36, padding: "0 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>
+              <button type="button" onClick={() => setBulkDeleteOpen(false)} disabled={bulkDeleting} style={{ ...erpButtonColors("#64748b"), height: 36, padding: "0 14px", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>Cancel</button>
+              <button type="button" onClick={() => void deleteSelected()} disabled={bulkDeleting} style={{ ...erpButtonColors("#dc2626"), height: 36, padding: "0 14px", borderRadius: 8, cursor: bulkDeleting ? "not-allowed" : "pointer" }}>
                 {bulkDeleting ? "Deleting..." : "Delete"}
               </button>
             </div>
@@ -1377,8 +1380,8 @@ function SectionsSection() {
           <span style={sectionErrorStyle}>{fieldErrors.capacity || ""}</span>
         </div>
         <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
-          <button type="submit" disabled={saving} style={{ height: 36, padding: "0 14px", background: "var(--primary)", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>{saving ? "…" : isEditMode ? "Update" : "Add"}</button>
-          {isEditMode ? <button type="button" onClick={reset} style={{ height: 36, padding: "0 14px", background: "#6b7280", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
+          <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>{saving ? "…" : isEditMode ? "Update" : "Add"}</button>
+          {isEditMode ? <button type="button" onClick={reset} style={{ ...erpButtonColors("#6b7280"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button> : null}
         </div>
       </form>
       <p style={{ marginTop: 0, marginBottom: 10, fontSize: 11, color: "var(--text-muted)" }}>Use comma to add multiple sections in one go. Class and capacity stay selected after save for quick repeat add.</p>
@@ -1394,8 +1397,8 @@ function SectionsSection() {
               <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>{s.name}</td>
               <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", fontSize: 13, color: "var(--text-muted)" }}>{s.capacity ?? 0}</td>
               <td style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6 }}>
-                <button type="button" onClick={() => edit(s)} style={{ height: 28, padding: "0 10px", background: "#0ea5e9", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
-                <button type="button" onClick={() => setDeleteCandidate(s)} style={{ height: 28, padding: "0 10px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
+                <button type="button" onClick={() => edit(s)} style={{ ...erpButtonColors("#0ea5e9"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Edit</button>
+                <button type="button" onClick={() => setDeleteCandidate(s)} style={{ ...erpButtonColors("#dc2626"), height: 28, padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>Delete</button>
               </td>
             </tr>
           );
@@ -1410,8 +1413,8 @@ function SectionsSection() {
               {CORE_PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
-          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ height: 32, padding: "0 12px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))} disabled={currentPage <= 1} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage <= 1 ? "not-allowed" : "pointer" }}>Previous</button>
+          <button type="button" onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))} disabled={currentPage >= totalPages} style={{ ...erpButtonColors("#64748b"), height: 32, padding: "0 12px", borderRadius: 8, cursor: currentPage >= totalPages ? "not-allowed" : "pointer" }}>Next</button>
         </div>
       </div>
 
@@ -1427,7 +1430,7 @@ function SectionsSection() {
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setDeleteCandidate(null)} style={{ height: 36, padding: "0 14px", background: "#64748b", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}>Cancel</button>
+              <button type="button" onClick={() => setDeleteCandidate(null)} style={{ ...erpButtonColors("#64748b"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button>
               <button
                 type="button"
                 onClick={() => {
@@ -1435,7 +1438,7 @@ function SectionsSection() {
                   setDeleteCandidate(null);
                   if (target) void remove(target);
                 }}
-                style={{ height: 36, padding: "0 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer" }}
+                style={{ ...erpButtonColors("#dc2626"), height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}
               >
                 Delete
               </button>
@@ -1462,34 +1465,9 @@ export function CoreSetupPanel({ initialTab = "years" }: CoreSetupPanelProps) {
   ];
 
   return (
-    <section>
-      <div style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0, fontSize: 24 }}>Core Setup</h1>
-        <p style={{ marginTop: 8, color: "var(--text-muted)" }}>Configure academic years, classes, sections, and subjects.</p>
-      </div>
-
-      {/* Tab bar */}
-      <div style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
-        {tabs.map(t => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            style={{
-              padding: "8px 16px",
-              border: "none",
-              background: "transparent",
-              borderBottom: tab === t.key ? "2px solid var(--primary)" : "2px solid transparent",
-              color: tab === t.key ? "var(--primary)" : "var(--text-muted)",
-              fontWeight: tab === t.key ? 600 : 400,
-              cursor: "pointer",
-              fontSize: 14,
-              marginBottom: -1,
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+    <section className="erp-frame erp-frame--solo">
+      <ErpTitle title="Core Setup" sub="Configure academic years, classes, sections, and subjects."
+        tabs={<ErpSwitch label="Core setup" options={tabs.map((t) => ({ id: t.key, label: t.label }))} value={tab} onChange={setTab} />} />
 
       <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: "var(--radius)", padding: 16 }}>
         {tab === "years" && <AcademicYearsSection />}

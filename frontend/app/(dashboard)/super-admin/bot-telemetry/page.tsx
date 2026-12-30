@@ -39,14 +39,11 @@ export default function BotTelemetryPage() {
   useEffect(() => { load(); }, []);
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Bot className="h-5 w-5 text-[var(--pu)]" />
-          <div>
-            <h1 className="text-lg font-semibold text-[var(--ink-1)]">Ask eSkoolia — Bot Telemetry</h1>
-            <p className="text-sm text-[var(--ink-3)]">Recognition rate per resolver, across every school.</p>
-          </div>
+    <div className="erp-frame erp-frame--solo" >
+      <div className="erp-head">
+        <div className="erp-head__text">
+          <h1 className="erp-title">Bot <em>Telemetry</em></h1>
+          <p className="erp-sub">Ask eSkoolia. Recognition rate per resolver, across every school.</p>
         </div>
         <button
           onClick={load}

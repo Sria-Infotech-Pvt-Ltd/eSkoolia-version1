@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -77,10 +79,8 @@ function textAreaStyle(hasError = false) {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 12px",
     cursor: "pointer",
@@ -474,25 +474,11 @@ export function AdmissionFollowUpPanel({ inquiryId }: { inquiryId: number }) {
   }, [item, today]);
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       <ToastContainer position="top-right" newestOnTop />
 
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <h1 style={{ margin: 0, fontSize: 24 }}>Admission Follow-Up</h1>
-            <nav aria-label="Breadcrumb">
-              <ol style={{ display: "flex", gap: 8, color: "var(--text-muted)", fontSize: 13, listStyle: "none", margin: 0, padding: 0 }}>
-                <li><a href="/dashboard">Dashboard</a></li>
-                <li>/</li>
-                <li><button type="button" onClick={() => router.push("/administration/admission-query")} style={{ border: 0, background: "transparent", color: "var(--text-muted)", cursor: "pointer", padding: 0 }}>Admission Query</button></li>
-                <li>/</li>
-                <li aria-current="page">Follow Up</li>
-              </ol>
-            </nav>
-          </div>
-        </div>
-      </section>
+      <ErpTitle title="Admission Follow-Up"
+        actions={<button type="button" className="erp-btn" onClick={() => router.push("/administration/admission-query")}>Admission Query</button>} />
 
       <section className="admin-visitor-area up_admin_visitor">
         <div className="container-fluid p-0" style={{ display: "grid", gap: 12 }}>

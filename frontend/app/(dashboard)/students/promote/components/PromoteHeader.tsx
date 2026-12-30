@@ -28,33 +28,10 @@ export default function PromoteHeader({
   totalStudents,
 }: Props) {
   return (
-    <div className="flex items-start justify-between gap-4 mb-5 flex-wrap">
+    <div className="erp-head">
       <div className="min-w-0">
-        <h1
-          style={{
-            margin: 0,
-            fontFamily: 'var(--font-playfair), "Playfair Display", Georgia, serif',
-            fontSize: '32px',
-            fontWeight: 700,
-            lineHeight: 1.15,
-            letterSpacing: '-0.02em',
-            color: '#0f172a',
-          }}
-        >
-          Student{' '}
-          <span
-            style={{
-              color: '#6c3ce1',
-              fontFamily: 'var(--font-playfair), "Playfair Display", Georgia, serif',
-              fontStyle: 'italic',
-              fontSize: '32px',
-              fontWeight: 400,
-            }}
-          >
-            Promote
-          </span>
-        </h1>
-        <p className="text-sm text-[#6B6B80] mt-0.5">
+        <h1 className="erp-title">Student <em>Promote</em></h1>
+        <p className="erp-sub">
           Manage year-end promotions
           {typeof totalStudents === 'number' ? ` · ${totalStudents} students` : ''}
         </p>

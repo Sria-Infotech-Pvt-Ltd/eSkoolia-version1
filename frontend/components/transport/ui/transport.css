@@ -71,23 +71,17 @@
 .tp-skel { background: #E5E7EB; border-radius: 6px; animation: tp-skel 1.2s infinite; }
 
 /* ─── Page frame (§3.3) ─── */
-.tp-wrap { background: #FAFAFB; padding: 12px 20px 40px; min-height: 100%; }
-.tp-frame { background: #f8f8fc; border: 1px solid #dfdfea; border-radius: 16px; padding: 18px; }
-.tp-frame--hub { padding: 24px; }
-/* Drivers / Attendants: less stacked wrapper + frame padding (mobile rules below still apply) */
-.tp-wrap--compact { padding: 6px 20px 8px; }
-.tp-frame--compact { padding: 12px; }
 /* styles/student-groups.css (imported globally) also defines a `.tp` chip style: padding, border,
-   radius, background and pointer cursor. Undo it on the layout root of the compact pages only;
-   flow-root keeps the sync banner's top margin inside the root (no phantom scroll). */
-.tp:has(> .tp-wrap--compact) { padding: 0; border: 0; border-radius: 0; background: transparent; cursor: auto; display: flow-root; }
-.tp-inner { max-width: 1400px; margin: 0 auto; }
+   radius, background and pointer cursor. Undo it on the layout root; flow-root keeps the sync
+   banner's top margin inside the root (no phantom scroll). */
+.tp.tp-root { padding: 0; border: 0; border-radius: 0; background: transparent; cursor: auto; display: flow-root; }
+.tp-inner { min-width: 0; }
 
 /* ─── Cards & grids ─── */
 .tp-card { background: #fff; border: 1px solid var(--tp-card-bd); border-radius: 14px; box-shadow: var(--tp-sh-2); }
 .tp-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .tp-kpi-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.tp-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.tp-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px; }
 .tp-hub-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
 .tp-module-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .tp-span2 { grid-column: 1 / -1; }
@@ -226,6 +220,4 @@
 }
 @media (max-width: 640px) {
   .tp-kpi-grid, .tp-filter-grid, .tp-form-grid { grid-template-columns: minmax(0, 1fr); }
-  .tp-wrap { padding: 8px; }
-  .tp-frame, .tp-frame--hub { padding: 8px; }
 }

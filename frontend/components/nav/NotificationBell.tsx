@@ -135,6 +135,7 @@ export function NotificationBell() {
       <button
         onClick={toggleOpen}
         title="Notifications"
+        data-unread={unreadCount > 0 && !open}
         style={{
           position: 'relative', width: 34, height: 34, borderRadius: 8, border: 'none',
           background: open ? 'var(--pu-soft)' : 'transparent', color: open ? 'var(--pu)' : 'var(--ink-2)',

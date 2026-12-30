@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { Edit3, Trash2 } from "lucide-react";
@@ -69,10 +70,8 @@ function boxStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 34,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 10px",
     cursor: "pointer",

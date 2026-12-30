@@ -691,13 +691,10 @@ export default function HrSetupPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-start justify-between mb-5">
+      <div className="erp-head">
         <div>
-          <div className="text-[11px] font-[700] tracking-[0.1em] text-[#94A3B8] uppercase mb-0.5">HR configuration</div>
-          <h1 className="text-[26px] font-[900] text-[#15172A] m-0 leading-tight">
-            Staff <em className="not-italic font-[400]" style={{ fontFamily: "var(--serif)", color: "var(--brand)" }}>setup</em>
-          </h1>
-          <p className="text-[13px] text-[#5B5E72] mt-1 m-0">Define your organisation structure — departments and designations.</p>
+          <h1 className="erp-title">Staff <em>Setup</em></h1>
+          <p className="erp-sub">Define your organisation structure — departments and designations.</p>
         </div>
         <div className="flex gap-2">
           <Link href="/hr/directory" title="Add many staff from one Excel or CSV file, on the Staff List page"

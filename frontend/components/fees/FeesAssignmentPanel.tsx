@@ -744,11 +744,10 @@ export default function FeesAssignmentPanel() {
       `}</style>
 
       {/* ── Page header ─────────────────────────────────────────────── */}
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:20}}>
+      <div className="erp-head">
         <div>
-          <div style={{fontSize:11,fontWeight:700,letterSpacing:"0.09em",color:"#6D4AFF",marginBottom:6,textTransform:"uppercase"}}>Student Fee Mapping</div>
-          <h1 style={{margin:"0 0 8px",fontSize:32,fontWeight:700,color:"#181B2A",lineHeight:1.1}}>Fee Assignment</h1>
-          <p style={{margin:0,fontSize:14,color:"#A0A3B8"}}>Assign fee structures to students class by class, with concession and override support.</p>
+          <h1 className="erp-title">Fee <em>Assignment</em></h1>
+          <p className="erp-sub">Assign fee structures to students class by class, with concession and override support.</p>
         </div>
         <div style={{display:"flex",gap:10,alignItems:"center",marginTop:8}}>
           <button

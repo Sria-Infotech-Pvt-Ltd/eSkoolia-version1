@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useState } from "react";
 import { BookOpenCheck, CheckCircle2, ClipboardList, Download } from "lucide-react";
@@ -34,12 +35,8 @@ export default function ReportsWorkspace() {
   ];
 
   return (
-    <div className="min-h-screen" style={{ background: "var(--page)", padding: "20px 24px 60px" }}>
-      <div className="mb-5">
-        <div className="text-[11px] font-bold text-[#6F767E] tracking-[0.05em] uppercase mb-1">ACADEMICS</div>
-        <h1 className="m-0 text-[28px] font-extrabold text-[#15172A]">Reports</h1>
-        <p className="mt-1.5 text-[13px] text-[#5B5E72]">Syllabus coverage, homework evaluation, and downloadable reports — pulled live from Timetable and Planning Studio.</p>
-      </div>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="Academic Reports" sub={<>Syllabus coverage, homework evaluation, and downloadable reports — pulled live from Timetable and Planning Studio.</>} />
 
       <div className="grid gap-3 mb-5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
         {tiles.map((t) => (

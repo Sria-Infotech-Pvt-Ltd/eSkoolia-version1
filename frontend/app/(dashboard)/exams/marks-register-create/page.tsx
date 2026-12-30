@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Examination › Conduct & Marks — "during exam" group: exam-day attendance,
  * then marks entry, monitored subject-by-subject and cross-checked
@@ -331,42 +332,10 @@ export default function ConductAndMarksPage() {
   }, [examId, matrixScope, matrixSubjects]);
 
   return (
-    <div style={{ minHeight: "100%", background: T.page, padding: "12px 20px 40px" }}>
-      <div style={{ background: T.card, border: `1px solid ${T.cardBorder}`, borderRadius: 16, padding: 24 }}>
-        {/* Breadcrumb */}
-        <nav style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 12 }}>
-          <Link href="/dashboard" style={{ color: T.ink2, textDecoration: "none" }}>Dashboard</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <Link href="/exams/command-center" style={{ color: T.ink2, textDecoration: "none" }}>Examinations</Link>
-          <span style={{ color: T.ink3 }}>/</span>
-          <span style={{ color: T.ink1, fontWeight: 600 }}>Conduct & Marks</span>
-        </nav>
-
-        <Link
-          href="/exams/command-center"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600,
-            color: T.ink1, textDecoration: "none", border: `1px solid ${T.borderStrong}`,
-            borderRadius: 8, padding: "6px 12px", background: "#fff", marginBottom: 16,
-          }}
-        >
-          <ArrowLeft size={13} /> Back to Command Center
-        </Link>
-
-        {/* Hero */}
-        <div style={{ marginBottom: 16 }}>
-          <Eyebrow>Conduct & Marks · {examTitle || "Loading…"}</Eyebrow>
-          <h1 style={{ margin: "6px 0 6px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 30 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: T.ink1 }}>Marks are entered</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: "italic", fontWeight: 500, color: T.purple }}>
-              by the teacher who taught it.
-            </span>
-          </h1>
-          <p style={{ fontSize: 13, color: T.ink2, lineHeight: 1.6, maxWidth: 640, margin: "0 0 14px" }}>
-            Each subject teacher takes their own roll call and enters their own marks. This screen tracks
-            who&apos;s done and who still needs a nudge.
-          </p>
-        </div>
+    <div className="erp-page">
+      <div className="erp-frame">
+        <ErpTitle title="Exam Marks" sub={<>{examTitle || "Loading…"} · Each teacher marks attendance and enters marks for their subject. See who is done and who needs a reminder.</>}
+          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
 
         <ExamContextBar
           icon={ClipboardList}

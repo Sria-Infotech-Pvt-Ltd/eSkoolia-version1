@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -346,7 +347,7 @@ function fieldStyle() {
 }
 
 function buttonStyle(color = "var(--primary)") {
-  return { height: 34, border: `1px solid ${color}`, background: color, color: "#fff", borderRadius: 8, padding: "0 10px", cursor: "pointer" } as const;
+  return { ...erpButtonColors(color), height: 34, borderRadius: 8, padding: "0 10px", cursor: "pointer" } as const;
 }
 
 function actionButtonStyle(color: string) {

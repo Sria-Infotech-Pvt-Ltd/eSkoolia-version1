@@ -66,11 +66,13 @@ export function SchoolSetup() {
   const checks = guide.checks ?? [];
 
   return (
-    <div className="max-w-5xl mx-auto p-4 md:p-6 space-y-5 text-[var(--ink-1)]">
-      <header>
-        <h1 className="text-2xl font-semibold">School setup</h1>
-        <p className="text-sm text-[var(--ink-2)] mt-1">Work from the top down. Each step is ticked by itself once the records are there, so several people can share the work.</p>
-        <div className="flex items-center gap-3 mt-4">
+    <div className="erp-frame erp-frame--solo space-y-4 text-[var(--ink-1)]">
+      <header className="erp-head">
+        <div className="erp-head__text">
+          <h1 className="erp-title">School <em>Setup</em></h1>
+          <p className="erp-sub">Work from the top down. Each step is ticked by itself once the records are there, so several people can share the work.</p>
+        </div>
+        <div className="flex items-center gap-3 basis-full">
           <div className="flex-1 h-2 rounded-full bg-[var(--bd)] overflow-hidden" role="progressbar" aria-label="Setup" aria-valuemin={0} aria-valuemax={guide.total} aria-valuenow={guide.done}>
             <div className="h-full bg-[var(--ok)]" style={{ width: `${percent}%` }} />
           </div>

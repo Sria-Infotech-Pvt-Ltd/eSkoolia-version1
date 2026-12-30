@@ -263,16 +263,11 @@ export function SmtpSettingsPanel() {
   };
 
   return (
-    <div style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 18, boxShadow: "var(--sh-1)", padding: "26px 28px" }}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+    <div className="erp-frame erp-frame--solo">
+      <div className="erp-head">
         <div>
-          <h1 style={{ fontSize: 34, fontWeight: 600, color: "var(--ink-1)", margin: 0, lineHeight: 1.05, letterSpacing: "-0.03em", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-            Email &amp; SMS{" "}
-            <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "var(--pu)", fontSize: 38, letterSpacing: "-0.02em" }}>
-              Settings
-            </em>
-          </h1>
-          <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55, maxWidth: 560 }}>
+          <h1 className="erp-title">Email &amp; SMS{" "}<em>Settings</em></h1>
+          <p className="erp-sub">
             Check that messages are going out, and set the mail server and SMS account they are sent from. One mail server is active at a time.
           </p>
         </div>

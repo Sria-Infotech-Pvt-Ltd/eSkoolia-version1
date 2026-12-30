@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 /** Who is leaving and who has left. A whole last class can be started here at once. */
 import { useSearchParams } from "next/navigation";
@@ -44,9 +45,8 @@ export function StudentsLeaving() {
   const ready = shown.filter((r) => !r.still_open?.length);
 
   return (
-    <div style={{ maxWidth: 940, margin: "0 auto", padding: "22px 18px" }}>
-      <h1 style={{ margin: 0, fontSize: 22, color: "var(--ink-1)" }}>Leaving school</h1>
-      <p style={{ ...quiet, margin: "4px 0 16px" }}>Pass-outs, transfers and students who left. Each one is settled step by step: fees, books, papers and the parent&apos;s access.</p>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="Leaving School" sub={<>Pass-outs, transfers and students who left. Each one is settled step by step: fees, books, papers and the parent&apos;s access.</>} />
       <div role="tablist" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
         {(["open", "finished"] as const).map((key) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} style={tab === key ? mainButton : plainButton}>{key === "open" ? "In progress" : "Have left"}</button>

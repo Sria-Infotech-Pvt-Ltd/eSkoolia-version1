@@ -458,7 +458,7 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
                 <button
                   onClick={saveNote}
                   disabled={!noteText.trim() || noteSaving}
-                  className="mt-2 bg-indigo-600 text-white rounded-lg px-4 py-1.5 text-xs font-medium hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                  className="mt-2 bg-[var(--erp-primary)] text-white rounded-lg px-4 py-1.5 text-xs font-medium hover:bg-[var(--erp-primary-hover)] disabled:opacity-50 transition-colors"
                 >
                   {noteSaving ? "Saving…" : "Save Note"}
                 </button>

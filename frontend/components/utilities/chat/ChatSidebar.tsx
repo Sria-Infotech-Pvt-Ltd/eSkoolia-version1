@@ -1,5 +1,6 @@
 'use client';
 
+import { Plus } from 'lucide-react';
 import React, { useState, useMemo } from 'react';
 import styles from './ChatSidebar.module.css';
 
@@ -94,7 +95,7 @@ const ChatSidebar: React.FC<ChatSidebarProps> = ({
           onClick={activeTab === 'groups' ? onOpenCreateGroup : onOpenNewChat}
           title={activeTab === 'groups' ? 'Create Group' : 'New Chat'}
         >
-          ➕
+          <Plus size={16} strokeWidth={2} aria-hidden />
         </button>
       </div>
 

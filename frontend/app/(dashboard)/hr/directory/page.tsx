@@ -458,36 +458,24 @@ export default function HrDirectoryPage() {
   const totalPresent = staffList.filter((s) => s.is_present).length;
 
   return (
-    <div className="max-w-[1400px] mx-auto">
+    <div className="min-w-0">
       {/* Hero */}
       <PapersToCheck mayDecide={can("human_resource.staff.edit")} />
-      <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
+      <div className="erp-head">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.12em] text-[#64748B] font-[700] mb-1">Staff records</p>
-          <h1
-            className="text-[40px] leading-[1.1] font-[700] text-[#15172A] m-0"
-            style={{ fontFamily: "var(--serif, Georgia, serif)", letterSpacing: "-0.02em" }}
-          >
-            Staff{" "}
-            <span
-              className="italic font-[400] text-[var(--brand,#6D4AFF)]"
-              style={{ fontFamily: "var(--serif, Georgia, serif)" }}
-            >
-              list &amp; Onboarding
-            </span>
-          </h1>
-          <p className="text-[14px] text-[#64748B] mt-1 max-w-[640px]">
+          <h1 className="erp-title">Staff <em>List &amp; Onboarding</em></h1>
+          <p className="erp-sub">
             Department parent accordions with staff child rows, fast filters, and profile details in a side hover panel.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <ExportButton name="staff" columns={staffColumns} load={() => staffList}
-            className="h-10 px-4 rounded-[11px] border border-[#E8E8EE] bg-white text-[13.5px] font-[600] text-[#15172A] hover:border-[var(--brand,#6D4AFF)] hover:text-[var(--brand,#6D4AFF)]" />
+            className="erp-btn" />
           {can("human_resource.staff.add") && (
             <button
               type="button"
               onClick={() => setImporting(true)}
-              className="h-10 px-4 rounded-[11px] border border-[#E8E8EE] bg-white text-[13.5px] font-[600] text-[#15172A] hover:border-[var(--brand,#6D4AFF)] hover:text-[var(--brand,#6D4AFF)]"
+              className="erp-btn"
             >
               Import
             </button>
@@ -495,7 +483,7 @@ export default function HrDirectoryPage() {
           <button
             type="button"
             onClick={() => { window.location.href = "/hr/onboard"; }}
-            className="h-10 px-4 rounded-[11px] bg-[var(--brand,#6D4AFF)] text-white text-[13.5px] font-[700] hover:bg-[var(--strong,#4F35CC)] shadow-[0_8px_18px_-10px_rgba(108,60,225,.7)]"
+            className="erp-btn erp-btn--primary"
           >
             Onboard Staff
           </button>

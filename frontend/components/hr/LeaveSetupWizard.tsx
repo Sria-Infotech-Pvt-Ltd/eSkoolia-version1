@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * HR Leave Setup wizard — Leave Types, Entitlements, and Approval Chain.
  * Rendered as its own page (/hr/leave/setup) rather than a modal so that
@@ -1206,26 +1207,11 @@ export function LeaveSetupWizard({ onClose }: { onClose: () => void }) {
   const [wizardStep, setWizardStep] = useState(1);
 
   return (
-    <div
-      className="bg-white border border-[var(--line)] rounded-[16px] overflow-hidden max-w-[1400px] mx-auto"
-      style={{ boxShadow: "var(--shadow)" }}
-    >
-      <div className="flex items-start justify-between gap-4 p-[20px_24px] border-b border-[var(--line)]">
-        <div>
-          <div className="text-[11px] uppercase tracking-[0.08em] text-[var(--muted)] font-[700]">One-time configuration</div>
-          <h1 className="m-0 text-[26px] font-[900] leading-tight" style={{ fontFamily: "var(--serif)" }}>
-            Leave <span className="italic text-[var(--brand)]">Setup</span>
-          </h1>
-          <p className="m-0 mt-1 text-[13px] text-[var(--muted)]">
-            Define types, entitlements, and approval chains. Update anytime if policy changes.
-          </p>
-        </div>
-        <HrButton variant="ghost" onClick={onClose} className="flex-none">
-          <X size={14} /> Close Setup
-        </HrButton>
-      </div>
+    <div>
+      <ErpTitle title="Leave" accent="Setup" sub="Define types, entitlements, and approval chains. Update anytime if policy changes."
+        actions={<button type="button" className="erp-btn" onClick={onClose}><X size={14} /> Close Setup</button>} />
 
-      <div className="p-[20px_24px]">
+      <div className="erp-panel p-[20px_24px]">
         <div className="mb-6">
           <HrStepWizard steps={LEAVE_WIZARD_STEPS} currentStep={wizardStep} onStepClick={setWizardStep} />
         </div>

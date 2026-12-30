@@ -64,6 +64,11 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
     return () => { el.removeEventListener("scroll", checkNavScroll); ro.disconnect(); };
   }, [checkNavScroll, activeModules]);
 
+  // Keep the open module in sight when the menu is wider than the screen.
+  useEffect(() => {
+    navScrollRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [pathname, activeModules.length]);
+
   const scrollNav = (dir: "left" | "right") => {
     navScrollRef.current?.scrollBy({ left: dir === "left" ? -200 : 200, behavior: "smooth" });
   };
@@ -181,7 +186,7 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
               </button>
 
               {avatarOpen && (
-                <div style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, width: 190, background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, boxShadow: "var(--sh-3)", padding: 6, zIndex: 100 }}>
+                <div className="erp-pop" style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, width: 190, background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, boxShadow: "var(--sh-3)", padding: 6, zIndex: 100 }}>
                   <div style={{ padding: "6px 10px 8px", marginBottom: 4, borderBottom: "1px solid var(--bd)" }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentUserLabel}</div>
                     {me?.email && (

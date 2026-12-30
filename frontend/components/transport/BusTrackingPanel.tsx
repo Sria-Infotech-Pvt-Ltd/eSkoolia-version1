@@ -974,17 +974,13 @@ export default function BusTrackingPanel({ hideHeader = false }: BusTrackingPane
   const selectedStatusTone = selectedBus ? getStatusTone(selectedBus.status) : null;
 
   return (
-    <div className="transport-live-tracking space-y-6 pb-6">
+    <div className={hideHeader ? "transport-live-tracking space-y-6 pb-6" : "transport-live-tracking erp-frame erp-frame--solo space-y-4"}>
       {!hideHeader ? (
-        <div className="rounded-3xl border border-slate-200/70 bg-white/90 p-5 shadow-[0_20px_60px_rgba(15,23,42,0.08)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-[0.22em] text-sky-600 dark:text-sky-400">
-                <Route className="h-4 w-4" />
-                Transport Control Center
-              </div>
-              <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Live bus tracking</h1>
-              <p className="max-w-3xl text-sm text-slate-600 dark:text-slate-300">
+        <div>
+          <div className="erp-head">
+            <div className="erp-head__text">
+              <h1 className="erp-title">Live Bus <em>Tracking</em></h1>
+              <p className="erp-sub">
                 Track vehicles, review alerts, and inspect route pickup activity in one view. The map updates from the existing Django websocket channel.
               </p>
             </div>

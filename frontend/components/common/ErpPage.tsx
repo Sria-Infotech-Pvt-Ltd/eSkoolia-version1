@@ -1,5 +1,6 @@
 "use client";
 
+import { LiveNumber } from "@/components/common/LiveNumber";
 import { useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ErpTabsContext } from "./erpTabsContext";
@@ -46,21 +47,30 @@ export function ErpFrame({ children, className }: { children?: ReactNode; classN
   );
 }
 
-export function ErpTitle({ title, accent, sub, actions, as: Heading = "h1" }: {
-  title: string; accent?: string; sub?: ReactNode; actions?: ReactNode;
+export function ErpTitle({ title, accent, sub, actions, tabs, as: Heading = "h1" }: {
+  title: string;
+  /** Left out: the last word of a longer title. */
+  accent?: string;
+  sub?: ReactNode; actions?: ReactNode;
+  /** An ErpSwitch, shown under the title. */
+  tabs?: ReactNode;
   /** "h2" for the second section of a page that already has its title. */
   as?: "h1" | "h2";
 }) {
+  const cut = accent === undefined ? title.lastIndexOf(" ") : -1;
+  const first = cut > 0 ? title.slice(0, cut) : title;
+  const last = cut > 0 ? title.slice(cut + 1) : accent;
   return (
     <header className="erp-head">
       <div className="erp-head__text">
         <Heading className="erp-title">
-          {title}
-          {accent ? <> <em>{accent}</em></> : null}
+          {first}
+          {last ? <> <em>{last}</em></> : null}
         </Heading>
         {sub ? <p className="erp-sub">{sub}</p> : null}
       </div>
       {actions ? <div className="erp-actions">{actions}</div> : null}
+      {tabs}
     </header>
   );
 }
@@ -69,7 +79,7 @@ export function ErpStat({ label, value, hint, attention }: { label: string; valu
   return (
     <article className={attention ? "erp-stat erp-stat--attention" : "erp-stat"}>
       <p className="erp-stat__label">{label}</p>
-      <p className="erp-stat__value">{value}</p>
+      <p className="erp-stat__value"><LiveNumber value={value} /></p>
       <p className="erp-stat__hint">{hint ?? "\u00A0"}</p>
     </article>
   );

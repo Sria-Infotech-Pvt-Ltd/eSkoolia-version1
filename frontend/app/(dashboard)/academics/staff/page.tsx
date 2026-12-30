@@ -2,7 +2,7 @@ import { StaffAssignmentPanels } from "@/components/academics/StaffAssignmentPan
 
 export default function StaffAssignmentPage() {
   return (
-    <div className="dashboard-main overflow-y-auto h-full">
+    <div className="erp-frame erp-frame--solo">
       <StaffAssignmentPanels />
     </div>
   );

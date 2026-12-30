@@ -289,7 +289,7 @@ export function TemplatePicker({ isOpen, onClose, onSelect, inquiry }: Props) {
               <button
                 onClick={() => { if (previewBody) { onSelect(previewBody); onClose(); } }}
                 disabled={!previewBody}
-                className="ml-auto bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                className="ml-auto bg-[var(--erp-primary)] text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-[var(--erp-primary-hover)] disabled:opacity-50 transition-colors"
               >
                 Use Template →
               </button>

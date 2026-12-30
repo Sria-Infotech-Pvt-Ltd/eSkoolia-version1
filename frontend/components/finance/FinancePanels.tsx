@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -38,7 +40,7 @@ function fieldStyle() {
 }
 
 function buttonStyle(color = "var(--primary)") {
-  return { height: 34, border: `1px solid ${color}`, background: color, color: "#fff", borderRadius: 8, padding: "0 10px", cursor: "pointer" } as const;
+  return { ...erpButtonColors(color), height: 34, borderRadius: 8, padding: "0 10px", cursor: "pointer" } as const;
 }
 
 function boxStyle() {
@@ -47,20 +49,7 @@ function boxStyle() {
 
 function breadcrumb(title: string) {
   return (
-    <section className="sms-breadcrumb mb-20">
-      <div className="container-fluid">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h1 style={{ margin: 0, fontSize: 24 }}>{title}</h1>
-          <div style={{ display: "flex", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
-            <span>Dashboard</span>
-            <span>/</span>
-            <span>Finance</span>
-            <span>/</span>
-            <span>{title}</span>
-          </div>
-        </div>
-      </div>
-    </section>
+    <ErpTitle title={title} />
   );
 }
 
@@ -198,7 +187,7 @@ export function FinanceChartAccountsPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Chart Of Accounts")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={{ ...boxStyle(), marginBottom: 12 }}>
@@ -329,7 +318,7 @@ export function FinanceBankAccountsPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Bank Accounts")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={{ ...boxStyle(), marginBottom: 12 }}>
@@ -477,7 +466,7 @@ export function FinanceLedgerPanel() {
   }, [accounts]);
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Ledger Entries")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={{ ...boxStyle(), marginBottom: 12 }}>
@@ -638,7 +627,7 @@ export function FinanceFundTransferPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Fund Transfer")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={{ ...boxStyle(), marginBottom: 12 }}>

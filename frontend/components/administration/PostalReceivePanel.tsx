@@ -361,11 +361,11 @@ export function PostalReceivePanel() {
   const pageRows = filteredSorted.slice(pageStart, pageEnd);
 
   return (
-    <div className={s.root} style={{ padding: "16px 24px" }}>
+    <div className={s.root}>
       <ToastContainer position="top-right" newestOnTop closeOnClick pauseOnHover />
       
       <div className={s.pageCard}>
-        <div className={s.pageBody} style={{ padding: "20px" }}>
+        <div className={s.pageBody} style={{ padding: 0 }}>
           
           {/* Action Nav */}
           <div className={s.actionNav}>

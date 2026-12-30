@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useEffect, useMemo, useState } from "react";
 import FormInput from "@/components/common/FormInput";
@@ -200,21 +201,8 @@ export default function ReportPage() {
   }, [report]);
 
   return (
-    <div className="legacy-panel">
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="m-0 text-2xl font-bold text-slate-900">Student Behaviour Rank Report</h1>
-            <div className="flex gap-2 text-sm text-slate-500">
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Behaviour Records</span>
-              <span>/</span>
-              <span>Student Behaviour Rank Report</span>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="erp-frame erp-frame--solo legacy-panel">
+      <ErpTitle title="Student Behaviour Rank Report" />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">

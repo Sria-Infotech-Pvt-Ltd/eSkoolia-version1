@@ -1,4 +1,5 @@
 'use client';
+import { ErpPage } from "@/components/common/ErpPage";
 import { toLocalISODate } from "@/lib/local-date";
 import { useState, useEffect, useCallback, useMemo, type CSSProperties } from 'react';
 import { feesApi, listData, DueStudent, DuesClassGroup, FeesSummary, FeesGroup, YearEndFeeAmountRow, AcademicYear } from '@/lib/fees-api';
@@ -402,20 +403,13 @@ export default function YearEndPage() {
   };
 
   return (
-    <div style={{ display: 'flex', gap: 20, padding: '24px 24px 48px', alignItems: 'flex-start' }}>
+    <ErpPage title="Year" accent="End" sub="Resolve carry-forward dues, generate reports, and roll fee structures into the next academic year.">
+    <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
 
       {/* ── LEFT: main content ─────────────────────────── */}
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
 
-        {/* Page header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', color: '#6D4AFF', marginBottom: 5, textTransform: 'uppercase' as const }}>Academic Year Close</div>
-            <h1 style={{ margin: '0 0 6px', fontSize: 32, fontWeight: 800, color: '#181B2A', lineHeight: 1.1 }}>Year-End</h1>
-            <p style={{ margin: 0, fontSize: 14, color: '#A0A3B8' }}>Resolve carry-forward dues, generate reports, and roll fee structures into the next academic year.</p>
-          </div>
-        </div>
-
+        
         {/* ── Carry Forward ────────────────────────────── */}
         <div style={{ background: '#fff', border: '1px solid #E8E8EE', borderRadius: 12, overflow: 'hidden' }}>
 
@@ -838,5 +832,6 @@ export default function YearEndPage() {
         </div>
       )}
     </div>
+    </ErpPage>
   );
 }

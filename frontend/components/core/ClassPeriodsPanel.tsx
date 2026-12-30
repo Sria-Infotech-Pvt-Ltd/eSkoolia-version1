@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { FormEvent, useEffect, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -55,11 +57,9 @@ function fieldStyle() {
 
 function btnStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
     padding: "0 14px",
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     cursor: "pointer",
     fontSize: 13,
@@ -72,16 +72,7 @@ function boxStyle() {
 
 function LegacyBreadcrumb({ title, sub }: { title: string; sub: string }) {
   return (
-    <section className="sms-breadcrumb mb-20">
-      <div className="container-fluid">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h1 style={{ margin: 0, fontSize: 24 }}>{title}</h1>
-          <div style={{ display: "flex", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
-            <span>Dashboard</span><span>/</span><span>Core Setup</span><span>/</span><span>{sub}</span>
-          </div>
-        </div>
-      </div>
-    </section>
+    <ErpTitle title={title} />
   );
 }
 
@@ -163,7 +154,7 @@ export default function ClassPeriodsPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       <LegacyBreadcrumb title="Class Periods" sub="Class Periods" />
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">

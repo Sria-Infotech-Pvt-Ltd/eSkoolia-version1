@@ -1,8 +1,8 @@
+import { ErpTitle } from "@/components/common/ErpPage";
 export default function StudentsPage() {
 	return (
-		<section>
-			<h1>Students</h1>
-			<p>Select a students module from the sidebar to continue.</p>
+		<section className="erp-frame erp-frame--solo">
+			<ErpTitle title="Students" sub="Select a students module from the sidebar to continue." />
 		</section>
 	);
 }

@@ -1,5 +1,7 @@
 'use client'
 
+import { LiveNumber } from "@/components/common/LiveNumber";
+import { ErpTitle } from '@/components/common/ErpPage'
 import React, {
   useState, useEffect, useRef, useCallback,
 } from 'react'
@@ -785,17 +787,9 @@ export default function StudentGroupPage() {
     <>
       <style>{`@keyframes sgSpin{to{transform:rotate(360deg)}}`}</style>
 
-      <div className="sg-page-outer">
-      <div className="sg-page-card">
-      <div className="ph">
-        <div>
-          <div className="ph-pre">Student Information</div>
-          <div className="ph-title">Student <span>Group</span></div>
-          <div className="ph-sub">
-            Manage {stats?.totalStudents ?? '-'} students across houses &amp; clubs - assign in bulk, class by class
-          </div>
-        </div>
-        <div className="ph-actions">
+      <div className="erp-page">
+      <div className="erp-frame">
+      <ErpTitle title="Student Group" sub={<>Manage {stats?.totalStudents ?? '-'} students across houses &amp; clubs - assign in bulk, class by class</>} actions={<>
           <div className="btn-sortwell-wrap">
             <button className="btn-sortwell" onClick={()=>setSWOpen(true)}>
               <Ico.Sort /> Sortwell
@@ -810,7 +804,7 @@ export default function StudentGroupPage() {
             <Ico.Plus /> Add Group
           </button>
           <InspireHubButton onClick={() => setInspireOpen(true)} />
-        </div>
+      </>} />
         <InspireHubModal
           isOpen={inspireOpen}
           onClose={() => setInspireOpen(false)}
@@ -832,7 +826,6 @@ export default function StudentGroupPage() {
             }
           })}
         />
-      </div>
 
       <div className="stats">
         {[
@@ -845,7 +838,7 @@ export default function StudentGroupPage() {
           <div key={i} className={`sc sc-${s.tone}`}>
             <div className="sc-copy">
               <div className="sc-eyebrow">{s.eyebrow}</div>
-              <div className="sc-v">{s.val??'-'}</div>
+              <div className="sc-v"><LiveNumber value={s.val??'-'} /></div>
               <div className="sc-l">{s.lbl}</div>
             </div>
           </div>
@@ -1119,8 +1112,8 @@ export default function StudentGroupPage() {
       <div className={`toast${toastOn?' show':''}`}>
         <div className="t-dot"/><span>{toast}</span>
       </div>
-      </div>{/* sg-page-card */}
-      </div>{/* sg-page-outer */}
+      </div>{/* erp-frame */}
+      </div>{/* erp-page */}
     </>
   )
 }

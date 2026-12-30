@@ -13,7 +13,7 @@ const POINTS = [
 
 export function DocumentsStudioComingSoon() {
   return (
-    <div style={{ padding: "24px", background: "var(--bg-0)", height: "100%" }}>
+    <div className="erp-frame erp-frame--solo">
       <section
         aria-labelledby="documents-studio-soon-title"
         style={{
@@ -42,15 +42,8 @@ export function DocumentsStudioComingSoon() {
         >
           <FileBadge size={30} strokeWidth={1.8} color="var(--pu)" />
         </div>
-        <p style={{ margin: "0 0 10px", fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", color: "var(--ink-3)" }}>
-          Administration · Documents Studio
-        </p>
-        <h1
-          id="documents-studio-soon-title"
-          style={{ margin: 0, fontSize: "clamp(28px, 4.5vw, 40px)", lineHeight: 1.15, fontWeight: 700, letterSpacing: "-0.02em", color: "var(--ink)", fontFamily: '"Playfair Display", Georgia, serif' }}
-        >
-          Documents Studio{" "}
-          <span style={{ fontStyle: "italic", fontWeight: 400, color: "var(--pu)" }}>Coming Soon</span>
+        <h1 id="documents-studio-soon-title" className="erp-title">
+          Documents Studio <em>Coming Soon</em>
         </h1>
         <p style={{ margin: "14px 0 0", fontSize: 14, lineHeight: 1.6, color: "var(--ink-3)", maxWidth: 520 }}>
           ID card and certificate design, generation and printing are being improved and will be available soon.

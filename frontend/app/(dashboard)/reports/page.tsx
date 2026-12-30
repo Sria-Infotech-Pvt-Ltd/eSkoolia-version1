@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import Link from "next/link";
 import {
@@ -64,26 +65,8 @@ export default function ReportsHubPage() {
   const count = Object.values(groups).reduce((total, reports) => total + reports.length, 0);
 
   return (
-    <div>
-      <section
-        style={{
-          background: "var(--bg-1)",
-          border: "1px solid var(--bd)",
-          borderRadius: 14,
-          padding: "18px 22px",
-          marginBottom: 20,
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-        }}
-      >
-        <div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--ink-1)" }}>Reports</h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
-            {count ? `${count} ${count === 1 ? "report" : "reports"} you can open` : "There are no reports for your role. Ask the admin if you need one."}
-          </p>
-        </div>
-      </section>
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="School Reports" sub={count ? `${count} ${count === 1 ? "report" : "reports"} you can open` : "There are no reports for your role. Ask the admin if you need one."} />
 
       <div
         style={{

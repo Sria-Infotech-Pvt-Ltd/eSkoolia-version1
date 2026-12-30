@@ -296,7 +296,7 @@ export function ClassWorkspace({
           </button>
           <button
             onClick={onNewInquiry}
-            className="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 flex items-center gap-1.5 hidden"
+            className="bg-[var(--erp-primary)] text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-[var(--erp-primary-hover)] flex items-center gap-1.5 hidden"
             style={{ display: 'none' }}
           >
             <Plus size={13} /> New Inquiry
@@ -357,14 +357,14 @@ export function ClassWorkspace({
             onClick={() => setActiveStage(t.key)}
             className={`relative flex-shrink-0 rounded-full px-3 py-1 text-sm transition-colors ${
               activeStage === t.key
-                ? "bg-indigo-600 text-white"
+                ? "bg-[var(--erp-primary)] text-white"
                 : "bg-gray-100 text-gray-600 hover:bg-gray-200"
             }`}
           >
             {activeStage === t.key && (
               <motion.span
                 layoutId="stage-tab-indicator"
-                className="absolute inset-0 bg-indigo-600 rounded-full -z-10"
+                className="absolute inset-0 bg-[var(--erp-primary)] rounded-full -z-10"
               />
             )}
             {t.label}

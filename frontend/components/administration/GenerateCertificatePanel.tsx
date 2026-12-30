@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from "react";
@@ -67,10 +69,8 @@ function fieldStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 36,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 12px",
     cursor: "pointer",
@@ -502,20 +502,7 @@ export function GenerateCertificatePanel() {
 
   return (
     <div className="legacy-panel">
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h1 style={{ margin: 0, fontSize: 24 }}>Generate Certificate</h1>
-            <div style={{ display: "flex", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Admin Section</span>
-              <span>/</span>
-              <span>Generate Certificate</span>
-            </div>
-          </div>
-        </div>
-      </section>
+      <ErpTitle title="Generate Certificate" />
 
       <section className="admin-visitor-area up_admin_visitor">
         <div className="container-fluid p-0">

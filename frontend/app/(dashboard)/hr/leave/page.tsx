@@ -843,12 +843,12 @@ function ApplicationsTab() {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3 mb-4">
-        <HrInput value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search staff or reason" aria-label="Search leave applications" className="w-[220px]" />
-        <HrSelect value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} aria-label="Leave type" className="w-[180px]">
+        <HrInput value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search staff or reason" aria-label="Search leave applications" style={{ width: 220 }} />
+        <HrSelect value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} aria-label="Leave type" style={{ width: 180 }}>
           <option value="">All leave types</option>
           {(types?.results ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </HrSelect>
-        <HrSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} aria-label="Status" className="w-[180px]">
+        <HrSelect value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} aria-label="Status" style={{ width: 180 }}>
           <option value="">All status</option>
           <option value="pending">Pending</option>
           <option value="approved">Approved</option>
@@ -1197,7 +1197,6 @@ export default function HrLeavePage() {
   return (
     <div>
       <HrHero
-        eyebrow="HR / Staff Management"
         title="Leave"
         accent="Management"
         sub="Monitor all leave applications, approvals, and team coverage."

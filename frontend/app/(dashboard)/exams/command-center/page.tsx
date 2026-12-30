@@ -1,4 +1,6 @@
 "use client";
+import { LiveNumber } from "@/components/common/LiveNumber";
+import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Examination · Command Center — landing hub for the Examination module.
  * Wired to the real backend (apps/exams/views.py::ExamCommandCenterSummaryAPIView,
@@ -44,7 +46,7 @@ function StatTile({ icon: Icon, iconColor, iconBg, label, value, valueColor, not
   label: string; value: string; valueColor: string; note: string; noteColor: string;
 }) {
   return (
-    <div style={{
+    <div className="erp-live" style={{
       background: "#fff", border: `1px solid ${L.border}`, borderRadius: 14,
       padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10,
     }}>
@@ -57,7 +59,7 @@ function StatTile({ icon: Icon, iconColor, iconBg, label, value, valueColor, not
           <Icon size={13} color={iconColor} strokeWidth={2} />
         </div>
       </div>
-      <div style={{ fontSize: 30, fontWeight: 700, color: valueColor, lineHeight: 1 }}>{value}</div>
+      <div style={{ fontSize: 30, fontWeight: 700, color: valueColor, lineHeight: 1 }}><LiveNumber value={value} /></div>
       <div style={{ fontSize: 12, color: noteColor, lineHeight: 1.4 }}>{note}</div>
     </div>
   );
@@ -182,34 +184,12 @@ export default function ExamCommandCenterPage() {
   const totalMarksTeachersCount = summary?.total_marks_teachers_count ?? 0;
 
   return (
-    <div style={{ minHeight: "100%", background: L.page, padding: "12px 20px 40px" }}>
-      <div style={{ background: L.card, border: `1px solid ${L.cardBorder}`, borderRadius: 16, padding: 24 }}>
-        {/* Breadcrumb */}
-        <nav style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 16 }}>
-          <Link href="/dashboard" style={{ color: L.ink2, textDecoration: "none" }}>Dashboard</Link>
-          <span style={{ color: L.ink3 }}>/</span>
-          <Link href="/exams/command-center" style={{ color: L.ink2, textDecoration: "none" }}>Examinations</Link>
-          <span style={{ color: L.ink3 }}>/</span>
-          <span style={{ color: L.ink1, fontWeight: 600 }}>Command Center</span>
-        </nav>
-
-        {/* Hero */}
-        <div style={{ marginBottom: 20 }}>
-          <Eyebrow>Examination · {termTitle}</Eyebrow>
-          <h1 style={{ margin: "4px 0 6px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, fontSize: 34 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontWeight: 900, color: L.ink1 }}>Organized by</span>
-            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontStyle: "italic", fontWeight: 500, color: L.purple }}>
-              how often it changes.
-            </span>
-          </h1>
-          <p style={{ fontSize: 13, color: L.ink2, lineHeight: 1.6, maxWidth: 640, margin: 0 }}>
-            Configuration and grading barely change year to year. Scheduling changes every cycle.
-            Five modules, grouped by that rhythm — not fourteen menu items in one flat list.
-          </p>
-        </div>
+    <div className="erp-page">
+      <div className="erp-frame">
+        <ErpTitle title="Exam" accent="Command Center" sub={<>{termTitle} · Setup, schedule, marks and results in the order you use them</>} />
 
         {/* Stat tiles */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14, marginBottom: 20 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 14, marginBottom: 20 }}>
           <StatTile
             icon={AlertTriangle} iconColor={L.danger} iconBg={L.dangerSoft}
             label="Needs your action" value={loading ? "…" : String(summary?.needs_action_count ?? 0)} valueColor={L.danger}

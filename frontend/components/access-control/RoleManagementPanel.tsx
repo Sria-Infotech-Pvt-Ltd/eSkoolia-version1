@@ -232,16 +232,13 @@ export function RoleManagementPanel() {
   };
 
   return (
-    <section style={{ maxWidth: 1280, margin: "0 auto", padding: "24px 24px 40px" }}>
+    <section className="erp-frame erp-frame--solo">
 
       {/* ── Page header ── */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start", justifyContent: "space-between", marginBottom: 20 }}>
+      <div className="erp-head">
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "var(--ink-1)" }}>
-            Role{" "}
-            <em style={{ color: "var(--pu)", fontStyle: "italic", fontWeight: 300 }}>Permission</em>
-          </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--ink-3)" }}>
+          <h1 className="erp-title">Role <em>Permission</em></h1>
+          <p className="erp-sub">
             Define roles and control which pages each role can access
           </p>
         </div>

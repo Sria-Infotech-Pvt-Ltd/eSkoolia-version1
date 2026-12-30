@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useRef, useState, useEffect, useCallback } from 'react';
+import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MODULES } from '@/lib/routes';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -123,10 +124,10 @@ export function ModuleSubNav() {
             flexShrink: 0,
           }}>
             <div style={{
-              width: 20, height: 20, borderRadius: 6,
+              width: 24, height: 24, borderRadius: 7,
               background: chipBg, display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}>
-              <mod.icon size={11} color={chipIcon} strokeWidth={1.8} />
+              <mod.icon size={13} color={chipIcon} strokeWidth={1.8} />
             </div>
             <span style={{ fontSize: 12, fontWeight: 600, color: textMuted, whiteSpace: 'nowrap' }}>
               {mod.name}
@@ -167,14 +168,14 @@ export function ModuleSubNav() {
                 onClick={subComingSoon ? (e) => e.preventDefault() : undefined}
                 style={{
                   position: 'relative',
-                  display: 'flex', alignItems: 'center', gap: 4,
+                  display: 'flex', alignItems: 'center', gap: 6,
                   height: 46, padding: '1px 14px 0',
                   fontSize: 13, fontWeight: 600,
                   lineHeight: 1.25,
                   color: isActive ? 'var(--pu)' : textMuted,
                   textDecoration: 'none', whiteSpace: 'nowrap',
                   transition: 'color 0.12s',
-                  borderBottom: isActive ? '2px solid var(--pu)' : '2px solid transparent',
+                  borderBottom: '2px solid transparent',
                   flexShrink: 0,
                   cursor: subComingSoon ? 'default' : 'pointer',
                 }}
@@ -185,7 +186,7 @@ export function ModuleSubNav() {
                   if (!isActive) (e.currentTarget as HTMLAnchorElement).style.color = textMuted;
                 }}
               >
-                {!mod.cleanTabs && <SubIcon size={12} strokeWidth={1.8} />}
+                {!mod.cleanTabs && <SubIcon size={15} strokeWidth={1.8} />}
                 {s.label}
                 {s.path === '/library/issue-desk' && lostPending > 0 && (
                   <span
@@ -195,6 +196,13 @@ export function ModuleSubNav() {
                       borderRadius: 999, padding: '1px 6px', marginLeft: 4, flexShrink: 0,
                     }}
                   >{lostPending > 99 ? '99+' : lostPending}</span>
+                )}
+                {isActive && (
+                  // Slides from the last page to this one.
+                  <motion.span layoutId="nav-page" transition={{ type: 'spring', stiffness: 420, damping: 34 }} style={{
+                    position: 'absolute', left: 10, right: 10, bottom: -2, height: 2,
+                    background: 'var(--pu)', borderRadius: 2,
+                  }} />
                 )}
                 {showSoonBadge && (
                   <span style={{

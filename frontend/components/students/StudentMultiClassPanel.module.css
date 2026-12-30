@@ -1,20 +1,18 @@
-@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap");
-
 /* ─── Root ─────────────────────────────────── */
 .root {
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   font-size: 14px;
   padding: 8px;
-  --bg: #f8f7f4;
+  --bg: var(--erp-frame-bg);
   --surface: #ffffff;
   --ink: #19162c;
   --ink-soft: #48436a;
-  --ink-mute: #908aac;
-  --ink-ghost: #c4bedd;
-  --line: #e8e3d8;
-  --line-soft: #f0ece3;
-  --primary: #6c4cf1;
-  --primary-dk: #5638d4;
+  --ink-mute: var(--erp-th);
+  --ink-ghost: #8b86a8;
+  --line: var(--erp-line);
+  --line-soft: var(--erp-row);
+  --primary: var(--erp-primary);
+  --primary-dk: var(--erp-primary-hover);
   --primary-tint: #efeaff;
   --green: #1eb980;
   --amber: #f5a623;
@@ -26,20 +24,18 @@
   --tag-sp: #a0264a;
   --tag-cl: #b5376e;
   --tag-cc: #5231b5;
-  --tag-op: #6c4cf1;
+  --tag-op: var(--erp-primary);
   --tag-err: #b3261e;
 }
 
 /* ─── Page Card ────────────────────────────── */
 .pageCard {
-  background: #f8f8fc;
-  border: 1px solid #e8e3d8;
+  background: var(--erp-frame-bg);
+  border: 1px solid var(--erp-line);
   border-radius: 16px;
-  overflow: hidden;
+  padding: 18px;
 }
-/* enforce font family on all child elements for consistency */
 .root *, .root *::before, .root *::after {
-  font-family: "Plus Jakarta Sans", sans-serif;
   box-sizing: border-box;
 }
 .root ::-webkit-scrollbar {
@@ -49,14 +45,17 @@
   background: transparent;
 }
 .root ::-webkit-scrollbar-thumb {
-  background: #d5cebc;
+  background: var(--erp-line);
   border-radius: 999px;
 }
 
 /* ─── Page Header ─────────────────────────── */
 .pageHeader {
   background: var(--surface);
-  padding: 26px 40px 0;
+  padding: 14px 24px 0;
+  margin-bottom: 16px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
 }
 .breadcrumb {
   display: flex;
@@ -132,8 +131,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 20px;
-  gap: 3px;
+  padding: 2px 18px;
+  gap: 0;
   position: relative;
 }
 .kpiCell + .kpiCell::before {
@@ -146,12 +145,13 @@
   background: var(--line);
 }
 .kpiNum {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.1;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
 }
 .kpiDot {
+  display: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -175,7 +175,7 @@
 
 /* Activity ticker */
 .activityTicker {
-  border-top: 1px dashed var(--line);
+  min-width: 0;
 }
 .tickerRow {
   display: flex;
@@ -229,7 +229,7 @@
   white-space: nowrap;
 }
 .tickerCount {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
@@ -237,7 +237,7 @@
 
 /* ─── Page Body ───────────────────────────── */
 .pageBody {
-  padding: 24px 40px 40px;
+  padding: 0;
 }
 
 /* ─── Action Nav ──────────────────────────── */
@@ -256,7 +256,7 @@
   gap: 6px;
   padding: 7px 13px;
   border-radius: 8px;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-soft);
@@ -272,11 +272,11 @@
   background: var(--bg);
 }
 .navTabActive {
-  background: var(--ink) !important;
+  background: var(--erp-primary) !important;
   color: #fff !important;
 }
 .navTabStep {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 9.5px;
   font-weight: 600;
   opacity: 0.45;
@@ -353,16 +353,16 @@
   width: 100%;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
-  background: #f9f7f0;
+  background: var(--bg-1);
   color: var(--ink-soft);
   font-size: 13px;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   padding: 7px 10px;
   outline: none;
   box-sizing: border-box;
 }
 .roInputMono {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 12px;
 }
 
@@ -398,7 +398,7 @@
   font-size: 12.5px;
   line-height: 1.5;
   color: #fff;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
 }
 .aiBannerApply {
   background: #fff;
@@ -411,7 +411,7 @@
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   transition: opacity 0.15s;
   display: inline-flex;
   align-items: center;
@@ -803,7 +803,7 @@
   border: 1px solid var(--line);
 }
 .subBadgeDim {
-  background: #f5f2e8;
+  background: var(--erp-row);
   border-color: var(--line-soft);
 }
 .subBadgeErr {
@@ -811,7 +811,7 @@
   border-color: #ffd0cc;
 }
 .badgeTag {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 8px;
   font-weight: 700;
   padding: 1px 3px;
@@ -830,7 +830,7 @@
   color: var(--red);
 }
 .badgeTotal {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 10px;
   font-weight: 600;
   color: var(--ink-ghost);
@@ -857,7 +857,7 @@
   font-weight: 600;
   padding: 9px 14px;
   cursor: pointer;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   transition: border-color 0.15s;
 }
 .btnReset:hover {
@@ -875,7 +875,7 @@
   font-weight: 600;
   padding: 9px 14px;
   cursor: pointer;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   box-shadow: 0 5px 16px -5px rgba(108, 76, 241, 0.45);
   transition: background 0.15s;
 }
@@ -904,7 +904,7 @@
   border-bottom: 1px solid var(--line-soft);
 }
 .stepBadge {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 9.5px;
   font-weight: 700;
   color: var(--primary);
@@ -975,7 +975,7 @@
   border: 1px solid var(--line);
   padding: 8px 12px;
   font-size: 13px;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   color: var(--ink);
   width: 100%;
   box-sizing: border-box;
@@ -1005,7 +1005,7 @@
   font-weight: 600;
   padding: 9px 14px;
   cursor: pointer;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   transition: background 0.15s;
 }
 .btnPrimary:hover {
@@ -1020,7 +1020,7 @@
   font-weight: 600;
   padding: 7px 13px;
   cursor: pointer;
-  font-family: "Plus Jakarta Sans", sans-serif;
+  font-family: inherit;
   transition: border-color 0.15s;
 }
 .btnGhost:hover {
@@ -1281,7 +1281,7 @@
   grid-template-columns: 22px 190px 110px 46px 1fr 88px;
   gap: 11px;
   padding: 9px 14px;
-  background: #f5f1e5;
+  background: var(--erp-th-bg);
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -1299,7 +1299,7 @@
   transition: background 0.12s;
 }
 .tblRow:hover {
-  background: #faf9f2;
+  background: var(--erp-row-hover);
 }
 .avatar {
   width: 26px;
@@ -1324,12 +1324,12 @@
   color: var(--ink);
 }
 .admNo {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 10.5px;
   color: var(--ink-soft);
 }
 .rollNo {
-  font-family: "JetBrains Mono", monospace;
+  font-family: inherit;
   font-size: 10.5px;
   color: var(--ink-soft);
 }
@@ -1515,7 +1515,7 @@
   letter-spacing: 0.06em;
 }
 .modalStuName {
-  font-family: "Instrument Serif", serif;
+  font-family: inherit;
   font-size: 22px;
   color: var(--ink);
   line-height: 1.2;
@@ -1577,7 +1577,7 @@
   to { transform: rotate(360deg); }
 }
 .previewCardInner {
-  background: #f9f7f0;
+  background: var(--bg-1);
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px 14px;

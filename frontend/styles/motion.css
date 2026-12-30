@@ -1,0 +1,163 @@
+/* ─── Motion for the whole ERP ────────────────────────────────────────────────
+   One place for how things move. Nothing here changes size, position or colour
+   once a movement has ended, and people who ask their device for less motion get none.
+   The `translate`, `scale` and `rotate` properties are used, not `transform`, so a
+   rotated arrow or a centred dialog keeps its own transform. */
+:root {
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --glide: cubic-bezier(0.16, 1, 0.3, 1);
+}
+.erp-live-number { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ── A page arrives: title first, then its sections one after another ── */
+  :where(.erp-frame, .student-list-panel > .page) > :where(header, section, article, div, table):where(:not([class*="fixed"], [style*="fixed"])) { animation: erp-rise 0.5s var(--glide) backwards; }
+  :is(.erp-frame, .student-list-panel > .page) > :nth-child(2) { animation-delay: 0.05s; }
+  :is(.erp-frame, .student-list-panel > .page) > :nth-child(3) { animation-delay: 0.1s; }
+  :is(.erp-frame, .student-list-panel > .page) > :nth-child(4) { animation-delay: 0.15s; }
+  :is(.erp-frame, .student-list-panel > .page) > :nth-child(n + 5) { animation-delay: 0.2s; }
+  :is(.erp-title, .page-head h1) em { animation: erp-write 0.8s 0.12s var(--glide) backwards; }
+
+  /* Statistic cards and the first rows of a table follow in order */
+  .erp-stats > *, .tp-kpi-grid > *, .tp-stat-grid > *, .stats-grid > *, .erp-live { animation: erp-rise 0.55s var(--glide) backwards; }
+  :is(.erp-stats, .tp-kpi-grid, .tp-stat-grid, .stats-grid) > :nth-child(2), .erp-live:nth-child(2) { animation-delay: 0.06s; }
+  :is(.erp-stats, .tp-kpi-grid, .tp-stat-grid, .stats-grid) > :nth-child(3), .erp-live:nth-child(3) { animation-delay: 0.12s; }
+  :is(.erp-stats, .tp-kpi-grid, .tp-stat-grid, .stats-grid) > :nth-child(4), .erp-live:nth-child(4) { animation-delay: 0.18s; }
+  :is(.erp-stats, .tp-kpi-grid, .tp-stat-grid, .stats-grid) > :nth-child(n + 5), .erp-live:nth-child(n + 5) { animation-delay: 0.24s; }
+
+  :is(.erp-frame, .student-list-panel > .page) tbody > tr { animation: erp-appear 0.35s ease-out backwards; }
+  :is(.erp-frame, .student-list-panel > .page) tbody > tr:nth-child(2) { animation-delay: 0.03s; }
+  :is(.erp-frame, .student-list-panel > .page) tbody > tr:nth-child(3) { animation-delay: 0.06s; }
+  :is(.erp-frame, .student-list-panel > .page) tbody > tr:nth-child(4) { animation-delay: 0.09s; }
+  :is(.erp-frame, .student-list-panel > .page) tbody > tr:nth-child(5) { animation-delay: 0.12s; }
+  :is(.erp-frame, .student-list-panel > .page) tbody > tr:nth-child(n + 6) { animation-delay: 0.15s; }
+
+  /* ── Things answer to the hand ── */
+  :is(.erp-frame, .student-list-panel > .page) :is(button, .erp-btn, .erp-tab) { transition: background-color 0.18s, border-color 0.18s, color 0.18s, box-shadow 0.18s, opacity 0.18s, scale 0.35s var(--spring); }
+  :is(.erp-frame, .student-list-panel > .page) :is(button, .erp-btn, .erp-tab):active:not(:disabled) { scale: 0.97; transition-duration: 0.18s, 0.18s, 0.18s, 0.18s, 0.18s, 0.08s; }
+  :is(.erp-frame, .student-list-panel > .page) :is(.erp-stat, .tp-card, .stat-card, .erp-live) { transition: border-color 0.25s, box-shadow 0.35s; }
+
+  /* Every icon in a link or button leans in a little when pointed at */
+  .lucide { transition: scale 0.45s var(--spring), translate 0.3s var(--glide); }
+
+  /* Menus open from their button */
+  .erp-pop { animation: erp-open 0.32s var(--glide); transform-origin: top; }
+
+  /* A clock runs once round as it appears */
+  .lucide-clock > path { transform-box: view-box; transform-origin: 12px 12px; animation: icon-turn 1.4s var(--glide); }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(.erp-frame, .student-list-panel > .page) :is(.erp-stat, .tp-card, .stat-card, .erp-live):hover { border-color: color-mix(in srgb, var(--erp-primary) 35%, var(--erp-line)); box-shadow: 0 10px 24px -14px color-mix(in srgb, var(--erp-primary) 45%, transparent); }
+  :is(a, button, summary, [role="button"], [role="tab"]):hover > .lucide:not([class*="chevron"], [class*="arrow"], [class*="loader"]),
+  .erp-live:hover .lucide { scale: 1.14; }
+  :is(a, button):hover > :is(.lucide-chevron-right, .lucide-arrow-right) { translate: 2px 0; }
+  :is(a, button):hover > :is(.lucide-chevron-left, .lucide-arrow-left) { translate: -2px 0; }
+}
+
+/* ── Animated icons ──────────────────────────────────────────────────────────
+   Each icon does what it stands for: a bell rings, a bus drives, a list is written.
+   It plays once when its link, button or card is pointed at or reached by keyboard,
+   and when its menu entry becomes the open page. */
+@media (prefers-reduced-motion: no-preference) {
+  .lucide > * { transform-box: view-box; }
+
+  :is(a:hover, a:focus-visible, button:hover, button:focus-visible, summary:hover, [role="tab"]:hover, .erp-live:hover, [data-active="true"], .erp-tab[aria-current="page"]) {
+    /* written with a pen */
+    & :is(.lucide-check, .lucide-route, .lucide-trending-up, .lucide-trending-down, .lucide-activity) > path,
+    & :is(.lucide-circle-check, .lucide-circle-check-big, .lucide-square-check-big, .lucide-clipboard-check, .lucide-shield-check, .lucide-bookmark-check) > path:last-child,
+    & .lucide-user-check > path:first-child,
+    & .lucide-heart-pulse > path:last-child,
+    & .lucide-file-text > path:nth-child(n + 3),
+    & .lucide-clipboard-list > path:nth-child(n + 3),
+    & :is(.lucide-pen-line, .lucide-square-pen) > path:first-child,
+    & .lucide-school > path:first-child { stroke-dasharray: 64; animation: icon-draw 0.7s var(--glide) backwards; }
+
+    & :is(.lucide-file-text, .lucide-clipboard-list) > :nth-child(4) { animation-delay: 0.1s; }
+    & :is(.lucide-file-text, .lucide-clipboard-list) > :nth-child(n + 5) { animation-delay: 0.2s; }
+
+    /* rings */
+    & :is(.lucide-bell, .lucide-bell-ring) { transform-origin: 50% 10%; animation: icon-ring 0.8s ease-in-out; }
+    & :is(.lucide-phone, .lucide-phone-call, .lucide-smartphone) { animation: icon-ring 0.6s ease-in-out; }
+
+    /* turns */
+    & :is(.lucide-settings, .lucide-cog) { animation: icon-turn 0.9s var(--glide); }
+    & :is(.lucide-refresh-cw, .lucide-rotate-cw):not([class*="animate-"]) { animation: icon-turn 0.7s var(--glide); }
+    & .lucide-rotate-ccw:not([class*="animate-"]) { animation: icon-turn 0.7s var(--glide) reverse; }
+    & :is(.lucide-plus, .lucide-x) { animation: icon-quarter 0.55s var(--spring); }
+    & :is(.lucide-wrench, .lucide-key-round, .lucide-palette) { animation: icon-tilt 0.7s ease-in-out; }
+
+    /* drives */
+    & :is(.lucide-bus, .lucide-car, .lucide-truck) { animation: icon-drive 0.8s ease-in-out; }
+
+    /* people nod */
+    & :is(.lucide-users, .lucide-user, .lucide-user-check, .lucide-user-plus, .lucide-user-cog, .lucide-user-search, .lucide-user-x, .lucide-user-minus) > circle { animation: icon-nod 0.6s var(--glide); }
+    & .lucide-users > path:nth-child(2) { animation: icon-nod 0.6s 0.1s var(--glide); }
+
+    /* hats and boxes hop */
+    & :is(.lucide-graduation-cap, .lucide-package, .lucide-briefcase, .lucide-map-pin, .lucide-store, .lucide-landmark) { animation: icon-hop 0.65s var(--glide); }
+
+    /* arrives, leaves */
+    & .lucide-download > :is(:first-child, :last-child) { animation: icon-drop 0.6s var(--glide); }
+    & .lucide-upload > :nth-child(-n + 2) { animation: icon-lift 0.6s var(--glide); }
+    & :is(.lucide-send, .lucide-navigation) { animation: icon-fly 0.7s var(--glide); }
+    & .lucide-log-out > :nth-child(-n + 2) { animation: icon-out 0.6s var(--glide); }
+    & :is(.lucide-mail, .lucide-message-circle, .lucide-message-square, .lucide-sticky-note, .lucide-credit-card, .lucide-banknote, .lucide-id-card, .lucide-hand-coins) { animation: icon-tilt 0.6s ease-in-out; }
+
+    /* opens its lid, its pages, its eye */
+    & .lucide-trash-2 > :nth-child(n + 4) { transform-origin: 4px 6px; animation: icon-lid 0.6s var(--glide); }
+    & :is(.lucide-book-open, .lucide-book-open-check, .lucide-book-marked, .lucide-library) { animation: icon-page 0.6s var(--glide); }
+    & .lucide-eye { animation: icon-blink 0.5s ease-in-out; }
+    & :is(.lucide-pencil, .lucide-pen, .lucide-pen-line, .lucide-square-pen) { animation: icon-scribble 0.6s ease-in-out; }
+
+    /* tiles and bars build up one by one */
+    & :is(.lucide-layout-dashboard, .lucide-layout-grid) > rect,
+    & :is(.lucide-calendar, .lucide-calendar-days, .lucide-calendar-check) > path { transform-origin: center; transform-box: fill-box; animation: icon-pop 0.45s var(--spring) backwards; }
+    & :is(.lucide-chart-column, .lucide-chart-no-axes-column, .lucide-file-chart-column, .lucide-chart-bar) > path:nth-child(n + 2) { transform-origin: bottom; transform-box: fill-box; animation: icon-grow 0.5s var(--spring) backwards; }
+    & :is(.lucide-layout-dashboard, .lucide-layout-grid, .lucide-calendar, .lucide-calendar-days, [class*="lucide-chart"], .lucide-file-chart-column) > :nth-child(2) { animation-delay: 0.06s; }
+    & :is(.lucide-layout-dashboard, .lucide-layout-grid, .lucide-calendar, .lucide-calendar-days, [class*="lucide-chart"], .lucide-file-chart-column) > :nth-child(3) { animation-delay: 0.12s; }
+    & :is(.lucide-layout-dashboard, .lucide-layout-grid, .lucide-calendar, .lucide-calendar-days, [class*="lucide-chart"], .lucide-file-chart-column) > :nth-child(n + 4) { animation-delay: 0.18s; }
+
+    /* looks for it, shines, warns, beats */
+    & :is(.lucide-search, .lucide-globe) { animation: icon-look 0.8s ease-in-out; }
+    & :is(.lucide-star, .lucide-sparkles, .lucide-trophy, .lucide-award) { animation: icon-shine 0.7s var(--glide); }
+    & :is(.lucide-triangle-alert, .lucide-circle-alert, .lucide-shield-alert) { animation: icon-shake 0.5s ease-in-out; }
+    & .lucide-heart-pulse { animation: icon-beat 0.7s ease-in-out; }
+  }
+
+  /* New notifications: the bell rings three times, with long pauses */
+  [data-unread="true"] > .lucide-bell { transform-origin: 50% 10%; animation: icon-ring-rest 6s ease-in-out 3; }
+}
+
+@keyframes erp-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes erp-appear { from { opacity: 0; } }
+@keyframes erp-write { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -10% -20% 0); } }
+@keyframes erp-open { from { opacity: 0; scale: 0.96; translate: 0 -6px; } }
+
+@keyframes icon-draw { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
+@keyframes icon-ring { 0%, 100% { rotate: 0deg; } 15% { rotate: 16deg; } 35% { rotate: -13deg; } 55% { rotate: 9deg; } 75% { rotate: -5deg; } }
+@keyframes icon-ring-rest { 0%, 14%, 100% { rotate: 0deg; } 2% { rotate: 16deg; } 5% { rotate: -13deg; } 8% { rotate: 9deg; } 11% { rotate: -5deg; } }
+@keyframes icon-turn { to { rotate: 360deg; } }
+@keyframes icon-quarter { from { rotate: 0deg; } to { rotate: 90deg; } }
+@keyframes icon-tilt { 0%, 100% { rotate: 0deg; } 35% { rotate: -14deg; } 70% { rotate: 7deg; } }
+@keyframes icon-drive { 0%, 100% { translate: 0 0; } 25% { translate: -2px 0; } 45% { translate: 3px -1px; } 60% { translate: 3px 0; } 75% { translate: 1px -0.5px; } }
+@keyframes icon-nod { 0%, 100% { translate: 0 0; } 45% { translate: 0 -2.5px; } }
+@keyframes icon-hop { 0%, 100% { translate: 0 0; rotate: 0deg; } 40% { translate: 0 -4px; rotate: -8deg; } 75% { translate: 0 0.5px; rotate: 2deg; } }
+@keyframes icon-drop { 0%, 100% { translate: 0 0; } 30% { translate: 0 -3px; } 65% { translate: 0 2px; } }
+@keyframes icon-lift { 0%, 100% { translate: 0 0; } 30% { translate: 0 2px; } 65% { translate: 0 -3px; } }
+@keyframes icon-out { 0%, 100% { translate: 0 0; } 50% { translate: 3px 0; } }
+@keyframes icon-fly { 0% { translate: 0 0; opacity: 1; } 45% { translate: 10px -10px; opacity: 0; } 46% { translate: -10px 10px; opacity: 0; } 100% { translate: 0 0; opacity: 1; } }
+@keyframes icon-lid { 0%, 100% { translate: 0 0; rotate: 0deg; } 45% { translate: 0 -2.5px; rotate: -14deg; } }
+@keyframes icon-page { 0%, 100% { scale: 1 1; } 45% { scale: 0.7 1.06; } }
+@keyframes icon-blink { 0%, 100% { scale: 1 1; } 50% { scale: 1 0.15; } }
+@keyframes icon-scribble { 0%, 100% { translate: 0 0; rotate: 0deg; } 25% { translate: -1.5px 1px; rotate: -9deg; } 50% { translate: 1px 0; rotate: 4deg; } 75% { translate: -1px 0.5px; rotate: -5deg; } }
+@keyframes icon-pop { from { scale: 0; opacity: 0; } }
+@keyframes icon-grow { from { scale: 1 0; } }
+@keyframes icon-look { 0%, 100% { translate: 0 0; } 25% { translate: -2px -1.5px; } 50% { translate: 2px -1.5px; } 75% { translate: 1px 1.5px; } }
+@keyframes icon-shine { 0% { scale: 1; rotate: 0deg; } 45% { scale: 1.3; rotate: 24deg; } 100% { scale: 1; rotate: 0deg; } }
+@keyframes icon-shake { 0%, 100% { translate: 0 0; } 20% { translate: -2px 0; } 40% { translate: 2px 0; } 60% { translate: -1.5px 0; } 80% { translate: 1px 0; } }
+@keyframes icon-beat { 0%, 100% { scale: 1; } 25% { scale: 1.2; } 45% { scale: 0.96; } 65% { scale: 1.12; } }
+
+@media print {
+  .erp-frame *, .erp-frame { animation: none !important; }
+}

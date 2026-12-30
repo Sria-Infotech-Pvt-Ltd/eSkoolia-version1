@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { FormEvent, useEffect, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { PaginationControls } from "@/components/common/PaginationControls";
@@ -52,7 +53,7 @@ function fieldStyle() {
 }
 
 function buttonStyle(color = "var(--primary)") {
-  return { height: 34, border: `1px solid ${color}`, background: color, color: "#fff", borderRadius: 8, padding: "0 10px", cursor: "pointer", fontSize: 13 } as const;
+  return { ...erpButtonColors(color), height: 34, borderRadius: 8, padding: "0 10px", cursor: "pointer", fontSize: 13 } as const;
 }
 
 function boxStyle() {

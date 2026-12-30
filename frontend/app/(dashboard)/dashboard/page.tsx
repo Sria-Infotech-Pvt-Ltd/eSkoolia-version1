@@ -1,4 +1,5 @@
 'use client';
+import { LiveNumber } from "@/components/common/LiveNumber";
 import { useState, useEffect } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Users, UserCheck, CreditCard, UserPlus, TrendingUp, AlertCircle, BookOpen, Clock } from 'lucide-react';
@@ -22,7 +23,7 @@ function KPICard({ label, value, delta, icon: Icon, ic, bg }: {
   icon: React.ElementType; ic: string; bg: string;
 }) {
   return (
-    <div style={{
+    <div className="erp-live" style={{
       background: '#fff', border: '1px solid var(--bd)',
       borderRadius: 14, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 4
     }}>
@@ -32,7 +33,7 @@ function KPICard({ label, value, delta, icon: Icon, ic, bg }: {
         </div>
         <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</span>
       </div>
-      <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--ink-1)', lineHeight: 1.2 }}>{value}</span>
+      <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--ink-1)', lineHeight: 1.2 }}><LiveNumber value={value} /></span>
       <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{delta}</span>
     </div>
   );
@@ -89,16 +90,16 @@ export default function DashboardPage() {
   ].filter((card) => card.label !== 'Fees Collected MTD' || kpi?.fees_collected_mtd != null);
 
   return (
-    <div>
+    <div className="erp-frame erp-frame--solo">
       <PageHeader
         module={{ name: 'Dashboard', path: '/dashboard' }}
         title="School"
         titleAccent="Overview"
         description="Live KPIs and key metrics across all school operations"
       />
-      <div style={{ maxWidth: 1280, margin: '0 auto', padding: '24px 24px 40px' }}>
+      <div>
         {/* KPI Grid */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14, marginBottom: 32 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14, marginBottom: 32 }}>
           {loading ? Array(8).fill(0).map((_, i) => <SkeletonCard key={i} />) : allowed && cards.map(c => <KPICard key={c.label} {...c} />)}
         </div>
 

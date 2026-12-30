@@ -1,5 +1,6 @@
 "use client";
 
+import { erpButtonColors } from "@/lib/erpButton";
 import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -42,7 +43,7 @@ function boxStyle() {
 }
 
 function buttonStyle(color = "var(--primary)") {
-  return { height: 36, border: `1px solid ${color}`, background: color, color: "#fff", borderRadius: 8, padding: "0 12px", cursor: "pointer" } as const;
+  return { ...erpButtonColors(color), height: 36, borderRadius: 8, padding: "0 12px", cursor: "pointer" } as const;
 }
 
 export default function ExamAttendanceCreatePanel() {

@@ -1,4 +1,6 @@
 "use client";
+import { erpButtonColors } from "@/lib/erpButton";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
@@ -54,10 +56,8 @@ function boxStyle() {
 
 function buttonStyle(color = "var(--primary)") {
   return {
+    ...erpButtonColors(color),
     height: 34,
-    border: `1px solid ${color}`,
-    background: color,
-    color: "#fff",
     borderRadius: 8,
     padding: "0 10px",
     cursor: "pointer",
@@ -66,20 +66,7 @@ function buttonStyle(color = "var(--primary)") {
 
 function breadcrumb(title: string) {
   return (
-    <section className="sms-breadcrumb mb-20">
-      <div className="container-fluid">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h1 style={{ margin: 0, fontSize: 24 }}>{title}</h1>
-          <div style={{ display: "flex", gap: 8, color: "var(--text-muted)", fontSize: 13 }}>
-            <span>Dashboard</span>
-            <span>/</span>
-            <span>Behaviour Records</span>
-            <span>/</span>
-            <span>{title}</span>
-          </div>
-        </div>
-      </div>
-    </section>
+    <ErpTitle title={title} />
   );
 }
 
@@ -251,10 +238,10 @@ export function BehaviourIncidentPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Incident")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
-        <div className="row" style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: 12 }}>
+        <div className="row" style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: 12, margin: 0 }}>
           <div className="white-box" style={boxStyle()}>
             <h3 style={{ marginTop: 0, marginBottom: 12 }}>{editingId ? "Edit Incident" : "Add Incident"}</h3>
             <form onSubmit={submit} style={{ display: "grid", gap: 8 }}>
@@ -456,7 +443,7 @@ export function BehaviourAssignIncidentPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Assign Incident")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={{ ...boxStyle(), marginBottom: 12 }}>
@@ -649,7 +636,7 @@ export function BehaviourStudentIncidentReportPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Student Incident Report")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <BehaviourReportCriteria title="Select Criteria" yearId={yearId} setYearId={setYearId} classId={classId} setClassId={setClassId} sectionId={sectionId} setSectionId={setSectionId} years={years} classes={classes} sections={sections} onSearch={() => void load()} />
@@ -703,7 +690,7 @@ export function BehaviourStudentRankReportPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Student Behaviour Rank Report")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <BehaviourReportCriteria title="Select Criteria" yearId={yearId} setYearId={setYearId} classId={classId} setClassId={setClassId} sectionId={sectionId} setSectionId={setSectionId} years={years} classes={classes} sections={sections} onSearch={() => void load()} />
@@ -757,7 +744,7 @@ export function BehaviourClassSectionRankReportPanel() {
   }, []);
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Class Section Wise Rank Report")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={boxStyle()}>
@@ -802,7 +789,7 @@ export function BehaviourIncidentWiseReportPanel() {
   }, []);
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Incident Wise Report")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={boxStyle()}>
@@ -868,7 +855,7 @@ export function BehaviourSettingsPanel() {
   };
 
   return (
-    <div className="legacy-panel">
+    <div className="erp-frame erp-frame--solo legacy-panel">
       {breadcrumb("Behaviour Record Setting")}
       <section className="admin-visitor-area up_st_admin_visitor"><div className="container-fluid p-0">
         <div className="white-box" style={boxStyle()}>

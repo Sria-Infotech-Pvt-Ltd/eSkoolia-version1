@@ -131,7 +131,7 @@ function KPICard({
 }) {
   const animated = useCountUp(value);
   return (
-    <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex flex-col gap-1">
+    <div className="erp-live bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex flex-col gap-1">
       <div className="flex items-start justify-between mb-2">
         <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: iconBg }}>
           <Icon size={18} color={iconColor} strokeWidth={1.8} />
@@ -296,18 +296,13 @@ export function AdmissionsAnalytics() {
   })) ?? [], [data]);
 
   return (
-    <div className="px-4 py-6 max-w-7xl mx-auto">
+    <div className="erp-frame erp-frame--solo">
 
       {/* ── Header ── */}
-      <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-            <BarChart2 size={20} color="#2563eb" strokeWidth={1.8} />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Admissions Analytics</h1>
-            <p className="text-sm text-gray-500">Conversion insights and pipeline health</p>
-          </div>
+      <div className="erp-head">
+        <div className="erp-head__text">
+          <h1 className="erp-title">Admissions <em>Analytics</em></h1>
+          <p className="erp-sub">Conversion insights and pipeline health</p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">

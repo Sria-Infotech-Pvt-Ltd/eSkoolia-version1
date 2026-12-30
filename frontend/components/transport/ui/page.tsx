@@ -1,11 +1,13 @@
 "use client";
+import { LiveNumber } from "@/components/common/LiveNumber";
+import { ErpTitle } from "@/components/common/ErpPage";
 /** Page frame, hero, KPI card and mount skeleton (Master Prompt §3.3, §4.4, §4.10, §4.22). */
 import { useEffect, useState } from "react";
 import { useTransportSection } from "./sectionContext";
 import { T } from "./tokens";
 
 /**
- * HR/Exam page frame: #FAFAFB wrapper → #f8f8fc framed card → 1400px inner.
+ * The page frame of the whole ERP (styles/erp-page.css).
  * Inside a combined page (TransportSections) the frame is already drawn, so a
  * section's own TransportPage renders its content only.
  */
@@ -18,43 +20,27 @@ export function TransportPage({ hub, compact, children }: {
   const section = useTransportSection();
   if (section) return <>{children}</>;
   return (
-    <div className={compact ? "tp-wrap tp-wrap--compact" : "tp-wrap"}>
-      <div className={hub ? "tp-frame tp-frame--hub" : compact ? "tp-frame tp-frame--compact" : "tp-frame"}>
+    <div className={compact ? "erp-page tp-wrap tp-wrap--compact" : "erp-page tp-wrap"}>
+      <div className={hub ? "erp-frame tp-frame tp-frame--hub" : compact ? "erp-frame tp-frame tp-frame--compact" : "erp-frame tp-frame"}>
         <div className="tp-inner">{children}</div>
       </div>
     </div>
   );
 }
 
-/** HR-directory hero: eyebrow, Playfair H1 (roman + italic purple), sub-copy, actions. */
+/** The page title of the whole ERP (ErpTitle). `eyebrow` names the area for the reader of the code; it is not shown. */
 export function PageHero({
-  eyebrow, title, accent, sub, actions, eyebrowAddon, compact,
+  title, accent, sub, actions, eyebrowAddon,
 }: {
   eyebrow: string; title: string; accent: string; sub: string; actions?: React.ReactNode;
-  /** Extra element on the eyebrow row (e.g. the Live Tracking "LIVE" pill). */
+  /** Extra element before the actions (e.g. the Live Tracking "LIVE" pill). */
   eyebrowAddon?: React.ReactNode;
-  /** Tighter margins (Drivers / Attendants); typography is unchanged. */
+  /** Kept for the callers; the title has one size everywhere. */
   compact?: boolean;
 }) {
   // A lower section of a combined page gets a smaller <h2> heading; the page keeps one <h1>.
   const sub2 = useTransportSection()?.primary === false;
-  const Heading = sub2 ? "h2" : "h1";
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: compact ? 12 : 16, marginBottom: compact ? 12 : 18 }}>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: compact ? 4 : 8 }}>
-          <p style={{ margin: 0, fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", color: T.muted }}>{eyebrow}</p>
-          {eyebrowAddon}
-        </div>
-        <Heading className="tp-serif" style={{ margin: 0, fontSize: sub2 ? 28 : 40, lineHeight: 1.1, fontWeight: 700, letterSpacing: "-0.02em", color: T.ink }}>
-          {title}{" "}
-          <span className="tp-serif" style={{ fontStyle: "italic", fontWeight: 400, color: T.pu }}>{accent}</span>
-        </Heading>
-        <p style={{ margin: compact ? "6px 0 0" : "10px 0 0", fontSize: 14, color: T.muted, maxWidth: compact ? 1000 : 640, lineHeight: 1.55 }}>{sub}</p>
-      </div>
-      {actions && <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>{actions}</div>}
-    </div>
-  );
+  return <ErpTitle as={sub2 ? "h2" : "h1"} title={title} accent={accent} sub={sub} actions={eyebrowAddon || actions ? <>{eyebrowAddon}{actions}</> : undefined} />;
 }
 
 /** True for the first `ms` after mount — drives KPI / stat-tile skeletons. */
@@ -82,14 +68,14 @@ export function KpiCard({
         <>
           <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: T.grey, fontWeight: 850 }}>{label}</div>
           <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 10px", marginTop: 8 }}>
-            <div style={{ fontSize: 34, fontWeight: 850, lineHeight: 1, color }}>{value}</div>
+            <div style={{ fontSize: 34, fontWeight: 850, lineHeight: 1, color }}><LiveNumber value={value} /></div>
             {sub && <div style={{ fontSize: 12, color: T.muted, minWidth: 0 }}>{sub}</div>}
           </div>
         </>
       ) : (
         <>
           <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: T.grey, fontWeight: 850 }}>{label}</div>
-          <div style={{ fontSize: 34, fontWeight: 850, lineHeight: 1, marginTop: 10, color }}>{value}</div>
+          <div style={{ fontSize: 34, fontWeight: 850, lineHeight: 1, marginTop: 10, color }}><LiveNumber value={value} /></div>
           {sub && <div style={{ fontSize: 12, color: T.muted, marginTop: 8 }}>{sub}</div>}
         </>
       )}

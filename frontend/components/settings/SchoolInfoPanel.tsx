@@ -462,17 +462,14 @@ export function SchoolInfoPanel() {
   };
 
   return (
-    <div style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 18, boxShadow: "var(--sh-1)", padding: "28px 30px" }}>
-      <h1 style={{ fontSize: 34, fontWeight: 600, color: "var(--ink-1)", margin: "0 0 5px", lineHeight: 1.05, letterSpacing: "-0.03em", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-        School{" "}
-        <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "var(--pu)", fontSize: 38, letterSpacing: "-0.02em" }}>
-          Info
-        </em>
-      </h1>
-      <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55 }}>
+    <div className="erp-frame erp-frame--solo">
+      <div className="erp-head"><div className="erp-head__text">
+        <h1 className="erp-title">School{" "}<em>Info</em></h1>
+        <p className="erp-sub">
         Auto-filled from School Tenancy — edit identity, contact, address, compliance and branding details used
         across the ERP. Jump straight to any section, or save and move on without stepping through the rest.
       </p>
+      </div></div>
 
       {loading && <div style={{ marginTop: 24, color: "var(--ink-2)", fontSize: 14 }}>Loading…</div>}
       {error && <div style={{ marginTop: 16, color: "var(--err)", fontSize: 13 }}>{error}</div>}

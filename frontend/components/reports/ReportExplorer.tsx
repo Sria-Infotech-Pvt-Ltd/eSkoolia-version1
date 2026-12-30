@@ -1,4 +1,5 @@
 "use client";
+import { ErpTitle } from "@/components/common/ErpPage";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
@@ -275,21 +276,8 @@ export default function ReportExplorer({ definition }: { definition: ReportDefin
   const totalPages = report?.total_pages ?? 1;
 
   return (
-    <div className="legacy-panel">
-      <section className="sms-breadcrumb mb-20">
-        <div className="container-fluid">
-          <div className="d-flex justify-content-between align-items-center">
-            <h1 className="m-0 text-2xl">{definition.title}</h1>
-            <div className="d-flex gap-8 text-muted-13">
-              <span>Dashboard</span>
-              <span>/</span>
-              <span>Reports</span>
-              <span>/</span>
-              <span>{definition.title}</span>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="erp-frame erp-frame--solo legacy-panel">
+      <ErpTitle title={definition.title} />
 
       <section className="admin-visitor-area up_st_admin_visitor">
         <div className="container-fluid p-0">

@@ -950,7 +950,7 @@ export default function StudentAttendancePage() {
   }, [classes, students]);
 
   return (
-    <div className="p-6 bg-[#F0EFFE] min-h-full overflow-x-hidden">
+    <div className="erp-frame erp-frame--solo overflow-x-clip">
       {toast ? (
         <TopToast
           message={toast.message}

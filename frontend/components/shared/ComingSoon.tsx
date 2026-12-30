@@ -1,12 +1,21 @@
 'use client';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { ErpPage } from '@/components/common/ErpPage';
 import { Clock, ArrowLeft } from 'lucide-react';
 
 export default function ComingSoon() {
+  // The address names the page: /exams/online-exam is "Online Exam".
+  // A single word needs its module to make sense: /fees/due is "Fees Due".
+  const parts = (usePathname() ?? '').split('/').filter(Boolean);
+  const name = parts[parts.length - 1] ?? '';
+  const words = parts.length > 1 && !name.includes('-') ? [parts[0], name] : name.split('-');
+  const title = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
   return (
+    <ErpPage title={title || 'Coming Soon'}>
     <div
       style={{
-        minHeight: '70vh',
+        minHeight: '55vh',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -46,7 +55,7 @@ export default function ComingSoon() {
         </div>
 
         {/* Title */}
-        <h1
+        <h2
           style={{
             fontSize: 22,
             fontWeight: 700,
@@ -56,7 +65,7 @@ export default function ComingSoon() {
           }}
         >
           Coming Soon
-        </h1>
+        </h2>
 
         {/* Subtitle */}
         <p
@@ -95,5 +104,6 @@ export default function ComingSoon() {
         </Link>
       </div>
     </div>
+    </ErpPage>
   );
 }

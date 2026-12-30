@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { motion } from 'framer-motion';
 import { Clock } from 'lucide-react';
 import type { ModuleRoute } from '@/lib/routes';
 
@@ -69,11 +70,12 @@ export function ModulePill({ mod, exactMatch = false }: { mod: ModuleRoute; exac
       <Link
         ref={btnRef}
         href={mod.path}
+        data-active={active ? 'true' : 'false'}
         style={{
-          position: 'relative', display: 'flex', alignItems: 'center', gap: 6,
+          position: 'relative', isolation: 'isolate', display: 'flex', alignItems: 'center', gap: 6,
           padding: '0 10px', height: 34, borderRadius: 8, fontSize: 12.5, fontWeight: 500,
           textDecoration: 'none', whiteSpace: 'nowrap', transition: 'color 0.15s, background 0.15s',
-          color: active ? 'var(--ink-1)' : 'var(--ink-2)',
+          color: active ? 'var(--pu-deep)' : 'var(--ink-2)',
         }}
         onMouseEnter={e => {
           if (!active) (e.currentTarget as HTMLAnchorElement).style.color = 'var(--ink-1)';
@@ -82,12 +84,13 @@ export function ModulePill({ mod, exactMatch = false }: { mod: ModuleRoute; exac
           if (!active) (e.currentTarget as HTMLAnchorElement).style.color = 'var(--ink-2)';
         }}
       >
-        <mod.icon size={13} strokeWidth={1.6} />
+        <mod.icon size={16} strokeWidth={1.7} />
         {mod.name}
         {active && (
-          <span style={{
-            position: 'absolute', left: 10, right: 10, bottom: 0,
-            height: 2, background: 'var(--pu)', borderRadius: '2px 2px 0 0',
+          // Slides from the last module to this one.
+          <motion.span layoutId="nav-module" transition={{ type: 'spring', stiffness: 420, damping: 34 }} style={{
+            position: 'absolute', inset: 0, zIndex: -1,
+            background: 'var(--pu-soft)', borderRadius: 10,
           }} />
         )}
       </Link>
@@ -95,6 +98,7 @@ export function ModulePill({ mod, exactMatch = false }: { mod: ModuleRoute; exac
       {open && (comingSoon || mod.sub.length > 0) && (
         <div
           ref={dropRef}
+          className="erp-pop"
           onMouseEnter={() => clearTimeout(leaveTimer.current)}
           onMouseLeave={handleLeave}
           style={{
@@ -106,7 +110,6 @@ export function ModulePill({ mod, exactMatch = false }: { mod: ModuleRoute; exac
             background: 'var(--bg-1)', border: '1px solid var(--bd)', borderRadius: 12,
             padding: comingSoon ? '12px 14px' : 6, zIndex: 500,
             boxShadow: '0 14px 32px -10px rgba(14,16,32,0.18)',
-            animation: 'fadeIn 140ms ease-out',
             maxHeight: 'calc(100vh - 80px)',
             overflowY: 'auto',
           }}
@@ -167,7 +170,7 @@ export function ModulePill({ mod, exactMatch = false }: { mod: ModuleRoute; exac
                       width: 24, height: 24, borderRadius: 6, flexShrink: 0,
                       background: mod.bg, display: 'flex', alignItems: 'center', justifyContent: 'center',
                     }}>
-                      <SubIcon size={13} strokeWidth={1.75} style={{ color: mod.ic }} />
+                      <SubIcon size={14} strokeWidth={1.75} style={{ color: mod.ic }} />
                     </span>
                     <span style={{ flex: 1 }}>{s.label}</span>
                     {showSoonBadge && (
