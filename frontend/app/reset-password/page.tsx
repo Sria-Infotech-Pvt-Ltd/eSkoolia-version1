@@ -1,20 +1,20 @@
 ﻿"use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { PublicFooter } from "@/components/public/PublicFooter";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AuthProvider, apiForgotPassword, apiResetPassword, apiVerifyResetCode } from "@/lib/auth-context";
+import { Symbol } from "@/components/public/Symbol";
 
-// â”€â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Constants ────────────────────────────────────────────────────────────────
 
 const SCHOOL_NAME = process.env.NEXT_PUBLIC_SCHOOL_NAME ?? "eSkoolia";
-
-const ESKOOLIA_LOGO =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuBMkE47tearngJgRuiZoTvnI_40bttDEPwdQy6orbI-d0rXKaVxcGyFLvUo-FJJyRnx4G1VlTYeFcbUnSHhPmM88oda_5SN99u6dkF56FAmJ6XuisV_O0H5Y7KbqUJ5u-HEnd0KQTdRPqrZpOELy1r9IAMq9TB7344-04IjSwbCiFIHwf2dWiJ4JhWHnED6-NSzU8ixZeE2Lcez08_SZEwC1wPQRS8wbuIvQSI2-Xqruig2KaO4XKkEguCFLF7oSWdFZq1mr6RHM30";
 
 const ATRIUM_IMAGE =
   "https://lh3.googleusercontent.com/aida-public/AB6AXuDqx1Y0SKCz99hTU92XCkXI-9ONCnfIdPjXXtppIdzo96nr4-4YqyQlBpVeyItDhC3LtQI9DNFl3gjdAFKw8qAa8nhawv5Z80NXrYCe2H4SI6RtDcmhdVHavnqmEq78eOztQePmFdYTLnq3p_mjWGXGStOoZAcLF-St_0J8KPPe6rJNlE_BVjbpuxAghVLrp_4K81zaScaGr84I955o_v2ZgJGjs8zlRn54U-Yx27JNJT7OWK4n7lXrNHs3YHJysBmDu6NCCYKdLOc";
 
-// â”€â”€â”€ Password strength helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Password strength helper ─────────────────────────────────────────────────
 
 function getStrength(pw: string): number {
   if (!pw) return 0;
@@ -29,7 +29,7 @@ function getStrength(pw: string): number {
 const STRENGTH_LABELS = ["", "Weak", "Fair", "Strong", "Secure"];
 const STRENGTH_COLORS = ["", "#dc2626", "#f59e0b", "#22c55e", "#006a61"];
 
-// â”€â”€â”€ Root export â€” must wrap Suspense here for useSearchParams â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Root export — must wrap Suspense here for useSearchParams ────────────────
 
 export default function ResetPasswordPageWrapper() {
   return (
@@ -41,14 +41,14 @@ export default function ResetPasswordPageWrapper() {
   );
 }
 
-// â”€â”€â”€ Inner page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Inner page ───────────────────────────────────────────────────────────────
 
 function ResetPasswordPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const emailFromQuery = searchParams.get("email") ?? "";
 
-  // Two steps: "code" â†’ verify OTP first, "password" â†’ set new password
+  // Two steps: "code" → verify OTP first, "password" → set new password
   const [step, setStep] = useState<"code" | "password">("code");
 
   const [code, setCode] = useState("");
@@ -93,7 +93,7 @@ function ResetPasswordPage() {
 
   const strength = useMemo(() => getStrength(newPassword), [newPassword]);
 
-  // Step 1 â€” verify the 6-digit code
+  // Step 1 — verify the 6-digit code
   const handleVerifyCode = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
@@ -113,7 +113,7 @@ function ResetPasswordPage() {
     }
   };
 
-  // Step 2 â€” set the new password
+  // Step 2 — set the new password
   const handleReset = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
@@ -155,13 +155,13 @@ function ResetPasswordPage() {
           </div>
           <div className="compact-status">
             <div className="compact-pill">
-              <span className="material-symbols-outlined">enhanced_encryption</span>
+              <Symbol name="enhanced_encryption" />
               <i />
               <b>Secure Reset</b>
             </div>
             <div className="compact-powered">
               <span>Powered by</span>
-              <img alt="eSkoolia" src={ESKOOLIA_LOGO} />
+              <BrandLogo height={36} />
             </div>
           </div>
         </div>
@@ -176,7 +176,7 @@ function ResetPasswordPage() {
             <div className="reset-visual-scrim" />
             <div className="reset-copy">
               <div className="mini-badge">
-                <span className="material-symbols-outlined filled">enhanced_encryption</span>
+                <Symbol name="enhanced_encryption" />
                 <span>Verified Reset</span>
               </div>
               <h1>
@@ -185,7 +185,7 @@ function ResetPasswordPage() {
               <p>
                 {step === "code"
                   ? "Enter the 6-digit code sent to your email to verify your identity."
-                  : "Code verified â€” now set your new password to regain access."}
+                  : "Code verified — now set your new password to regain access."}
               </p>
             </div>
           </div>
@@ -235,26 +235,21 @@ function ResetPasswordPage() {
                     textAlign: "center",
                   }}
                 >
-                  <span
-                    className="material-symbols-outlined filled"
-                    style={{ color: "#006a61", fontSize: 56, marginBottom: 16, display: "block" }}
-                  >
-                    check_circle
-                  </span>
+                  <Symbol name="check_circle" style={{ color: "#006a61", fontSize: 56, marginBottom: 16, display: "block" }} />
                   <p style={{ color: "#312e81", fontWeight: 800, fontSize: 20, margin: "0 0 12px" }}>
                     Password reset!
                   </p>
                   <p style={{ color: "#3d4947", margin: 0, lineHeight: 1.6 }}>
-                    Your access key has been updated. Redirecting to loginâ€¦
+                    Your access key has been updated. Redirecting to login…
                   </p>
                 </div>
               ) : step === "code" ? (
-                /* â”€â”€ Step 1: verify code â”€â”€ */
+                /* ── Step 1: verify code ── */
                 <form className="reset-form" onSubmit={handleVerifyCode} noValidate>
                   <div className="activation-field">
                     <span>6-Digit Verification Code</span>
                     <div>
-                      <span className="material-symbols-outlined">pin</span>
+                      <Symbol name="pin" />
                       <input
                         type="text"
                         inputMode="numeric"
@@ -279,10 +274,8 @@ function ResetPasswordPage() {
                     className="primary-flow-button"
                     disabled={submitting || code.length !== 6}
                   >
-                    {submitting ? "Verifyingâ€¦" : "Verify Code"}
-                    <span className="material-symbols-outlined">
-                      {submitting ? "hourglass_top" : "verified"}
-                    </span>
+                    {submitting ? "Verifying…" : "Verify Code"}
+                    <Symbol name={submitting ? "hourglass_top" : "verified"} />
                   </button>
 
                   <div style={{ marginTop: 12, textAlign: "center" }}>
@@ -316,21 +309,21 @@ function ResetPasswordPage() {
                   </div>
                 </form>
               ) : (
-                /* â”€â”€ Step 2: set new password â”€â”€ */
+                /* ── Step 2: set new password ── */
                 <form className="reset-form" onSubmit={handleReset} noValidate>
                   <div style={{
                     display: "flex", alignItems: "center", gap: 8, marginBottom: 4,
                     color: "#006a61", fontSize: 13, fontWeight: 600,
                   }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>check_circle</span>
-                    Identity verified â€” set your new password
+                    <Symbol name="check_circle" style={{ fontSize: 18 }} />
+                    Identity verified — set your new password
                   </div>
 
                   {/* New password */}
                   <div className="activation-field">
                     <span>New Password</span>
                     <div>
-                      <span className="material-symbols-outlined">lock</span>
+                      <Symbol name="lock" />
                       <input
                         type={showNew ? "text" : "password"}
                         placeholder="Create a strong password"
@@ -344,9 +337,7 @@ function ResetPasswordPage() {
                         aria-label={showNew ? "Hide password" : "Show password"}
                         onClick={() => setShowNew((v) => !v)}
                       >
-                        <span className="material-symbols-outlined">
-                          {showNew ? "visibility_off" : "visibility"}
-                        </span>
+                        <Symbol name={showNew ? "visibility_off" : "visibility"} />
                       </button>
                     </div>
                     {newPassword && (
@@ -374,7 +365,7 @@ function ResetPasswordPage() {
                   <div className="activation-field">
                     <span>Confirm Password</span>
                     <div>
-                      <span className="material-symbols-outlined">lock_reset</span>
+                      <Symbol name="lock_reset" />
                       <input
                         type={showConfirm ? "text" : "password"}
                         placeholder="Re-enter your new password"
@@ -387,9 +378,7 @@ function ResetPasswordPage() {
                         aria-label={showConfirm ? "Hide password" : "Show password"}
                         onClick={() => setShowConfirm((v) => !v)}
                       >
-                        <span className="material-symbols-outlined">
-                          {showConfirm ? "visibility_off" : "visibility"}
-                        </span>
+                        <Symbol name={showConfirm ? "visibility_off" : "visibility"} />
                       </button>
                     </div>
                   </div>
@@ -403,10 +392,8 @@ function ResetPasswordPage() {
                     className="primary-flow-button"
                     disabled={submitting}
                   >
-                    {submitting ? "Resettingâ€¦" : "Set New Password"}
-                    <span className="material-symbols-outlined">
-                      {submitting ? "hourglass_top" : "lock_open"}
-                    </span>
+                    {submitting ? "Resetting…" : "Set New Password"}
+                    <Symbol name={submitting ? "hourglass_top" : "lock_open"} />
                   </button>
                 </form>
               )}
@@ -417,7 +404,7 @@ function ResetPasswordPage() {
                 style={{ marginTop: 32 }}
                 onClick={() => router.push("/login")}
               >
-                <span className="material-symbols-outlined">arrow_back</span>
+                <Symbol name="arrow_back" />
                 Back to Digital Atrium
               </button>
             </div>
@@ -426,21 +413,7 @@ function ResetPasswordPage() {
       </main>
 
       {/* Footer */}
-      <footer className="compact-footer">
-        <p>
-          Â© 2024 <strong>{SCHOOL_NAME} Institutional Node</strong>.{" "}
-          <span>eSkoolia Infrastructure</span>
-        </p>
-        <nav>
-          <a href="#">Privacy</a>
-          <i />
-          <a href="#">Terms</a>
-          <i />
-          <a href="#">
-            Support <span className="material-symbols-outlined">support_agent</span>
-          </a>
-        </nav>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

@@ -778,7 +778,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
       </div>
 
       {/* ── Collection Tab ───────────────────────────────────────────── */}
-      {activeTab==="collection"&&<div style={{display:"grid",gridTemplateColumns:"1.15fr 1fr",gap:20,alignItems:"flex-start"}}>
+      {activeTab==="collection"&&<div className="portal-split" style={{display:"grid",gridTemplateColumns:"1.15fr 1fr",gap:20,alignItems:"flex-start"}}>
 
         {/* ═══ LEFT ═══ */}
         <div style={{display:"flex",flexDirection:"column",gap:16}}>

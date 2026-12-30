@@ -85,7 +85,7 @@ export default function StudentAttendancePage() {
 
   // -- Data hooks -----------------------------------------------
   const { classes, loading: classesLoading, refreshClassSummary } = useClasses(selectedDate);
-  const { students, loading: studentsLoading, holidayByDate, loadSection, updateStudent, clearStudents, clearStudentMeta } = useStudents();
+  const { students, loading: studentsLoading, holidayByDate, loadSection, updateStudent, clearStudents } = useStudents();
   const holidayName = holidayByDate[selectedDate] ?? null;
   const { kpis: backendKpis, exportAttendance, patchMark, saveBulk, downloadSampleTemplate } = useAttendance(selectedDate);
   const selectedDateRef = useRef(selectedDate);
@@ -163,38 +163,11 @@ export default function StudentAttendancePage() {
 
   // ΓöÇΓöÇ Handlers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
   const handleToggleClass = useCallback((classId: number) => {
-    const isCurrentlyOpen = openClasses.has(classId);
-    if (isCurrentlyOpen && !isReadOnly) {
-      const cls = classes.find((c) => c.id === classId);
-      if (cls) {
-        cls.sections.forEach((sec) => {
-          const key = `${classId}-${sec.id}`;
-          const sectionStudents = students[key];
-          if (sectionStudents && sectionStudents.length > 0) {
-            const marks = sectionStudents.map((s) => ({
-              student_id: s.id,
-              date: selectedDate,
-              class_id: classId,
-              section_id: sec.id,
-              status: s.status,
-              absent_reason: s.absent_reason ?? undefined,
-              arrival_time: s.arrival_time ?? undefined,
-              sign_in_time: s.sign_in_time ?? undefined,
-              sign_out_time: s.sign_out_time ?? undefined,
-              pickup_time: s.pickup_time ?? undefined,
-              pickup_by: s.pickup_by ?? undefined,
-              lunch: s.lunch,
-            }));
-            saveBulk(marks, () => {}, () => {});
-          }
-        });
-      }
-    }
     setOpenClasses((prev) => {
       if (prev.has(classId)) return new Set<number>();
       return new Set([classId]);
     });
-  }, [openClasses, classes, students, selectedDate, isReadOnly, saveBulk]);
+  }, []);
 
   const handleSectionChange = useCallback((classId: number, sectionId: number) => {
     setActiveSections((prev) => ({ ...prev, [classId]: sectionId }));
@@ -246,7 +219,7 @@ export default function StudentAttendancePage() {
 
     await Promise.all(
       Object.values(pendingBySection).map(async (marks) => {
-        await saveBulk(marks, () => {}, () => {});
+        await saveBulk(marks, undefined, (msg) => pushToast(`Sign-out times for ${previousDate} were not saved: ${msg}`, 'error'));
       }),
     );
 
@@ -348,7 +321,7 @@ export default function StudentAttendancePage() {
         arrival_time: arrivalTime,
         pickup_time: pickupTime,
       };
-      updateStudent(classId, sectionId, nextStudent, selectedDate);
+      updateStudent(classId, sectionId, nextStudent);
       // CHANGED (persistence): convert explicit nulls to '' so the backend
       // actually clears the field; previous `?? undefined` swallowed reset.
       const toPayload = (v: string | null | undefined) =>
@@ -369,6 +342,7 @@ export default function StudentAttendancePage() {
           class_id: classId,
           section_id: sectionId,
           status: newStatus,
+          clear: newStatus === 'unmarked',
           absent_reason: absentReason,
           note: noteToSend,
           sign_in_time: toPayload(signInTime),
@@ -378,16 +352,15 @@ export default function StudentAttendancePage() {
         },
         () => {
           pushToast(options?.successMessage ?? 'Attendance updated.', 'success');
-          clearStudentMeta(selectedDate, [student.id]);
           refreshClassSummary();
         },
         (msg) => {
-          updateStudent(classId, sectionId, student, selectedDate);
+          updateStudent(classId, sectionId, student);
           pushToast(msg || 'Failed to update attendance.', 'error');
         },
       );
     },
-    [selectedDate, patchMark, updateStudent, pushToast, clearStudentMeta],
+    [selectedDate, patchMark, updateStudent, pushToast],
   );
 
   const getLateThresholdInfo = useCallback((classId: number, sectionId: number, student: Student, signInTime: string) => {
@@ -456,8 +429,7 @@ export default function StudentAttendancePage() {
         cancelLabel: 'Keep absent',
       });
       if (!ok) return;
-      // Revert to present without auto sign-in (issue #1 + #2).
-      commitStudentStatus(classId, sectionId, student, 'present', undefined, { signInTime: null });
+      commitStudentStatus(classId, sectionId, student, 'unmarked', undefined, { signInTime: null });
       return;
     }
     // Issue #1 + #4: confirm flipping to absent via centered dialog.
@@ -473,21 +445,20 @@ export default function StudentAttendancePage() {
 
   const handleToggleLunch = useCallback((classId: number, sectionId: number, student: Student) => {
     const newLunch = !student.lunch;
-    updateStudent(classId, sectionId, { ...student, lunch: newLunch }, selectedDate);
+    updateStudent(classId, sectionId, { ...student, lunch: newLunch });
     patchMark(
       student.id,
       { student_id: student.id, date: selectedDate, class_id: classId, section_id: sectionId, lunch: newLunch },
       () => {
         pushToast('Lunch status updated.', 'success');
-        clearStudentMeta(selectedDate, [student.id]);
         // Optimistic update already reflects lunch change — no refetch needed
       },
       (msg) => {
-        updateStudent(classId, sectionId, student, selectedDate);
+        updateStudent(classId, sectionId, student);
         pushToast(msg || 'Failed to update lunch status.', 'error');
       },
     );
-  }, [selectedDate, patchMark, updateStudent, pushToast, clearStudentMeta]);
+  }, [selectedDate, patchMark, updateStudent, pushToast]);
 
   const handleSignIn= useCallback((classId: number, sectionId: number, student: Student) => {
     if (isReadOnly || student.status === 'absent' || student.sign_in_time) return;
@@ -573,7 +544,7 @@ export default function StudentAttendancePage() {
       notes: updatedNotes,
       notes_count: updatedNotes.length,
     };
-    updateStudent(classId, sectionId, next, selectedDate);
+    updateStudent(classId, sectionId, next);
     patchMark(
       student.id,
       {
@@ -587,15 +558,14 @@ export default function StudentAttendancePage() {
       },
       () => {
         pushToast(combinedNoteText ? 'Sign-out saved with note.' : 'Sign-out saved.', 'success');
-        clearStudentMeta(selectedDate, [student.id]);
         refreshClassSummary();
       },
       (msg) => {
-        updateStudent(classId, sectionId, student, selectedDate);
+        updateStudent(classId, sectionId, student);
         pushToast(msg || 'Failed to sign out.', 'error');
       },
     );
-  }, [isReadOnly, students, updateStudent, selectedDate, patchMark, pushToast, clearStudentMeta]);
+  }, [isReadOnly, students, updateStudent, selectedDate, patchMark, pushToast]);
 
   const processBulkMark = useCallback((classId: number, sectionId: number, targets: Student[], status: AttendanceStatus, absentReason?: string) => {
     const key = `${classId}-${sectionId}`;
@@ -610,7 +580,7 @@ export default function StudentAttendancePage() {
         update.sign_in_time = now;
         update.arrival_time = s.arrival_time ?? now;
       }
-      updateStudent(classId, sectionId, update, selectedDate);
+      updateStudent(classId, sectionId, update);
     });
     const marks = targets.map((s) => {
       const base: Record<string, unknown> = {
@@ -630,13 +600,12 @@ export default function StudentAttendancePage() {
       marks,
       (saved) => {
         pushToast(`${saved} attendance record(s) updated.`, 'success');
-        clearStudentMeta(selectedDate, targets.map((t) => t.id));
         refreshClassSummary();
       },
-      () => pushToast('Failed to update attendance.', 'error'),
+      (msg) => { pushToast(msg || 'Failed to update attendance.', 'error'); loadSection(classId, sectionId, selectedDate); },
     );
     setSelectedRows((prev) => ({ ...prev, [key]: new Set() }));
-  }, [selectedDate, saveBulk, updateStudent, pushToast, clearStudentMeta]);
+  }, [selectedDate, saveBulk, updateStudent, pushToast, refreshClassSummary, loadSection]);
 
   const handleBulkMark = useCallback(async (classId: number, sectionId: number, status: AttendanceStatus) => {
     const key = `${classId}-${sectionId}`;
@@ -674,7 +643,7 @@ export default function StudentAttendancePage() {
         status: 'present',
         sign_in_time: s.sign_in_time ?? now,
         arrival_time: s.arrival_time ?? s.sign_in_time ?? now,
-      }, selectedDate);
+      });
     });
     const marks = targets.map((s) => ({
       student_id: s.id, date: selectedDate, class_id: classId, section_id: sectionId,
@@ -686,12 +655,11 @@ export default function StudentAttendancePage() {
       marks,
       (saved) => {
         pushToast(`${saved} sign-in record(s) saved.`, 'success');
-        clearStudentMeta(selectedDate, targets.map((t) => t.id));
         refreshClassSummary();
       },
-      () => pushToast('Failed to save bulk sign-in.', 'error'),
+      (msg) => { pushToast(msg || 'Failed to save bulk sign-in.', 'error'); loadSection(classId, sectionId, selectedDate); },
     );
-  }, [selectedRows, students, selectedDate, saveBulk, pushToast, updateStudent, clearStudentMeta]);
+  }, [selectedRows, students, selectedDate, saveBulk, pushToast, updateStudent, refreshClassSummary, loadSection]);
 
   const handleSave = useCallback((classId: number, sectionId: number) => {
     const key = `${classId}-${sectionId}`;
@@ -720,13 +688,12 @@ export default function StudentAttendancePage() {
           return next;
         });
         setSelectedRows((prev) => ({ ...prev, [`${classId}-${sectionId}`]: new Set() }));
-        clearStudentMeta(selectedDate, marks.map((m) => m.student_id));
         // Only refresh class-summary counts (header percentages) — not the student list
         refreshClassSummary();
       },
       (msg) => pushToast(msg ? `Failed to save: ${msg}` : 'Failed to save attendance.', 'error'),
     );
-  }, [students, selectedDate, saveBulk, pushToast, refreshClassSummary, clearStudentMeta]);
+  }, [students, selectedDate, saveBulk, pushToast, refreshClassSummary]);
 
   const handleOpenNote = useCallback((classId: number, sectionId: number, student: Student, mode: 'add' | 'view' = 'add') => {
     // Issue #3: Add icon ALWAYS opens a fresh-note composer, View icon ALWAYS
@@ -744,7 +711,7 @@ export default function StudentAttendancePage() {
     const updatedNotes = [...student.notes, newNote];
     // absent_reason is the status-change reason (from AbsentNoteDialog/LateCommerDialog), not a note.
     // Never overwrite it when adding a note.
-    updateStudent(classId, sectionId, { ...student, notes: updatedNotes, notes_count: updatedNotes.length }, selectedDate);
+    updateStudent(classId, sectionId, { ...student, notes: updatedNotes, notes_count: updatedNotes.length });
     // Combine all note texts with delimiter so backend persists all notes
     const combinedNoteText = updatedNotes.map((n) => n.text).join('|||');
     patchMark(
@@ -765,7 +732,7 @@ export default function StudentAttendancePage() {
     if (!student) return;
     const updatedNotes = student.notes.map((n) => n.id === noteId ? { ...n, text: newText } : n);
     // absent_reason is the status-change reason, not a note — never overwrite it here.
-    updateStudent(classId, sectionId, { ...student, notes: updatedNotes }, selectedDate);
+    updateStudent(classId, sectionId, { ...student, notes: updatedNotes });
     const combinedNoteText = updatedNotes.map((n) => n.text).join('|||');
     patchMark(
       student.id,
@@ -784,7 +751,7 @@ export default function StudentAttendancePage() {
     if (!student) return;
     const updatedNotes = student.notes.filter((n) => n.id !== noteId);
     // absent_reason is the status-change reason — never clear it when deleting a note.
-    updateStudent(classId, sectionId, { ...student, notes: updatedNotes, notes_count: updatedNotes.length }, selectedDate);
+    updateStudent(classId, sectionId, { ...student, notes: updatedNotes, notes_count: updatedNotes.length });
     const combinedNoteText = updatedNotes.map((n) => n.text).join('|||');
     patchMark(
       student.id,
@@ -798,10 +765,7 @@ export default function StudentAttendancePage() {
   }, [students, selectedDate, patchMark, updateStudent, pushToast]);
 
   const handleReset = useCallback(async (classId: number, sectionId: number) => {
-    // Issue #9: Reset must wipe today's attendance state on the server too,
-    // not just refetch. Send an explicit clear payload (status -> present
-    // baseline, sign_in/out cleared) for every loaded student in the section,
-    // then re-fetch to mirror server truth.
+    // Clears every mark of the section on the server, then reads it back.
     const key = `${classId}-${sectionId}`;
     const sectionStudents = students[key] ?? [];
     if (sectionStudents.length === 0) {
@@ -813,7 +777,7 @@ export default function StudentAttendancePage() {
       date: selectedDate,
       class_id: classId,
       section_id: sectionId,
-      status: 'present' as const,
+      clear: true,
       absent_reason: '',
       arrival_time: '',
       sign_in_time: '',
@@ -835,11 +799,8 @@ export default function StudentAttendancePage() {
         pickup_by: null,
         notes: [],
         notes_count: 0,
-      }, selectedDate);
+      });
     });
-    // Issue #3: also wipe runtime localStorage meta so a refetch (or accordion
-    // re-open) doesn't replay the pre-reset sign-in/out times.
-    clearStudentMeta(selectedDate, sectionStudents.map((s) => s.id));
     await new Promise<void>((resolve) => {
       saveBulk(
         marks,
@@ -848,7 +809,7 @@ export default function StudentAttendancePage() {
       );
     });
     loadSection(classId, sectionId, selectedDate);
-  }, [students, selectedDate, saveBulk, updateStudent, pushToast, loadSection, clearStudentMeta]);
+  }, [students, selectedDate, saveBulk, updateStudent, pushToast, loadSection]);
 
   const handleMarkAllVisible = useCallback(async (status: AttendanceStatus) => {
     const requests: { classId: number; sectionId: number; targets: Student[] }[] = [];
@@ -890,7 +851,6 @@ export default function StudentAttendancePage() {
     const cls = classes.find((c) => c.id === classId);
     if (!cls) return;
     const now = currentTimeHHMM();
-    let touched = 0;
     cls.sections.forEach((sec) => {
       const key = `${classId}-${sec.id}`;
       const sectionStudents = students[key];
@@ -904,8 +864,7 @@ export default function StudentAttendancePage() {
           sign_in_time: s.sign_in_time ?? now,
           arrival_time: s.arrival_time ?? s.sign_in_time ?? now,
         };
-        updateStudent(classId, sec.id, update, selectedDate);
-        touched += 1;
+        updateStudent(classId, sec.id, update);
       });
       const marks = targets.map((s) => ({
         student_id: s.id, date: selectedDate, class_id: classId, section_id: sec.id,
@@ -913,12 +872,14 @@ export default function StudentAttendancePage() {
         sign_in_time: s.sign_in_time ?? now,
         arrival_time: s.arrival_time ?? s.sign_in_time ?? now,
       }));
-      saveBulk(marks, () => {}, () => {});
+      if (marks.length === 0) return;
+      saveBulk(
+        marks,
+        (saved) => { pushToast(`Marked ${saved} student(s) present in ${cls.display_label} ${sec.name}.`, 'success'); refreshClassSummary(); },
+        (msg) => { pushToast(msg || 'Failed to update attendance.', 'error'); loadSection(classId, sec.id, selectedDate); },
+      );
     });
-    if (touched > 0) {
-      pushToast(`Marked ${touched} student(s) present in ${cls.display_label}.`, 'success');
-    }
-  }, [classes, students, selectedDate, updateStudent, saveBulk, pushToast]);
+  }, [classes, students, selectedDate, updateStudent, saveBulk, pushToast, refreshClassSummary, loadSection]);
 
   const handleMarkAllAbsentForClass = useCallback(async (classId: number) => {
     const cls = classes.find((c) => c.id === classId);

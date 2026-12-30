@@ -65,6 +65,11 @@ def _row(result, groups):
     }
 
 
+def _stamp(event):
+    """When the event was last saved, written the one way the window sends back to show it saw the latest version."""
+    return serializers.DateTimeField().to_representation(event.updated_at)
+
+
 def events(school_id, student_id=None, event_id=None):
     qs = Competition.objects.filter(school_id=school_id)
     if event_id:
@@ -83,7 +88,7 @@ def events(school_id, student_id=None, event_id=None):
             **{k: v for k, v in (c.details or {}).items() if k in DETAIL_KEYS},
             "id": c.id, "name": c.name, "date": c.date, "level": c.level, "comp_type": c.comp_type,
             "location": c.location, "opponent": c.opponent, "notes": c.notes, "status": c.status,
-            "finalised_at": c.finalised_at, "created_at": c.created_at, "updated_at": c.updated_at,
+            "finalised_at": c.finalised_at, "created_at": c.created_at, "updated_at": _stamp(c),
             "results": [_row(r, groups) for r in c.hub_results],
         }
         for c in qs.prefetch_related(Prefetch("results", queryset=results, to_attr="hub_results"))
@@ -101,7 +106,7 @@ def save_event(user, data):
         event = Competition.objects.select_for_update().filter(pk=event_id, school_id=user.school_id).first()
         if event is None:
             raise ValidationError({"id": "Event not found."})
-        if seen and serializers.DateTimeField().to_representation(event.updated_at) != seen:
+        if seen and _stamp(event) != seen:
             return None
     else:
         event = Competition(school_id=user.school_id, created_by=user)

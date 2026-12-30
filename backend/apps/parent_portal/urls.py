@@ -8,6 +8,7 @@ from .views import (
     ChildrenListView,
     ChildTeachersView,
     ParentBehaviourView,
+    ParentExamsView,
     ParentHealthView,
     ParentHomeworkView,
     ParentMeView,
@@ -37,6 +38,7 @@ urlpatterns = [
     path("homework/", ParentHomeworkView.as_view(), name="parent-homework"),
     path("syllabus/", ParentSyllabusView.as_view(), name="parent-syllabus"),
     # Item 6 — Exam Results and Report Card
+    path("exams/", ParentExamsView.as_view(), name="parent-exams"),
     path("results/", ParentResultsView.as_view(), name="parent-results"),
     path("results/report-card/", ParentReportCardView.as_view(), name="parent-report-card"),
     # Item 7 — Messages

@@ -70,7 +70,7 @@ test('BUG-42: phone call form names the accepted format beside each field', asyn
 });
 
 test('BUG-41: holidays are listed in date order', async () => {
-  const row = (id: number, name: string, date: string) => ({ id, name, date, end_date: null, holiday_type: 'national', active_status: true });
+  const row = (id: number, name: string, date: string) => ({ id, name, date, end_date: null, holiday_type: 'national', active_status: true, is_day_off: true });
   api = () => list([row(1, 'Republic Day', '2026-01-26'), row(2, 'Sankranti', '2026-01-13'), row(3, 'Christmas', '2025-12-25')]);
   const year = { id: 1, name: '2025-26', start_date: '2025-04-01', end_date: '2026-03-31' };
   render(<HolidayCalendarCard years={[year] as never} currentYear={year as never} showToast={() => undefined} />);
@@ -116,15 +116,15 @@ describe('BUG-48: header avatar', () => {
   }
   it('shows the uploaded photo, and initials if it cannot be displayed', async () => {
     const head = await header('http://x/media/staff/photos/p.png');
-    await waitFor(() => expect(head.querySelector('img')).toBeTruthy());
-    expect(head.querySelector('img')!.getAttribute('src')).toBe('blob:photo');
-    fireEvent.error(head.querySelector('img')!);
-    expect(head.querySelector('img')).toBeNull();
+    await waitFor(() => expect(head.querySelector('img:not([alt="eSkoolia"])')).toBeTruthy());
+    expect(head.querySelector('img:not([alt="eSkoolia"])')!.getAttribute('src')).toBe('blob:photo');
+    fireEvent.error(head.querySelector('img:not([alt="eSkoolia"])')!);
+    expect(head.querySelector('img:not([alt="eSkoolia"])')).toBeNull();
     expect(head.textContent).toContain('TT');
   });
   it('keeps initials without a photo or when it is refused', async () => {
-    expect((await header(null)).querySelector('img')).toBeNull();
+    expect((await header(null)).querySelector('img:not([alt="eSkoolia"])')).toBeNull();
     photoStatus = 404;
-    expect((await header('http://x/media/staff/photos/p.png')).querySelector('img')).toBeNull();
+    expect((await header('http://x/media/staff/photos/p.png')).querySelector('img:not([alt="eSkoolia"])')).toBeNull();
   });
 });

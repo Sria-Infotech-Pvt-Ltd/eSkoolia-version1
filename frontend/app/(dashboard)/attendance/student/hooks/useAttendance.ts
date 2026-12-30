@@ -4,28 +4,7 @@ import { useRouter } from 'next/navigation';
 import type { AttendanceMark, KPIData } from '../types';
 import { getToken } from '../utils/attendanceHelpers';
 import { API_BASE_URL } from '@/lib/api';
-
-async function refreshAccessToken(): Promise<string | null> {
-  const refresh = typeof window !== 'undefined'
-    ? localStorage.getItem('school_erp_refresh_token') : null;
-  if (!refresh) return null;
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.access) {
-      localStorage.setItem('school_erp_access_token', data.access);
-      return data.access;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+import { refreshAccessToken } from '@/lib/api-auth';
 
 function statusToAttendanceType(status: string): string {
   if (status === 'present') return 'P';
@@ -124,7 +103,8 @@ async function storeAttendance(
     // it in the attendance map. Otherwise unmarked students would silently be
     // saved as Present, and the backend's "must mark all students" check would
     // sometimes also reject the payload.
-    if (m.status && m.status !== 'unmarked') attendance[m.student_id] = statusToAttendanceType(m.status);
+    if (m.clear) attendance[m.student_id] = ''; // back to "not marked"
+    else if (m.status && m.status !== 'unmarked') attendance[m.student_id] = statusToAttendanceType(m.status);
     if (m.note !== undefined) note[m.student_id] = m.note;
     if (m.absent_reason !== undefined && m.note === undefined) note[m.student_id] = m.absent_reason;
     if (m.lunch !== undefined) lunch[m.student_id] = m.lunch;
@@ -257,7 +237,7 @@ export function useAttendance(date: string) {
     } finally {
       setSaving(false);
     }
-  }, [date, router]);
+  }, [date, refreshSummary, router]);
 
   const saveBulk = useCallback(async (
     marks: AttendanceMark[],

@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    AskView,
     BotTelemetryCreateView,
     FAQListView,
     FAQLookupView,
@@ -10,6 +11,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path('ask/', AskView.as_view(), name='assistant-ask'),
     path('faq/', FAQListView.as_view(), name='assistant-faq-list'),
     path('faq/<slug:topic_key>/', FAQLookupView.as_view(), name='assistant-faq-lookup'),
     path('message-templates/<str:topic_key>/', MessageTemplateLookupView.as_view(), name='assistant-message-template-lookup'),

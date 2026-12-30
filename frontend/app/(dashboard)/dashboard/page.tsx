@@ -6,6 +6,7 @@ import { Users, UserCheck, CreditCard, UserPlus, TrendingUp, AlertCircle, BookOp
 import { getAccessToken } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
+import { SchoolOverview } from '@/components/dashboard/SchoolOverview';
 
 interface KPIData {
   total_students?: number;
@@ -102,6 +103,8 @@ export default function DashboardPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14, marginBottom: 32 }}>
           {loading ? Array(8).fill(0).map((_, i) => <SkeletonCard key={i} />) : allowed && cards.map(c => <KPICard key={c.label} {...c} />)}
         </div>
+
+        {allowed && <SchoolOverview />}
 
         {/* Quick links section */}
         <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 12 }}>

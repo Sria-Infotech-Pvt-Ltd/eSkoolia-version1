@@ -1,13 +1,13 @@
-import uuid
-
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import School, SchoolTenant
-from .provisioning import sanitize_subdomain
+from apps.core.models import AcademicYear
+
+from .models import School
+from .profile import school_profile
 from .serializers import SchoolSerializer
 
 
@@ -35,37 +35,9 @@ class SchoolViewSet(viewsets.ModelViewSet):
         if not user.is_superuser:
             raise PermissionDenied("Only superusers can add schools.")
         school = serializer.save()
-        self._ensure_school_tenant(school)
+        school_profile(school)
         from apps.hr.default_masters import seed_new_school
         seed_new_school(school)
-
-    def _ensure_school_tenant(self, school):
-        """Every school added here needs a SchoolTenant row — Settings > School
-        Info (apps.settings.views.SchoolInfoView.get_object) hard-fails with "No
-        tenant record exists for this school yet" otherwise, and there was no
-        code path creating one for a school added through this endpoint (the
-        only other place SchoolTenant rows get created is provisioning.py's
-        provision_tenant(), which is gated behind MULTI_TENANCY_ENABLED and
-        raises immediately since that flag is unset in this deployment — see
-        CLAUDE.md's tenancy policy). This mirrors none of that heavier
-        schema-provisioning logic (intentionally inactive); it just creates the
-        lightweight metadata row School Info actually reads and writes.
-        """
-        if getattr(school, "tenant_record", None):
-            return
-        base = sanitize_subdomain(school.subdomain or school.code or f"school{school.id}")
-        schema_name = base
-        suffix = 1
-        while SchoolTenant.objects.filter(schema_name=schema_name).exists():
-            suffix += 1
-            schema_name = f"{base[:58]}_{suffix}"
-        SchoolTenant.objects.create(
-            tenant_id=f"TNT{uuid.uuid4().hex[:12].upper()}",
-            schema_name=schema_name,
-            school=school,
-            name=school.name,
-            status="active",
-        )
 
     def perform_destroy(self, instance):
         user = self.request.user
@@ -102,7 +74,12 @@ def school_info_view(request):
         if domain is None:
             return Response({"error": "School not found"}, status=404)
         tenant = domain.tenant
+        year = AcademicYear.objects.filter(school_id=tenant.school_id, is_current=True).first() if tenant.school_id else None
         return Response({
+            "academic_year": year.name if year else "",
+            # The office's own contact details, which the school enters to be shown. Never the principal's.
+            "email": tenant.school_email,
+            "phone": tenant.school_phone,
             "name": tenant.name,
             "subdomain": tenant.subdomain_url,
             "logo_url": tenant.logo_url or None,

@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 import requests as http_requests
 from datetime import date
 
@@ -9,8 +10,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
-from django.db.models.functions import Lower
+from django.db.models import Count, DecimalField, F, Q, Sum
+from django.db.models.functions import Coalesce, Lower
 from config.pagination import ApiPageNumberPagination
 from apps.core.deletion import KeepsRecords, used_by
 from apps.access_control.permission_classes import CodeByMethod, user_may
@@ -882,65 +883,104 @@ class ItemSellViewSet(TenantQueryMixin, PermissionScopedViewSet):
         serializer.save(school=school, created_by=self.request.user)
 
 
-class AcademicCalendarView(APIView):
-    """GET ?from=&to=[&child_id=] - holidays, school events and exam days for whoever is signed in.
+def _calendar_entry(h):
+    when = ""
+    if h.start_time:
+        when = f"{h.start_time:%I:%M %p}" + (f" to {h.end_time:%I:%M %p}" if h.end_time else "")
+    classes = ", ".join(c.name for c in h.classes.all())
+    return {
+        "id": h.id, "date": h.date, "end_date": h.end_date or h.date, "title": h.name,
+        "kind": "event" if h.holiday_type == "school" or not h.is_day_off else "holiday",
+        "category": h.category, "no_school": h.is_day_off and not h.is_optional,
+        "detail": ". ".join(part.strip().rstrip(".") for part in (when, classes, h.description) if part.strip()),
+        "start_time": h.start_time, "end_time": h.end_time,
+    }
+
+
+def _calendar_fees_due(student, start, end):
+    """What is still to be paid for this child, on the day it is due."""
+    from apps.fees.models import FeeAssignment
+
+    paid = Coalesce(Sum("payments__amount_paid", filter=Q(payments__status="posted")), Decimal("0"), output_field=DecimalField(max_digits=12, decimal_places=2))
+    due = (FeeAssignment.objects.filter(student=student, due_date__range=(start, end)).annotate(paid=paid)
+           .annotate(left=F("amount") - F("discount_amount") - F("concession_amount") - F("paid")).filter(left__gt=0).select_related("fees_type"))
+    days = {}
+    for fee in due:
+        names, total = days.setdefault(fee.due_date, ([], []))
+        names.append(fee.fees_type.name)
+        total.append(fee.left)
+    return [{"date": day, "end_date": day, "title": "Fee due", "kind": "fee", "detail": f"{', '.join(names)}: \u20b9{sum(total):,.2f}"}
+            for day, (names, total) in days.items()]
+
+
+def _calendar_student(user, portal, child_id):
+    from apps.students.models import Student
+
+    mine = Student.objects.filter(school_id=user.school_id, status="active")
+    if portal == "student":
+        return mine.filter(user=user).first()
+    mine = mine.filter(guardian__user=user)
+    child = str(child_id or "")
+    return mine.filter(pk=child).first() if child.isdigit() else None
+
+
+def calendar_for(user, start, end, child_id=None):
+    """Holidays, school events and exam days between two dates, as this person may see them, in date order.
 
     Parents see one child's exams (their own child only), students their own, staff one line per exam day.
     Holidays marked "staff only" are never sent to families.
     """
+    from apps.exams.models import Exam, ExamSchedule
+
+    portal = user.resolve_portal_type()
+    family = portal in ("parent", "student")
+    holidays = Holiday.objects.filter(Q(school_id=user.school_id) | Q(school__isnull=True), active_status=True, date__lte=end).filter(
+        Q(end_date__gte=start) | Q(end_date__isnull=True, date__gte=start))
+    student = _calendar_student(user, portal, child_id) if family else None
+    if family:
+        holidays = holidays.filter(audience=Holiday.AUDIENCE_ALL)
+        holidays = holidays.filter(Q(classes__isnull=True) | Q(classes=student.current_class_id if student else None)).distinct()
+    items = [_calendar_entry(h) for h in holidays.order_by("date", "name").prefetch_related("classes")]
+    if not family:  # days off for students only, such as teacher training
+        from apps.settings.models import StaffHolidayExclusion
+
+        working = set(StaffHolidayExclusion.objects.filter(school_id=user.school_id).values_list("holiday_id", flat=True))
+        for item in items:
+            item["staff_work"] = item["id"] in working
+
+    papers = ExamSchedule.objects.filter(school_id=user.school_id, exam_date__range=(start, end)).exclude(exam__status=Exam.STATUS_DRAFT)
+    if family:
+        papers = papers.none() if student is None else papers.filter(school_class_id=student.current_class_id).filter(
+            Q(section_id=student.current_section_id) | Q(section__isnull=True))
+        items += [
+            {"date": p.exam_date, "end_date": p.exam_date, "title": f"{p.subject.name} exam", "kind": "exam",
+             "detail": f"{p.exam.name}, {p.start_time:%I:%M %p} to {p.end_time:%I:%M %p}" + (f", room {p.room}" if p.room else "")}
+            for p in papers.select_related("subject", "exam")
+        ]
+        if portal == "parent" and student:
+            items += _calendar_fees_due(student, start, end)
+    else:
+        items += [
+            {"date": row["exam_date"], "end_date": row["exam_date"], "title": row["exam__name"], "kind": "exam", "detail": f"{row['papers']} paper(s)"}
+            for row in papers.order_by().values("exam__name", "exam_date").annotate(papers=Count("id"))
+        ]
+    return sorted(items, key=lambda i: (i["date"], i["title"]))
+
+
+class AcademicCalendarView(APIView):
+    """GET ?from=&to=[&child_id=] - see calendar_for."""
 
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        from apps.exams.models import Exam, ExamSchedule
-
-        user = request.user
         try:
             start = date.fromisoformat(request.query_params.get("from", ""))
             end = date.fromisoformat(request.query_params.get("to", ""))
         except ValueError:
             raise ValidationError({"detail": "from and to must be dates like 2026-04-01."})
-        if not user.school_id or not 0 <= (end - start).days <= 400:
+        if not request.user.school_id or not 0 <= (end - start).days <= 400:
             return Response([])
-
-        portal = user.resolve_portal_type()
-        family = portal in ("parent", "student")
-        holidays = Holiday.objects.filter(Q(school_id=user.school_id) | Q(school__isnull=True), active_status=True, date__lte=end).filter(
-            Q(end_date__gte=start) | Q(end_date__isnull=True, date__gte=start))
-        if family:
-            holidays = holidays.filter(audience=Holiday.AUDIENCE_ALL)
-        items = [
-            {"date": h.date, "end_date": h.end_date or h.date, "title": h.name, "kind": "event" if h.holiday_type == "school" else "holiday", "detail": h.description}
-            for h in holidays.order_by("date", "name")
-        ]
-
-        papers = ExamSchedule.objects.filter(school_id=user.school_id, exam_date__range=(start, end)).exclude(exam__status=Exam.STATUS_DRAFT)
-        if family:
-            student = self._student(request, portal)
-            papers = papers.none() if student is None else papers.filter(school_class_id=student.current_class_id).filter(
-                Q(section_id=student.current_section_id) | Q(section__isnull=True))
-            items += [
-                {"date": p.exam_date, "end_date": p.exam_date, "title": f"{p.subject.name} exam", "kind": "exam",
-                 "detail": f"{p.exam.name}, {p.start_time:%I:%M %p} to {p.end_time:%I:%M %p}" + (f", room {p.room}" if p.room else "")}
-                for p in papers.select_related("subject", "exam")
-            ]
-        else:
-            items += [
-                {"date": row["exam_date"], "end_date": row["exam_date"], "title": row["exam__name"], "kind": "exam", "detail": f"{row['papers']} paper(s)"}
-                for row in papers.order_by().values("exam__name", "exam_date").annotate(papers=Count("id"))
-            ]
-        return Response(sorted(items, key=lambda i: (i["date"], i["title"])))
-
-    @staticmethod
-    def _student(request, portal):
-        from apps.students.models import Student
-
-        mine = Student.objects.filter(school_id=request.user.school_id, status="active")
-        if portal == "student":
-            return mine.filter(user=request.user).first()
-        mine = mine.filter(guardian__user=request.user)
-        child = str(request.query_params.get("child_id") or "")
-        return mine.filter(pk=child).first() if child.isdigit() else None
+        return Response(calendar_for(request.user, start, end, request.query_params.get("child_id")))
 
 
 class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
@@ -961,7 +1001,9 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
             return Holiday.objects.none()
         # Include school-wide holidays (school=None) alongside this school's own —
         # global rows represent a platform-wide declaration (e.g. a national holiday).
-        queryset = Holiday.objects.filter(Q(school_id=user.school_id) | Q(school__isnull=True))
+        queryset = Holiday.objects.filter(Q(school_id=user.school_id) | Q(school__isnull=True)).prefetch_related("classes")
+        if user.resolve_portal_type() in ("parent", "student"):
+            queryset = queryset.filter(audience=Holiday.AUDIENCE_ALL)
         academic_year = self.request.query_params.get("academic_year")
         year = self.request.query_params.get("year")
         htype = self.request.query_params.get("type")
@@ -979,40 +1021,31 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
             queryset = queryset.filter(holiday_type=htype)
         return queryset.order_by("-date", "name")
 
-    @action(detail=False, methods=["get"], url_path="sample-defaults")
-    def sample_defaults(self, request):
-        """Return a static list of common holidays (no DB writes) for empty-state seeding."""
-        year_param = request.query_params.get("year")
-        try:
-            year = int(year_param) if year_param else date.today().year
-        except (TypeError, ValueError):
-            year = date.today().year
-        samples = [
-            {"name": "New Year's Day",       "month": 1,  "day": 1,  "holiday_type": "public",    "description": "Start of the calendar year"},
-            {"name": "Republic Day",         "month": 1,  "day": 26, "holiday_type": "national",  "description": "National holiday"},
-            {"name": "Holi",                 "month": 3,  "day": 14, "holiday_type": "religious", "description": "Festival of colours"},
-            {"name": "Good Friday",          "month": 4,  "day": 18, "holiday_type": "religious", "description": ""},
-            {"name": "Labour Day",           "month": 5,  "day": 1,  "holiday_type": "public",    "description": ""},
-            {"name": "Independence Day",     "month": 8,  "day": 15, "holiday_type": "national",  "description": "National holiday"},
-            {"name": "Gandhi Jayanti",       "month": 10, "day": 2,  "holiday_type": "national",  "description": ""},
-            {"name": "Dussehra",             "month": 10, "day": 2,  "holiday_type": "religious", "description": ""},
-            {"name": "Diwali",               "month": 11, "day": 1,  "holiday_type": "religious", "description": "Festival of lights"},
-            {"name": "Christmas",            "month": 12, "day": 25, "holiday_type": "religious", "description": ""},
-        ]
-        out = []
-        for item in samples:
-            try:
-                d = date(year, item["month"], item["day"])
-            except ValueError:
-                continue
-            out.append({
-                "name": item["name"],
-                "date": d.isoformat(),
-                "end_date": None,
-                "holiday_type": item["holiday_type"],
-                "description": item["description"],
-            })
-        return Response({"success": True, "year": year, "count": len(out), "results": out})
+    @action(detail=False, methods=["get"], url_path="categories")
+    def categories(self, request):
+        """The kinds of event this school has used before, the most used first."""
+        used = (Holiday.objects.filter(school_id=request.user.school_id).exclude(category="").values("category")
+                .annotate(times=Count("id")).order_by("-times", "category").values_list("category", flat=True))
+        return Response(list(used[:30]))
+
+    @staticmethod
+    def _save(serializer, **extra):
+        """Saves the entry and tells the families when asked to."""
+        ways = sorted(serializer.validated_data.pop("tell", None) or [])
+        entry = serializer.save(**extra)
+        if ways:
+            from apps.communication.broadcast import tell_families_about
+
+            tell_families_about(entry, ways, created_by=serializer.context["request"].user)
+        return entry
+
+    def perform_create(self, serializer):
+        self._save(serializer, school=self.request.user.school)
+
+    def perform_update(self, serializer):
+        # A new date gets its reminder again.
+        moved = "date" in serializer.validated_data and serializer.validated_data["date"] != serializer.instance.date
+        self._save(serializer, **({"reminded_on": None} if moved else {}))
 
     @action(detail=False, methods=["post"], url_path="copy-from-year")
     def copy_from_year(self, request):
@@ -1071,7 +1104,7 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
                 skipped += 1
                 continue
             try:
-                Holiday.objects.create(
+                copy = Holiday.objects.create(
                     school=request.user.school,
                     academic_year=tgt,
                     name=h.name,
@@ -1080,7 +1113,15 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
                     holiday_type=h.holiday_type,
                     description=h.description,
                     active_status=h.active_status,
+                    audience=h.audience,
+                    is_optional=h.is_optional,
+                    is_day_off=h.is_day_off,
+                    category=h.category,
+                    start_time=h.start_time,
+                    end_time=h.end_time,
+                    remind_days=h.remind_days,
                 )
+                copy.classes.set(h.classes.all())
                 created += 1
             except IntegrityError:
                 skipped += 1
@@ -1095,7 +1136,7 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
 
     def _normalized_errors(self, serializer_errors):
         if isinstance(serializer_errors, dict):
-            for key in ("name", "date", "end_date", "holiday_type"):
+            for key in ("name", "date", "end_date", "holiday_type", "start_time", "end_time", "classes", "remind_days", "tell"):
                 vals = serializer_errors.get(key)
                 if isinstance(vals, list) and vals:
                     return serializer_errors, str(vals[0])
@@ -1129,7 +1170,7 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
                 friendly = "Could not save holiday due to a database constraint."
             return Response({"success": False, "message": friendly}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
-            {"success": True, "message": f'Holiday "{serializer.data.get("name")}" added.', "data": serializer.data},
+            {"success": True, "message": f'"{serializer.data.get("name")}" added.', "data": serializer.data},
             status=status.HTTP_201_CREATED,
         )
 
@@ -1151,7 +1192,7 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
                 friendly = "Could not update holiday due to a database constraint."
             return Response({"success": False, "message": friendly}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
-            {"success": True, "message": "Holiday updated.", "data": serializer.data},
+            {"success": True, "message": "Saved.", "data": serializer.data},
             status=status.HTTP_200_OK,
         )
 
@@ -1163,7 +1204,7 @@ class HolidayViewSet(TenantQueryMixin, viewsets.ModelViewSet):
         instance = self.get_object()
         name = instance.name
         self.perform_destroy(instance)
-        return Response({"success": True, "message": f'Holiday "{name}" deleted.'},
+        return Response({"success": True, "message": f'"{name}" deleted.'},
                         status=status.HTTP_200_OK)
 
 

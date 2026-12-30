@@ -18,6 +18,7 @@ interface Holiday {
   holiday_type: string;
   audience: "all" | "staff_only";
   is_optional: boolean;
+  is_day_off: boolean;
 }
 
 interface Exclusion {
@@ -124,7 +125,8 @@ export function HolidaysPanel() {
         apiRequestWithRefresh<ListApiResponse<Holiday>>("/api/v1/core/holidays/?page_size=200"),
         apiRequestWithRefresh<ListApiResponse<Exclusion>>("/api/v1/settings/staff-holiday-exclusions/?page_size=1000"),
       ]);
-      const allHolidays = extractListData(holidaysRes);
+      // Events on working days are not days off; they are kept in the academic calendar.
+      const allHolidays = extractListData(holidaysRes).filter((h) => h.is_day_off);
       setStaffCalendar(extractListData(calendar));
       setSchoolWideHolidays(allHolidays.filter((h) => h.audience === "all"));
       setStaffOnlyHolidays(allHolidays.filter((h) => h.audience === "staff_only"));

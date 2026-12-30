@@ -1,15 +1,15 @@
 "use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { PublicFooter } from "@/components/public/PublicFooter";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
+import { Symbol } from "@/components/public/Symbol";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const SCHOOL_NAME = process.env.NEXT_PUBLIC_SCHOOL_NAME ?? "eSkoolia";
-
-const ESKOOLIA_LOGO =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuBMkE47tearngJgRuiZoTvnI_40bttDEPwdQy6orbI-d0rXKaVxcGyFLvUo-FJJyRnx4G1VlTYeFcbUnSHhPmM88oda_5SN99u6dkF56FAmJ6XuisV_O0H5Y7KbqUJ5u-HEnd0KQTdRPqrZpOELy1r9IAMq9TB7344-04IjSwbCiFIHwf2dWiJ4JhWHnED6-NSzU8ixZeE2Lcez08_SZEwC1wPQRS8wbuIvQSI2-Xqruig2KaO4XKkEguCFLF7oSWdFZq1mr6RHM30";
 
 const ACTIVATION_IMAGE =
   "https://lh3.googleusercontent.com/aida/ADBb0uhNqdsVkO5hg7b6G-tLd4rpFSoRDA9YGi-uEw2tf29v31H7nT1Fdw9h6B1gGxwXOt4HF50yRIj0D2rJ4p6qdnslFHrVZevqZzbnHh5H8dco2Vmk-0DJwnSttujsegaWuic7VaR26g2paki9EymrKfh02wFX_jlZS65D-wic4n9iHr0Tx9Q0pZ4A6zwsQqm0mnM5tNkAwRW5t7baDMiry8XJRv0AjmFXiAtukjRmrpDXi39zz-pyCjuaPw";
@@ -119,13 +119,13 @@ function ChangePasswordPage() {
           </div>
           <div className="compact-status">
             <div className="compact-pill">
-              <span className="material-symbols-outlined">lock_person</span>
+              <Symbol name="lock_person" />
               <i />
               <b>First Login</b>
             </div>
             <div className="compact-powered">
               <span>Powered by</span>
-              <img alt="eSkoolia" src={ESKOOLIA_LOGO} />
+              <BrandLogo height={36} />
             </div>
           </div>
         </div>
@@ -176,12 +176,7 @@ function ChangePasswordPage() {
                     textAlign: "center",
                   }}
                 >
-                  <span
-                    className="material-symbols-outlined filled"
-                    style={{ color: "#006a61", fontSize: 48, marginBottom: 12, display: "block" }}
-                  >
-                    check_circle
-                  </span>
+                  <Symbol name="check_circle" style={{ color: "#006a61", fontSize: 48, marginBottom: 12, display: "block" }} />
                   <p
                     style={{
                       color: "#006a61",
@@ -202,7 +197,7 @@ function ChangePasswordPage() {
                   <div className="activation-field">
                     <span>Temporary Password</span>
                     <div>
-                      <span className="material-symbols-outlined">key</span>
+                      <Symbol name="key" />
                       <input
                         type={showTemp ? "text" : "password"}
                         placeholder="Enter your temporary password"
@@ -215,9 +210,7 @@ function ChangePasswordPage() {
                         aria-label={showTemp ? "Hide password" : "Show password"}
                         onClick={() => setShowTemp((v) => !v)}
                       >
-                        <span className="material-symbols-outlined">
-                          {showTemp ? "visibility_off" : "visibility"}
-                        </span>
+                        <Symbol name={showTemp ? "visibility_off" : "visibility"} />
                       </button>
                     </div>
                   </div>
@@ -226,7 +219,7 @@ function ChangePasswordPage() {
                   <div className="activation-field">
                     <span>New Password</span>
                     <div>
-                      <span className="material-symbols-outlined">lock</span>
+                      <Symbol name="lock" />
                       <input
                         type={showNew ? "text" : "password"}
                         placeholder="Create a strong password"
@@ -239,9 +232,7 @@ function ChangePasswordPage() {
                         aria-label={showNew ? "Hide password" : "Show password"}
                         onClick={() => setShowNew((v) => !v)}
                       >
-                        <span className="material-symbols-outlined">
-                          {showNew ? "visibility_off" : "visibility"}
-                        </span>
+                        <Symbol name={showNew ? "visibility_off" : "visibility"} />
                       </button>
                     </div>
                     {newPassword && (
@@ -269,7 +260,7 @@ function ChangePasswordPage() {
                   <div className="activation-field">
                     <span>Confirm Password</span>
                     <div>
-                      <span className="material-symbols-outlined">lock_reset</span>
+                      <Symbol name="lock_reset" />
                       <input
                         type={showConfirm ? "text" : "password"}
                         placeholder="Re-enter your new password"
@@ -282,9 +273,7 @@ function ChangePasswordPage() {
                         aria-label={showConfirm ? "Hide password" : "Show password"}
                         onClick={() => setShowConfirm((v) => !v)}
                       >
-                        <span className="material-symbols-outlined">
-                          {showConfirm ? "visibility_off" : "visibility"}
-                        </span>
+                        <Symbol name={showConfirm ? "visibility_off" : "visibility"} />
                       </button>
                     </div>
                   </div>
@@ -301,16 +290,14 @@ function ChangePasswordPage() {
                     disabled={submitting}
                   >
                     {submitting ? "Activating…" : "Activate My Access Key"}
-                    <span className="material-symbols-outlined">
-                      {submitting ? "hourglass_top" : "arrow_forward"}
-                    </span>
+                    <Symbol name={submitting ? "hourglass_top" : "arrow_forward"} />
                   </button>
                 </form>
               )}
 
               <div className="compact-security" style={{ marginTop: 32 }}>
                 <div>
-                  <span className="material-symbols-outlined filled">shield_person</span>
+                  <Symbol name="shield_person" />
                 </div>
                 <div>
                   <p>Kept safe</p>
@@ -323,21 +310,7 @@ function ChangePasswordPage() {
       </div>
 
       {/* Footer */}
-      <footer className="compact-footer">
-        <p>
-          © {new Date().getFullYear()} <strong>{SCHOOL_NAME}</strong>.{" "}
-          <span>eSkoolia Infrastructure</span>
-        </p>
-        <nav>
-          <a href="#">Privacy</a>
-          <i />
-          <a href="#">Terms</a>
-          <i />
-          <a href="#">
-            Support <span className="material-symbols-outlined">support_agent</span>
-          </a>
-        </nav>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

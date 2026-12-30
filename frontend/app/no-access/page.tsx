@@ -3,8 +3,8 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { API_BASE_URL } from "@/lib/api";
-import { clearAuthTokens, getAccessToken } from "@/lib/auth";
-import { clearPermissionsCache } from "@/hooks/usePermissions";
+import { getAccessToken } from "@/lib/auth";
+import { signOut } from "@/lib/sign-out";
 
 function NoAccessContent() {
   const router = useRouter();
@@ -31,11 +31,6 @@ function NoAccessContent() {
       .catch(() => router.replace("/login"));
   }, [router]);
 
-  function handleLogout() {
-    clearAuthTokens();
-    clearPermissionsCache();
-    router.replace("/login");
-  }
 
   return (
     <div style={{
@@ -125,7 +120,7 @@ function NoAccessContent() {
 
         {/* Logout */}
         <button
-          onClick={handleLogout}
+          onClick={() => void signOut()}
           style={{
             display: "inline-flex",
             alignItems: "center",

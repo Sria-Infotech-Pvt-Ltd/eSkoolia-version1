@@ -4,8 +4,8 @@ from apps.core.models import Holiday
 
 
 def holidays_for(school_id, staff=False):
-    """Days off for students, or for staff. Optional (restricted) holidays are a personal choice, not a day off for all."""
-    qs = Holiday.objects.filter(Q(school_id=school_id) | Q(school__isnull=True), active_status=True, is_optional=False)
+    """Days off for students, or for staff. Optional (restricted) holidays are a personal choice, and school events on working days are not days off."""
+    qs = Holiday.objects.filter(Q(school_id=school_id) | Q(school__isnull=True), active_status=True, is_optional=False, is_day_off=True)
     if staff:
         return qs.exclude(staff_exclusions__school_id=school_id)
     return qs.filter(audience=Holiday.AUDIENCE_ALL)

@@ -3,6 +3,7 @@ import csv
 from datetime import date, datetime
 from io import BytesIO, StringIO
 
+from apps.core.refusals import refuse
 from apps.access_control.permission_classes import user_may
 from apps.attendance.rates import attended_percent, count_types
 from django.utils import timezone
@@ -584,6 +585,7 @@ class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
                     **school_scope,
                 ).delete()
 
+                touched = 0
                 for student_id in data["id"]:
                     if student_id not in student_map:
                         continue
@@ -618,13 +620,15 @@ class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
                         if raw_type is None:
                             raw_type = attendance_map.get(student_id)
                         
+                        if raw_type == "":
+                            # An empty mark takes the child back to "not marked".
+                            touched += 1
+                            continue
+
                         # Validate attendance type
                         valid_types = ["P", "A", "L", "F", "H"]
                         if raw_type and raw_type not in valid_types:
-                            return Response(
-                                {"success": False, "message": "Invalid attendance status"},
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
+                            return refuse({"success": False, "message": "Invalid attendance status"})
                         if raw_type:
                             attendance.attendance_type = raw_type
                         elif existing_type:
@@ -640,10 +644,7 @@ class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
                         # Keep previously stored reason when note is omitted in incremental updates.
                         note_text = existing_note if raw_note is None else (raw_note or "")
                         if len(note_text) > 1000:
-                            return Response(
-                                {"success": False, "message": "Notes too long (max 1000 characters across all notes)"},
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
+                            return refuse({"success": False, "message": "Notes too long (max 1000 characters across all notes)"})
                         attendance.notes = note_text
 
                     raw_arrival = arrival_time_map.get(str(student_id), arrival_time_map.get(student_id))
@@ -658,10 +659,7 @@ class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
                         attendance.sign_out_time = self._normalize_time(raw_sign_out) if raw_sign_out is not None else existing_sign_out_time
                         attendance.pickup_time = self._normalize_time(raw_pickup) if raw_pickup is not None else existing_pickup_time
                     except ValueError as e:
-                        return Response(
-                            {"success": False, "message": str(e)},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
+                        return refuse({"success": False, "message": str(e)})
 
                     attendance.pickup_by = str(raw_pickup_by).strip() if raw_pickup_by is not None else existing_pickup_by
 
@@ -678,11 +676,15 @@ class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
                     attendance.marked_by = request.user
                     attendance.is_locked = lock_attendance
                     attendance.save()
+                    touched += 1
 
                     if attendance_map and attendance.attendance_type == "P" and existing_type != "P":
                         student = student_map.get(student_id)
                         if student:
                             send_present_attendance_notifications(student, attendance.attendance_date)
+
+                if not touched:
+                    return refuse({"success": False, "message": "Mark attendance first, then add lunch, times or notes."})
 
             response_payload = {"success": True, "message": "Attendance saved successfully"}
             if calendar_holiday is not None:
@@ -1655,7 +1657,11 @@ class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
             )
 
         # ---- Resolve names ----
-        rows_qs = list(queryset.order_by("attendance_date", "class_id", "section_id", "student_id"))
+        rows_qs = list(
+            queryset.select_related(None).select_related("student")
+            .defer("student__medical_notes", "student__vaccinations", "student__documents_due")
+            .order_by("attendance_date", "class_id", "section_id", "student_id")
+        )
 
         class_ids = {r.class_id for r in rows_qs if r.class_id}
         section_ids = {r.section_id for r in rows_qs if r.section_id}
@@ -1868,6 +1874,7 @@ class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
         current_row = header_row_idx + 1
         sno = 0
         # Group buckets for separator headers
+        looks = {}
         from itertools import groupby
         def group_keyer(att):
             return (att.class_id, att.section_id)
@@ -1928,6 +1935,11 @@ class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
                 ]
                 for i, val in enumerate(values, start=1):
                     cell = ws.cell(row=current_row, column=i, value=val)
+                    # A year of attendance is over a million cells; each look is worked out once.
+                    look = looks.get((i, status_text))
+                    if look is not None:
+                        cell._style = look
+                        continue
                     cell.border = border
                     if i == 2:  # Date column
                         cell.number_format = "DD MMM YYYY"
@@ -1941,6 +1953,7 @@ class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
                     if style:
                         cell.fill = PatternFill("solid", fgColor=style["bg"])
                         cell.font = Font(name="Calibri", size=10, color=style["fg"])
+                    looks[(i, status_text)] = cell._style
                 current_row += 1
 
         # AutoFilter + freeze panes — freeze header rows only (not columns) so

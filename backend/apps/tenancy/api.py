@@ -145,9 +145,6 @@ def provision_tenant_view(request):
 
 def get_client_ip(request):
     """Extract client IP from request."""
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        ip = x_forwarded_for.split(",")[0].strip()
-    else:
-        ip = request.META.get("REMOTE_ADDR")
-    return ip
+    from apps.core.client_ip import client_ip
+
+    return client_ip(request)

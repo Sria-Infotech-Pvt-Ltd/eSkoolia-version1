@@ -15,7 +15,8 @@ from django.http import HttpResponse
 from apps.communication.sms import companies
 from apps.core.models import AcademicYear, Holiday
 from apps.hr.models import LeaveType
-from apps.tenancy.models import School, SchoolTenant
+from apps.tenancy.models import School
+from apps.tenancy.profile import school_profile
 
 from .audit import log_settings_action
 from .branding import (
@@ -108,12 +109,7 @@ class SchoolInfoView(generics.RetrieveUpdateAPIView):
             raise PermissionDenied("You do not have permission to view school info.")
         if not user.school_id:
             raise ValidationError({"school": ["Your account is not linked to a school."]})
-        tenant = SchoolTenant.objects.filter(school_id=user.school_id).first()
-        if tenant is None:
-            raise ValidationError({
-                "school": ["No tenant record exists for this school yet. Contact support to provision one."]
-            })
-        return tenant
+        return school_profile(user.school)
 
     def perform_update(self, serializer):
         instance = serializer.save()
@@ -152,11 +148,7 @@ class SchoolInfoLogoUploadView(generics.GenericAPIView):
             raise PermissionDenied("You do not have permission to edit school info.")
         if not user.school_id:
             raise ValidationError({"school": ["Your account is not linked to a school."]})
-        tenant = SchoolTenant.objects.filter(school_id=user.school_id).first()
-        if tenant is None:
-            raise ValidationError({
-                "school": ["No tenant record exists for this school yet. Contact support to provision one."]
-            })
+        tenant = school_profile(user.school)
 
         uploaded = request.FILES.get("file")
         if uploaded is None:
@@ -618,7 +610,7 @@ class StaffHolidayCalendarView(generics.ListAPIView):
             "holiday_id", flat=True
         )
         return (
-            Holiday.objects.filter(school_id=user.school_id, active_status=True)
+            Holiday.objects.filter(school_id=user.school_id, active_status=True, is_day_off=True)
             .filter(audience__in=[Holiday.AUDIENCE_ALL, Holiday.AUDIENCE_STAFF_ONLY])
             .exclude(id__in=excluded_ids)
             .order_by("date")
@@ -772,7 +764,7 @@ class SchoolSMSTestView(SchoolSMSSettingsView):
         log_settings_action(request, "sms.test_send", object_type="SchoolSMSSettings")
         return Response({"success": True, "message": f"Test SMS sent to {phone}."})
 
-    get = put = delete = None
+    http_method_names = ["post", "options"]
 
 
 class SettingsAuditLogViewSet(viewsets.ReadOnlyModelViewSet):

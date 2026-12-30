@@ -93,6 +93,7 @@ export const PARENT_MODULES: ModuleRoute[] = [
     ic: "var(--pu-deep)",
     permission: "examination",
     sub: [
+      { label: "Exam Timetable", path: "/parent/exams",               icon: CalendarDays },
       { label: "Exam Results",   path: "/parent/results",             icon: Trophy   },
       { label: "Report Cards",   path: "/parent/results/report-card", icon: FileText },
     ],

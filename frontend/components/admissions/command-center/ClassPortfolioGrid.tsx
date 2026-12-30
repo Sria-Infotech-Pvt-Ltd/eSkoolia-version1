@@ -73,13 +73,14 @@ function EditSeatsModal({
           })
         );
       } else {
-        // No sections — nothing to PATCH, just store locally as override
+        // Seats belong to sections, so the first section is made with them.
         const cap = parseInt(noSectionCap, 10);
-        if (isNaN(cap) || cap < 1) { toast.error("Enter a valid capacity."); setSaving(false); return; }
-        // store local override
-        const overrides = JSON.parse(localStorage.getItem("class_capacity_overrides") ?? "{}") as Record<string, number>;
-        overrides[String(cls.id)] = cap;
-        localStorage.setItem("class_capacity_overrides", JSON.stringify(overrides));
+        if (isNaN(cap) || cap < 1) throw new Error("Enter a valid number of seats.");
+        await apiRequestWithRefresh("/api/v1/core/sections/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ school_class: cls.id, name: "A", capacity: cap }),
+        });
       }
       toast.success("Seats updated.", { autoClose: 2000 });
       onSaved();
@@ -129,7 +130,7 @@ function EditSeatsModal({
           </div>
         ) : (
           <div className="space-y-3 mb-5">
-            <p className="text-xs text-gray-500">No sections configured. Set a total seat count for this class (stored locally).</p>
+            <p className="text-xs text-gray-500">This class has no section yet. Saving makes section A with these seats; you can rename it in Classes & Sections.</p>
             <div className="flex items-center gap-3">
               <span className="text-sm text-gray-700 w-20 font-medium">Total seats</span>
               <input

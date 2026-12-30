@@ -1,22 +1,21 @@
 "use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { signOut } from "@/lib/sign-out";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import AuthGate from "@/components/layout/AuthGate";
 import { ModulePill } from "@/components/nav/ModulePill";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
-import { clearAuthTokens, getAccessToken, getRefreshToken } from "@/lib/auth";
-import { API_BASE_URL } from "@/lib/api";
-import { clearPermissionsCache, usePermissions } from "@/hooks/usePermissions";
+import { usePermissions } from "@/hooks/usePermissions";
 import { NoteTrigger } from "@/components/notes/NoteTrigger";
 import { NotificationBell } from "@/components/nav/NotificationBell";
 import { WidgetManager } from "@/components/home/WidgetManager";
 import { PageNotesPanel } from "@/components/notes/PageNotesPanel";
 
 function StudentTopBar() {
-  const router = useRouter();
   const pathname = usePathname();
   const { me } = usePermissions();
   const isHome = pathname === "/student/home";
@@ -66,24 +65,6 @@ function StudentTopBar() {
     .join("")
     .toUpperCase() || "S";
 
-  async function handleLogout() {
-    const refresh = getRefreshToken();
-    try {
-      if (refresh) {
-        const token = getAccessToken();
-        await fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({ refresh }),
-        });
-      }
-    } catch {
-      // Always clear locally.
-    }
-    clearAuthTokens();
-    clearPermissionsCache();
-    router.push("/login");
-  }
 
   const navArrowBtn = (dir: "left" | "right", enabled: boolean) => (
     <button
@@ -114,10 +95,7 @@ function StudentTopBar() {
     <header style={{ position: "sticky", top: 0, height: 56, background: "var(--bg-1)", borderBottom: "1px solid var(--bd)", zIndex: 50, display: "flex", alignItems: "center", flexShrink: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 16px", width: "100%", height: "100%" }}>
         <Link href="/student/home" style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", flexShrink: 0 }}>
-          <span style={{ width: 32, height: 32, borderRadius: 9, background: "linear-gradient(135deg, var(--pu) 0%, var(--pu-deep) 100%)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 700, fontSize: 18, letterSpacing: "-0.04em", flexShrink: 0 }}>
-            e
-          </span>
-          <span style={{ fontWeight: 600, fontSize: 17, letterSpacing: "-0.02em", color: "var(--ink-1)" }}>eskoolia</span>
+          <BrandLogo />
         </Link>
 
         <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--pu)", background: "var(--pu-soft)", borderRadius: 6, padding: "3px 8px", flexShrink: 0 }}>
@@ -154,7 +132,7 @@ function StudentTopBar() {
                   <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fullName}</div>
                   <div style={{ fontSize: 11, color: "var(--ink-3)" }}>Student</div>
                 </div>
-                <button onClick={handleLogout} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, border: "none", background: "transparent", fontSize: 12.5, color: "var(--err)", cursor: "pointer" }}>
+                <button onClick={() => void signOut()} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, border: "none", background: "transparent", fontSize: 12.5, color: "var(--err)", cursor: "pointer" }}>
                   Logout
                 </button>
               </div>

@@ -9,28 +9,33 @@ import { ErpTitle } from "@/components/common/ErpPage";
  * mockup. Palette from
  * lib/examTheme.ts.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { saveCsv } from "@/lib/csv";
 import { marksSheet, readMarksCsv } from "@/lib/marks-csv";
 import { ArrowLeft, ClipboardList, UserCheck, CheckSquare, AlertTriangle } from "lucide-react";
 import { examTheme as T } from "@/lib/examTheme";
-import { Accordion, Badge, StepPills, ProgressBar, type Tone } from "@/components/exams/ExamUi";
+import { Accordion, Badge, ProgressBar, type Tone } from "@/components/exams/ExamUi";
 import {
   ExamsApiError,
   searchExamAttendanceCreate,
   searchExamMarksCreate,
-  searchExamMarksReport,
   storeExamAttendance,
   storeExamMarks,
   unlockExamMarks,
+  suggestExamRemarks,
   useExamAttendanceCriteria,
-  useExamMarksProgress,
+  useExamOverview,
+  useExamSectionSheet,
   type ExamMarksStoreRow,
 } from "@/hooks/useExamsApi";
-import type { ExamAttendanceStudentRow, ExamMarkRegisterRow, ExamMarksCreateStudentRow } from "@/types/exams";
+import { RemarkBox, nextRemark } from "@/components/exams/RemarkBox";
+import type { ExamAttendanceStudentRow, ExamMarksCreateStudentRow, ExamPaperOverview } from "@/types/exams";
+import { AttendanceByClass, MarksByClass } from "@/components/exams/ExamClassOverview";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useExamFocus } from "@/contexts/ExamFocusContext";
 import { ExamContextBar } from "@/components/exams/ExamContextBar";
+import { usePageStep } from "@/lib/use-page-step";
 
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
@@ -48,17 +53,12 @@ const selectSx: React.CSSProperties = {
 
 const gradeTone = (g: string): Tone => (g.startsWith("A") ? "ok" : g.startsWith("B") ? "info" : g.startsWith("C") ? "warn" : "danger");
 
-interface MatrixRow { rollNo: string; name: string; grades: Record<string, string | null>; absentSubjects: Set<string> }
-
 export default function ConductAndMarksPage() {
   const { data: criteria } = useExamAttendanceCriteria();
-  const { examTypeId: examId, setExamTypeId, hydrated: examFocusHydrated } = useExamFocus();
-  const [step, setStep] = useState(1);
+  const { can } = usePermissions();
+  const { examTypeId: examId } = useExamFocus();
+  const [step, setStep] = usePageStep(2);
 
-  useEffect(() => {
-    if (!examFocusHydrated) return;
-    if (examId === null && criteria?.exams.length) setExamTypeId(criteria.exams[0].id);
-  }, [criteria, examFocusHydrated, examId, setExamTypeId]);
 
   const examTitle = criteria?.exams.find((e) => e.id === examId)?.title ?? "";
 
@@ -122,6 +122,7 @@ export default function ConductAndMarksPage() {
       });
       await storeExamAttendance({ exam_id: examId, subject_id: attSubjectId, class_id: attClassId, section_id: attSectionId, attendance });
       setAttSaved(true);
+      refreshOverview();
     } catch (e) {
       setAttError(e instanceof Error ? e.message : "Failed to save attendance.");
     } finally {
@@ -213,11 +214,37 @@ export default function ConductAndMarksPage() {
         done.partly_entered ? `${done.partly_entered} of them still miss a part.` : "",
         done.not_entered ? `${done.not_entered} have no marks yet.` : "",
       ].filter(Boolean).join(" "));
-      void refetchProgress();
+      refreshOverview();
     } catch (e) {
       setMarksError(e instanceof Error ? e.message : "Failed to save marks.");
     } finally {
       setMarksSaving(false);
+    }
+  };
+
+  const setRemark = (recordId: number, text: string) =>
+    setMarksStudents((all) => all.map((s) => (s.student_record_id === recordId ? { ...s, teacher_remarks: text } : s)));
+
+  const askRemarks = async (students: ExamMarksCreateStudentRow[]) => {
+    if (!examId || !marksSubjectId || !marksClassId) return {} as Record<string, string[]>;
+    return (await suggestExamRemarks({
+      exam: examId, subject: marksSubjectId, class_id: marksClassId, section: marksSectionId ?? undefined,
+      students: students.map((s) => ({
+        student: s.student, marks: Object.fromEntries(Object.entries(marksValues[s.student_record_id] ?? {})), absent: !!marksAbsent[s.student_record_id],
+      })),
+    })).remarks;
+  };
+
+  /** Fills the empty boxes only: a remark somebody wrote stays as it is. */
+  const writeAllRemarks = async () => {
+    setMarksError(null);
+    try {
+      const ready = await askRemarks(marksStudents);
+      const empty = marksStudents.filter((s) => !s.teacher_remarks.trim() && ready[s.student]?.length).map((s) => s.student);
+      setMarksStudents((all) => all.map((s) => (empty.includes(s.student) && !s.teacher_remarks.trim() ? { ...s, teacher_remarks: nextRemark(ready[s.student], "") ?? "" } : s)));
+      setMarksSaved(empty.length ? `${empty.length} remark(s) written. Read them, change what you like, then press Save marks.` : "Every child with a mark already has a remark.");
+    } catch (e) {
+      setMarksError(e instanceof Error ? e.message : "The remarks could not be written.");
     }
   };
 
@@ -276,75 +303,48 @@ export default function ConductAndMarksPage() {
   };
 
   // ─── Step 2: marks progress monitor + cross-check matrix ─────────────────
-  const { data: progress, loading: progressLoading, refetch: refetchProgress } = useExamMarksProgress(examId);
-  const progressRows = useMemo(() => progress?.rows ?? [], [progress]);
-
-  const classSectionOptions = useMemo(() => {
-    const seen = new Map<string, { classId: number; className: string; sectionId: number | null; sectionName: string }>();
-    progressRows.forEach((r) => {
-      const key = `${r.class_id}-${r.section_id ?? "all"}`;
-      if (!seen.has(key)) seen.set(key, { classId: r.class_id, className: r.class_name, sectionId: r.section_id, sectionName: r.section_name });
-    });
-    return Array.from(seen.values());
-  }, [progressRows]);
+  const { data: overview, loading: overviewLoading, error: overviewError, refetch: refetchOverview } = useExamOverview(examId);
+  const sections = useMemo(() => overview?.sections ?? [], [overview]);
+  const totals = useMemo(() => {
+    const papers = sections.flatMap((one) => one.papers);
+    const entered = papers.reduce((sum, paper) => sum + paper.entered, 0);
+    const expected = papers.reduce((sum, paper) => sum + paper.total, 0);
+    return { entered, expected, percent: expected ? Math.floor((entered * 100) / expected) : 0 };
+  }, [sections]);
 
   const [matrixKey, setMatrixKey] = useState<string>("");
-  useEffect(() => {
-    if (!matrixKey && classSectionOptions.length) setMatrixKey(`${classSectionOptions[0].classId}-${classSectionOptions[0].sectionId ?? "all"}`);
-  }, [classSectionOptions, matrixKey]);
+  const matrixScope = sections.find((one) => `${one.class_id}-${one.section_id}` === matrixKey) ?? sections[0] ?? null;
+  const { data: sheet, loading: sheetLoading, refetch: refetchSheet } = useExamSectionSheet(examId, matrixScope?.class_id ?? null, matrixScope?.section_id ?? null);
+  const sheetSubjects = (sheet?.papers ?? []).filter((paper) => paper.status !== "no_setup");
+  const refreshOverview = () => { void refetchOverview(); void refetchSheet(); };
 
-  const matrixScope = classSectionOptions.find((o) => `${o.classId}-${o.sectionId ?? "all"}` === matrixKey) ?? null;
-  const matrixSubjects = useMemo(
-    () => progressRows.filter((r) => matrixScope && r.class_id === matrixScope.classId && (r.section_id ?? null) === (matrixScope.sectionId ?? null)),
-    [progressRows, matrixScope],
-  );
-
-  const [matrixRows, setMatrixRows] = useState<MatrixRow[]>([]);
-  const [matrixLoading, setMatrixLoading] = useState(false);
-
-  useEffect(() => {
-    if (!examId || !matrixScope || !matrixSubjects.length) { setMatrixRows([]); return; }
-    let cancelled = false;
-    setMatrixLoading(true);
-    Promise.all(
-      matrixSubjects.map((s) =>
-        searchExamMarksReport({ exam: examId, subject: s.subject_id, class_id: matrixScope.classId, section: matrixScope.sectionId ?? undefined })
-          .then((res) => ({ subjectName: s.subject_name, rows: res.marks_registers }))
-          .catch(() => ({ subjectName: s.subject_name, rows: [] as ExamMarkRegisterRow[] })),
-      ),
-    ).then((perSubject) => {
-      if (cancelled) return;
-      const byStudent = new Map<string, MatrixRow>();
-      perSubject.forEach(({ subjectName, rows }) => {
-        rows.forEach((row) => {
-          const key = row.roll_no || String(row.student);
-          if (!byStudent.has(key)) {
-            byStudent.set(key, { rollNo: row.roll_no, name: `${row.first_name} ${row.last_name}`.trim(), grades: {}, absentSubjects: new Set() });
-          }
-          const entry = byStudent.get(key)!;
-          if (row.is_absent) entry.absentSubjects.add(subjectName);
-          else entry.grades[subjectName] = row.total_gpa_grade || row.total_marks;
-        });
-      });
-      setMatrixRows(Array.from(byStudent.values()).sort((a, b) => a.rollNo.localeCompare(b.rollNo)));
-    }).finally(() => { if (!cancelled) setMatrixLoading(false); });
-    return () => { cancelled = true; };
-  }, [examId, matrixScope, matrixSubjects]);
+  // A class opened from the lists below fills the form above, so the page goes back up to it.
+  const formTop = useRef<HTMLDivElement>(null);
+  const goToForm = () => formTop.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const openRollCall = (paper: ExamPaperOverview) => {
+    setAttSubjectId(paper.subject_id); setAttClassId(paper.class_id); setAttSectionId(paper.section_id);
+    goToForm();
+  };
+  const openMarks = (paper: ExamPaperOverview) => {
+    setMarksSubjectId(paper.subject_id); setMarksClassId(paper.class_id); setMarksSectionId(paper.section_id);
+    goToForm();
+  };
 
   return (
     <div className="erp-page">
       <div className="erp-frame">
         <ErpTitle title="Exam Marks" sub={<>{examTitle || "Loading…"} · Each teacher marks attendance and enters marks for their subject. See who is done and who needs a reminder.</>}
-          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
+/>
 
         <ExamContextBar
-          icon={ClipboardList}
           options={criteria?.exams ?? []}
-          note="Shared with Results & Reports — one exam in focus at a time, everywhere."
+          current={step === 1 ? "roll" : "marks"}
         />
 
-        <div style={{ marginBottom: 16 }}>
-          <StepPills step={step} setStep={setStep} steps={["Exam-day Attendance", "Marks Entry"]} />
+        <div ref={formTop} style={{ marginBottom: 16, scrollMarginTop: 80 }}>
+          <div className="erp-tabs" role="tablist" aria-label="Conduct and marks">
+            {["Exam-day attendance", "Marks entry"].map((words, i) => <button key={words} type="button" role="tab" className="erp-tab" aria-selected={step === i + 1} onClick={() => setStep(i + 1)}>{words}</button>)}
+          </div>
         </div>
 
         {step === 1 ? (
@@ -376,7 +376,7 @@ export default function ConductAndMarksPage() {
               <div style={{ background: T.okSoft, color: T.ok, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>Attendance saved.</div>
             )}
 
-            {attSearching && <div style={{ fontSize: 12.5, color: T.ink3 }}>Loading roster…</div>}
+            {attSearching && <div style={{ fontSize: 12.5, color: T.ink3, marginBottom: 12 }}>Loading roster…</div>}
 
             {!attSearching && attStudents.length > 0 && (
               <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16 }}>
@@ -449,6 +449,15 @@ export default function ConductAndMarksPage() {
                 })}
               </div>
             )}
+
+            <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16, marginTop: attStudents.length ? 16 : 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 700, color: T.ink1, marginBottom: 10 }}>
+                <UserCheck size={15} color={T.purple} strokeWidth={2} /> Roll calls by class
+              </div>
+              {overviewError ? <div style={{ fontSize: 12.5, color: T.danger, fontWeight: 600 }}>The list could not be loaded. Please refresh the page.</div>
+                : overviewLoading && !overview ? <div style={{ fontSize: 12.5, color: T.ink3 }}>Loading…</div>
+                  : <AttendanceByClass sections={sections} onOpen={openRollCall} />}
+            </div>
           </>
         ) : (
           <>
@@ -522,6 +531,13 @@ export default function ConductAndMarksPage() {
                       />
                     </label>
                     <button
+                      type="button" onClick={() => void writeAllRemarks()}
+                      title="Writes a remark for every child who has a mark and no remark yet"
+                      style={{ height: 34, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.purple, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
+                    >
+                      Smart remarks for all
+                    </button>
+                    <button
                       type="button" onClick={() => void handleSaveMarksEntry()} disabled={marksSaving || hasOverMaxEntry}
                       style={{
                         height: 34, padding: "0 14px", borderRadius: 8, border: `1px solid ${T.purple}`, background: T.purple, color: "#fff",
@@ -532,18 +548,18 @@ export default function ConductAndMarksPage() {
                     </button>
                   </div>
                 </div>
-                <div style={{ minWidth: 420 + marksComponents.length * 100 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: `60px 1.3fr repeat(${marksComponents.length}, 100px) 90px`, gap: 8, fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", padding: "0 4px 6px" }}>
+                <div style={{ minWidth: 680 + marksComponents.length * 100 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: `60px 1.3fr repeat(${marksComponents.length}, 100px) 90px minmax(240px, 1.4fr)`, gap: 8, fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", padding: "0 4px 6px" }}>
                     <span>Roll</span><span>Student</span>
                     {marksComponents.map((c) => <span key={c.id}>{c.exam_title} /{c.exam_mark}</span>)}
-                    <span>Absent</span>
+                    <span>Absent</span><span>Remark</span>
                   </div>
                   {marksStudents.map((s, rowIndex) => {
                     const absent = !!marksAbsent[s.student_record_id];
                     return (
                       <div
                         key={s.student_record_id}
-                        style={{ display: "grid", gridTemplateColumns: `60px 1.3fr repeat(${marksComponents.length}, 100px) 90px`, gap: 8, padding: "6px 4px", fontSize: 12.5, color: T.ink1, borderTop: `1px solid ${T.border}`, alignItems: "center", opacity: absent ? 0.55 : 1 }}
+                        style={{ display: "grid", gridTemplateColumns: `60px 1.3fr repeat(${marksComponents.length}, 100px) 90px minmax(240px, 1.4fr)`, gap: 8, padding: "6px 4px", fontSize: 12.5, color: T.ink1, borderTop: `1px solid ${T.border}`, alignItems: "center", opacity: absent ? 0.55 : 1 }}
                       >
                         <span style={{ fontFamily: "monospace" }}>{s.roll_no}</span>
                         <span>{s.first_name} {s.last_name}</span>
@@ -571,6 +587,11 @@ export default function ConductAndMarksPage() {
                         >
                           {absent ? "Absent" : "Present"}
                         </button>
+                        <RemarkBox
+                          name={`${s.first_name} ${s.last_name}`.trim()} value={s.teacher_remarks}
+                          onChange={(text) => setRemark(s.student_record_id, text)}
+                          ask={async () => (await askRemarks([s]))[s.student]}
+                        />
                       </div>
                     );
                   })}
@@ -583,37 +604,21 @@ export default function ConductAndMarksPage() {
               </div>
             )}
 
-            {progress && (
+            {totals.expected > 0 && (
               <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: T.ink1, whiteSpace: "nowrap" }}>{progress.total_entered} / {progress.total_expected} entered</span>
-                <div style={{ flex: 1 }}><ProgressBar value={progress.percent} /></div>
-                <span style={{ fontSize: 13, fontWeight: 700, color: T.purple }}>{progress.percent}%</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: T.ink1, whiteSpace: "nowrap" }}>{totals.entered} / {totals.expected} entered</span>
+                <div style={{ flex: 1 }}><ProgressBar value={totals.percent} /></div>
+                <span style={{ fontSize: 13, fontWeight: 700, color: T.purple }}>{totals.percent}%</span>
               </div>
             )}
 
-            <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, overflow: "hidden", marginBottom: 16 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1.2fr 0.8fr 1fr 1fr 1fr", gap: 8, padding: "10px 16px", fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", borderBottom: `1px solid ${T.border}` }}>
-                <span>Subject</span><span>Class</span><span>Teacher</span><span>Progress</span><span>Status</span>
+            <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16, marginBottom: 16 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 700, color: T.ink1, marginBottom: 10 }}>
+                <ClipboardList size={15} color={T.purple} strokeWidth={2} /> Marks by class
               </div>
-              {progressLoading && <div style={{ padding: 16, fontSize: 12.5, color: T.ink3 }}>Loading…</div>}
-              {!progressLoading && progressRows.length === 0 && (
-                <div style={{ fontSize: 13, color: T.ink2, background: T.hoverSoft, padding: "12px 16px", margin: "16px", borderRadius: 8, display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-                  <AlertTriangle size={16} /> No exam schedule found for {examTitle} yet.
-                </div>
-              )}
-              {progressRows.map((r, i) => (
-                <div key={i} style={{ display: "grid", gridTemplateColumns: "1.2fr 0.8fr 1fr 1fr 1fr", gap: 8, alignItems: "center", padding: "10px 16px", fontSize: 12.5, color: T.ink1, borderBottom: `1px solid ${T.border}` }}>
-                  <span>{r.subject_name}</span>
-                  <span>{r.class_name}-{r.section_name}</span>
-                  <span>{r.teacher_name || "—"}</span>
-                  <span style={{ fontFamily: "monospace", fontSize: 11.5, color: T.ink2 }}>{r.entered}/{r.total}</span>
-                  <span>
-                    <Badge tone={r.status === "complete" ? "ok" : r.status === "in_progress" ? "warn" : "danger"}>
-                      {r.status === "complete" ? "Complete" : r.status === "in_progress" ? "In progress" : "Not started"}
-                    </Badge>
-                  </span>
-                </div>
-              ))}
+              {overviewError ? <div style={{ fontSize: 12.5, color: T.danger, fontWeight: 600 }}>The list could not be loaded. Please refresh the page.</div>
+                : overviewLoading && !overview ? <div style={{ fontSize: 12.5, color: T.ink3 }}>Loading…</div>
+                  : <MarksByClass examId={examId} sections={sections} canRemind={can("examination.marks_register.add")} onOpen={openMarks} />}
             </div>
 
             <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16, marginBottom: 8 }}>
@@ -621,41 +626,41 @@ export default function ConductAndMarksPage() {
                 <CheckSquare size={15} color={T.purple} strokeWidth={2} /> Cross-check scores entered
               </div>
               <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                <select style={selectSx} value={matrixKey} onChange={(e) => setMatrixKey(e.target.value)}>
-                  {classSectionOptions.map((o) => {
-                    const key = `${o.classId}-${o.sectionId ?? "all"}`;
-                    return <option key={key} value={key}>{o.className}-{o.sectionName}</option>;
-                  })}
+                <select style={selectSx} aria-label="Class to cross-check" value={matrixScope ? `${matrixScope.class_id}-${matrixScope.section_id}` : ""} onChange={(e) => setMatrixKey(e.target.value)}>
+                  {sections.map((one) => (
+                    <option key={`${one.class_id}-${one.section_id}`} value={`${one.class_id}-${one.section_id}`}>{one.class_name}-{one.section_name}</option>
+                  ))}
                 </select>
               </div>
 
-              {matrixLoading && <div style={{ fontSize: 12.5, color: T.ink3 }}>Loading…</div>}
-              {!matrixLoading && matrixRows.length > 0 && (
-                <Accordion title={matrixScope ? `${matrixScope.className}-${matrixScope.sectionName}` : ""} right={<Badge tone="neutral">{matrixRows.length} students</Badge>} defaultOpen>
-                  <div style={{ overflowX: "auto" }}>
-                    <div style={{ display: "grid", gridTemplateColumns: `60px 1.3fr repeat(${matrixSubjects.length}, 90px)`, gap: 6, fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.03em", padding: "0 4px 6px", minWidth: 400 }}>
+              {sheetLoading && !sheet && <div style={{ fontSize: 12.5, color: T.ink3 }}>Loading…</div>}
+              {sheet && matrixScope && sheet.rows.some((row) => row.percent !== null || Object.values(row.cells).some((cell) => cell.absent || cell.partly)) ? (
+                <Accordion title={`${matrixScope.class_name}-${matrixScope.section_name}`} right={<Badge tone="neutral">{sheet.rows.length} students</Badge>} defaultOpen>
+                  <div style={{ overflowX: "auto", opacity: sheetLoading ? 0.6 : 1 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: `60px minmax(150px, 1.3fr) repeat(${sheetSubjects.length}, minmax(84px, 1fr)) 84px`, gap: 6, fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.03em", padding: "0 4px 6px", minWidth: 300 + sheetSubjects.length * 90 }}>
                       <span>Roll</span><span>Student</span>
-                      {matrixSubjects.map((s) => <span key={s.subject_id}>{s.subject_name}</span>)}
+                      {sheetSubjects.map((s) => <span key={s.subject_id}>{s.subject_name}</span>)}
+                      <span>Overall</span>
                     </div>
-                    {matrixRows.map((row) => (
-                      <div key={row.rollNo} style={{ display: "grid", gridTemplateColumns: `60px 1.3fr repeat(${matrixSubjects.length}, 90px)`, gap: 6, padding: "6px 4px", fontSize: 12, color: T.ink1, borderTop: `1px solid ${T.border}`, alignItems: "center", minWidth: 400 }}>
-                        <span style={{ fontFamily: "monospace", fontSize: 11 }}>{row.rollNo}</span>
+                    {sheet.rows.map((row) => (
+                      <div key={row.student_id} style={{ display: "grid", gridTemplateColumns: `60px minmax(150px, 1.3fr) repeat(${sheetSubjects.length}, minmax(84px, 1fr)) 84px`, gap: 6, padding: "6px 4px", fontSize: 12, color: T.ink1, borderTop: `1px solid ${T.border}`, alignItems: "center", minWidth: 300 + sheetSubjects.length * 90 }}>
+                        <span style={{ fontFamily: "monospace", fontSize: 11 }}>{row.roll_no}</span>
                         <span>{row.name}</span>
-                        {matrixSubjects.map((s) => {
-                          if (row.absentSubjects.has(s.subject_name)) {
-                            return <span key={s.subject_id} style={{ color: T.danger, fontWeight: 600, fontSize: 10.5 }}>Absent</span>;
-                          }
-                          const g = row.grades[s.subject_name];
-                          return <span key={s.subject_id}>{g ? <Badge tone={gradeTone(g)}>{g}</Badge> : <span style={{ color: T.ink3 }}>–</span>}</span>;
+                        {sheetSubjects.map((s) => {
+                          const cell = row.cells[s.subject_id];
+                          if (cell.absent) return <span key={s.subject_id} style={{ color: T.danger, fontWeight: 600, fontSize: 11 }}>Absent</span>;
+                          if (cell.marks === null) return <span key={s.subject_id} style={{ color: T.ink3 }}>–</span>;
+                          if (cell.partly) return <span key={s.subject_id} style={{ color: T.warn, fontWeight: 600, fontSize: 11 }}>{cell.marks}, not complete</span>;
+                          return <span key={s.subject_id} style={{ display: "flex", alignItems: "center", gap: 6 }}>{cell.marks}{cell.grade && <Badge tone={gradeTone(cell.grade)}>{cell.grade}</Badge>}</span>;
                         })}
+                        <span style={{ fontWeight: 700 }}>{row.percent === null ? "–" : `${row.percent}%`}</span>
                       </div>
                     ))}
                   </div>
                 </Accordion>
-              )}
-              {!matrixLoading && matrixRows.length === 0 && matrixScope && (
+              ) : !sheetLoading && matrixScope && (
                 <div style={{ fontSize: 13, color: T.ink2, background: T.hoverSoft, padding: "12px 16px", margin: "16px 0", borderRadius: 8, display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-                  <AlertTriangle size={16} /> No marks entered yet for {matrixScope.className}-{matrixScope.sectionName}.
+                  <AlertTriangle size={16} /> No marks entered yet for {matrixScope.class_name}-{matrixScope.section_name}.
                 </div>
               )}
             </div>

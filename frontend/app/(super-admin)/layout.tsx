@@ -1,13 +1,13 @@
 'use client';
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { signOut } from "@/lib/sign-out";
 import React, { ReactNode, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ToastContainer } from 'react-toastify';
 import AuthGate from '@/components/layout/AuthGate';
 import { apiRequestWithRefresh } from '@/lib/api-auth';
-import { clearAuthTokens, getAccessToken, getRefreshToken } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/api';
 import { LayoutDashboard, Building2, CreditCard, FileText, Settings, LogOut, ChevronDown } from 'lucide-react';
 import '@/styles/super-admin.css';
 import 'react-toastify/dist/ReactToastify.css';
@@ -72,21 +72,7 @@ export default function SuperAdminLayout({ children }: { children: ReactNode }) 
   const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
-    const access = getAccessToken();
-    const refresh = getRefreshToken();
-    try {
-      if (refresh) {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (access) headers.Authorization = `Bearer ${access}`;
-        await fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
-          method: 'POST', headers, body: JSON.stringify({ refresh }),
-        });
-      }
-    } finally {
-      clearAuthTokens();
-      router.replace(LOGIN_PATH);
-      setLoggingOut(false);
-    }
+    await signOut(LOGIN_PATH);
   };
 
   if (!isAuthorized) {
@@ -115,10 +101,7 @@ export default function SuperAdminLayout({ children }: { children: ReactNode }) 
         }}>
           {/* Logo */}
           <Link href="/home" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 8, marginRight: 32 }}>
-            <img src="/image1.png" alt="School ERP" style={{ width: 30, height: 30, borderRadius: 8, objectFit: 'contain', flexShrink: 0 }} />
-            <span style={{ fontWeight: 700, fontSize: 16, color: '#111827', letterSpacing: '-0.02em' }}>
-              School ERP
-            </span>
+            <BrandLogo />
             <span style={{
               fontSize: 10, fontWeight: 700, letterSpacing: '0.08em',
               color: '#6D28D9', background: '#EDE9FE',

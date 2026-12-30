@@ -256,7 +256,7 @@ def build_student_results(user, student_pk: int) -> dict:
     if student.current_class_id and student.current_section_id:
         assert_can_view_class(user, student.current_class_id, student.current_section_id)
 
-    return _build_academic(student)
+    return _build_academic(student, user)
 
 
 def build_pending_items(user) -> dict:
@@ -407,7 +407,7 @@ def build_todays_periods(user) -> list:
 
     year = get_current_academic_year(school)
     qs = ClassRoutineSlot.objects.select_related(
-        'school_class', 'section', 'subject'
+        'school_class', 'section', 'subject', 'period'
     ).filter(
         teacher=user,
         school=school,
@@ -429,6 +429,7 @@ def build_todays_periods(user) -> list:
 
         periods.append({
             'period':       slot.class_period_id,
+            'period_label': slot.period.period if slot.period else '',
             'subject':      slot.subject.name if slot.subject else '',
             'class_name':   slot.school_class.name if slot.school_class else '',
             'section_name': slot.section.name if slot.section else '',
@@ -544,15 +545,16 @@ def build_students_list(user, class_id: int, section_id: int) -> list:
       - id (PK), student_id (UUID), name, roll_no, admission_no, gender
       - photo_url (raw URL string from the photo field)
       - attendance_pct — (P + L) / (P + A + L + F) × 100 over last 90 days
-      - avg_score (placeholder None until Results module in Sprint 6)
+      - avg_score — average percent of this year's marks, in the subjects this teacher may see
 
-    Students are ordered by roll_no ascending; fall back to first_name when
-    roll_no is absent.
+    Students are in the order of their roll numbers, then by name.
     """
-    from datetime import date, timedelta
-    from collections import defaultdict
+    from datetime import timedelta
+    from collections import Counter, defaultdict
     from apps.students.models import Student
     from apps.attendance.models import StudentAttendance
+    from apps.attendance.rates import attended_percent
+    from apps.exams import marks
 
     # ── Scope gate: 403 if not assigned ──────────────────────────────────────
     assert_can_view_class(user, class_id, section_id)
@@ -561,37 +563,34 @@ def build_students_list(user, class_id: int, section_id: int) -> list:
     if not school:
         return []
 
-    students_qs = list(
+    students_qs = marks.in_roll_order(
         Student.objects.filter(
             school=school,
             current_class_id=class_id,
             current_section_id=section_id,
             is_active=True,
             is_deleted=False,
-        ).order_by('roll_no', 'first_name', 'last_name')
+        )
     )
 
     if not students_qs:
         return []
 
     # Bulk attendance query — single DB hit for all students
-    since = date.today() - timedelta(days=90)
+    since = timezone.localdate() - timedelta(days=90)
     student_pks = [s.pk for s in students_qs]
-    att_counts: dict = defaultdict(lambda: [0, 0])  # [present+late, total]
-    for row in StudentAttendance.objects.filter(
+    days: dict = defaultdict(Counter)
+    for student_id, kind in StudentAttendance.objects.filter(
         student_id__in=student_pks,
         school=school,
         attendance_date__gte=since,
         attendance_type__in=['P', 'A', 'L', 'F'],
-    ).values('student_id', 'attendance_type'):
-        sid = row['student_id']
-        att_counts[sid][1] += 1
-        if row['attendance_type'] in ('P', 'L'):
-            att_counts[sid][0] += 1
-
-    pct_map = {}
-    for sid, (present, total) in att_counts.items():
-        pct_map[sid] = round(present / total * 100, 1) if total > 0 else None
+    ).values_list('student_id', 'attendance_type'):
+        days[student_id][kind] += 1
+    pct_map = {sid: attended_percent(n['P'], n['L'], n['F'], n['A']) for sid, n in days.items()}
+    scores = marks.average_percents(
+        school.id, class_id, student_pks, academic_year=get_current_academic_year(school),
+        subject_ids=_subjects_seen(user, class_id, section_id))
 
     students = []
     for s in students_qs:
@@ -605,7 +604,7 @@ def build_students_list(user, class_id: int, section_id: int) -> list:
             'gender':         s.gender or '',
             'photo_url':      s.photo or None,
             'attendance_pct': pct_map.get(s.pk),
-            'avg_score':      None,
+            'avg_score':      scores.get(s.pk),
         })
 
     return students
@@ -613,17 +612,15 @@ def build_students_list(user, class_id: int, section_id: int) -> list:
 
 # ── Student profile (used by /teacher/students/<pk>/) ────────────────────────
 
-# Tab → permission code mapping (matches PDF Sprint Plan Section 4)
-TAB_PERMISSIONS = {
-    'overview':      'students.view',
-    'academic':      'results.view',
-    'attendance':    'attendance.view',
-    'behaviour':     'behaviour.view',
-    'homework':      'homework.view',
-    'communication': 'messages.view',
-    'notes':         None,   # always available — no permission required
-    'credentials':   'students.view',
-}
+def _subjects_seen(user, class_id, section_id):
+    """None for the class teacher, who sees every subject; the ids of the subjects taught for anyone else."""
+    if (class_id, section_id) in get_attendance_scope(user):
+        return None
+    return {subject for (one_class, one_section, subject) in get_subject_scope(user) if (one_class, one_section) == (class_id, section_id)}
+
+
+def may_manage_logins(user) -> bool:
+    return user.has_permission_code("access_control.user_role.manage")
 
 
 def build_student_profile(user, student_pk: int) -> dict:
@@ -634,20 +631,18 @@ def build_student_profile(user, student_pk: int) -> dict:
     1. Fetch the student — 404 if not found or deleted.
     2. Assert the teacher has at least one assignment in the student's class+section
        (assert_can_view_class raises 403 if not).
-    3. Derive sections_available from the teacher's actual permission_codes.
-    4. For each available section, build and attach the data.
+    3. Build each part the teacher may see. Teaching the class is what opens the profile; no
+       permission has to be ticked for it.
 
     Data sections:
-      overview     — always included (name, DOB, gender, guardian, etc.)
-      academic     — ExamMark rows for this student (requires results.view)
-      attendance   — Last 90 days of StudentAttendance (requires attendance.view)
-      behaviour    — AssignedIncident rows (requires behaviour.view)
-      homework     — this student's HomeworkSubmission history (requires homework.view)
-      communication — InAppMessage thread with the student's guardian (requires messages.view)
-      notes        — placeholder null (no backing model yet — future work)
-
-    Permission resolution uses user.get_permission_codes() so it honours
-    wildcard (*) and multi-role unions automatically.
+      overview      — name, DOB, gender, guardian. Never the address or identity numbers
+      academic      — marks: every subject for the class teacher, their own for a subject teacher
+      attendance    — last 90 days
+      behaviour     — only when something was recorded
+      homework      — this student's homework
+      communication — the messages between this teacher and the parent
+      credentials   — only for someone who manages logins
+      notes         — the teacher's own notes; the page keeps them with their sticky notes
     """
     from apps.students.models import Student
     from rest_framework.exceptions import NotFound
@@ -664,17 +659,6 @@ def build_student_profile(user, student_pk: int) -> dict:
     # ── 2. Data-scope gate ────────────────────────────────────────────────────
     if student.current_class_id and student.current_section_id:
         assert_can_view_class(user, student.current_class_id, student.current_section_id)
-
-    # ── 3. Build sections_available from live permission codes ────────────────
-    codes = user.get_permission_codes()
-    is_privileged = '*' in codes
-
-    def has_perm(code: str | None) -> bool:
-        if code is None:
-            return True
-        return is_privileged or code in codes
-
-    sections_available = [tab for tab, perm in TAB_PERMISSIONS.items() if has_perm(perm)]
 
     # ── 4. Build base overview data (always) ──────────────────────────────────
     guardian = student.guardian
@@ -700,46 +684,32 @@ def build_student_profile(user, student_pk: int) -> dict:
     }
 
     profile: dict = {
-        'sections_available': sections_available,
-        'overview':           overview,
-        'academic':           None,
-        'attendance':         None,
-        'behaviour':          None,
-        'homework':           [],
-        'communication':      [],
-        'notes':              None,
+        'overview':      overview,
+        'academic':      _build_academic(student, user),
+        'attendance':    _build_attendance(student),
+        'behaviour':     _build_behaviour(student),
+        'homework':      _build_homework(student),
+        'communication': _build_communication(user, student),
+        'notes':         None,
     }
-
-    # ── 5. Academic data (results.view) ───────────────────────────────────────
-    if 'academic' in sections_available:
-        profile['academic'] = _build_academic(student)
-
-    # ── 6. Attendance data (attendance.view) ──────────────────────────────────
-    if 'attendance' in sections_available:
-        profile['attendance'] = _build_attendance(student)
-
-    # ── 7. Behaviour data (behaviour.view) ────────────────────────────────────
-    if 'behaviour' in sections_available:
-        profile['behaviour'] = _build_behaviour(student)
-
-    # ── 8. Homework history (homework.view) ───────────────────────────────────
-    if 'homework' in sections_available:
-        profile['homework'] = _build_homework(student)
-
-    # ── 9. Communication thread with guardian (messages.view) ─────────────────
-    if 'communication' in sections_available:
-        profile['communication'] = _build_communication(user, student)
-
+    if not profile['behaviour']['records']:
+        profile['behaviour'] = None
+    shown = {'behaviour': bool(profile['behaviour']), 'credentials': may_manage_logins(user)}
+    tabs = ('overview', 'academic', 'attendance', 'behaviour', 'homework', 'communication', 'credentials', 'notes')
+    profile['sections_available'] = [tab for tab in tabs if shown.get(tab, True)]
     return profile
 
 
 def build_student_credentials(user, student_pk: int) -> dict:
     """
     Returns portal account info for the student and their guardian.
-    Scope: same as StudentProfileView — teacher must be assigned to the class.
+    Scope: a teacher of the class who also manages logins.
     """
     from apps.students.models import Student
     from rest_framework.exceptions import NotFound
+
+    if not may_manage_logins(user):
+        raise PermissionDenied("The office manages the logins.")
 
     school = getattr(user, 'school', None)
     try:
@@ -777,11 +747,17 @@ def build_student_credentials(user, student_pk: int) -> dict:
     }
 
 
-def _build_academic(student) -> dict:
-    """The student's marks in every exam, published or not."""
+def _build_academic(student, user) -> dict:
+    """The student's marks in the subjects this teacher may see, published or not, and whether the report card is open to them."""
+    from apps.core.models import Subject
     from apps.exams.marks import results_of
+    from apps.exams.report_card import teacher_may_open
 
-    return {'marks': results_of(student, published_only=False)}
+    rows, seen = results_of(student, published_only=False), _subjects_seen(user, student.current_class_id, student.current_section_id)
+    if seen is not None:
+        names = set(Subject.objects.filter(pk__in=seen).values_list('name', flat=True))
+        rows = [row for row in rows if row['subject'] in names]
+    return {'marks': rows, 'report_card': teacher_may_open(user, student)}
 
 
 def _build_attendance(student) -> dict:
@@ -789,10 +765,11 @@ def _build_attendance(student) -> dict:
     Returns last 90 days of attendance records for the student.
     Also returns summary counts for the period.
     """
-    from datetime import date, timedelta
+    from datetime import timedelta
     from apps.attendance.models import StudentAttendance
+    from apps.attendance.rates import attended_percent
 
-    since = date.today() - timedelta(days=90)
+    since = timezone.localdate() - timedelta(days=90)
 
     records_qs = StudentAttendance.objects.filter(
         student=student,
@@ -820,11 +797,7 @@ def _build_attendance(student) -> dict:
             'notes':  rec.notes or '',
         })
 
-    total_school_days = counts['P'] + counts['A'] + counts['L'] + counts['F']
-    attendance_pct = (
-        round((counts['P'] + counts['L']) / total_school_days * 100, 1)
-        if total_school_days > 0 else None
-    )
+    attendance_pct = attended_percent(counts['P'], counts['L'], counts['F'], counts['A'])
 
     return {
         'records':        records,

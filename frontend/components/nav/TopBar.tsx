@@ -1,16 +1,17 @@
 "use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { signOut } from "@/lib/sign-out";
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, ChevronLeft, ChevronDown, ChevronRight } from "lucide-react";
-import { clearAuthTokens, getAccessToken, getRefreshToken } from "@/lib/auth";
-import { clearPermissionsCache, usePermissions } from "@/hooks/usePermissions";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
-import { API_BASE_URL } from "@/lib/api";
 import { ModulePill } from "./ModulePill";
 import { NoteTrigger } from "@/components/notes/NoteTrigger";
 import { WidgetManager } from "@/components/home/WidgetManager";
+import { InboxButton } from "@/components/inbox/InboxButton";
 import { NotificationBell } from "./NotificationBell";
 
 function getInitials(name: string): string {
@@ -83,22 +84,7 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
   const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
-    const access  = getAccessToken();
-    const refresh = getRefreshToken();
-    try {
-      if (refresh) {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (access) headers.Authorization = `Bearer ${access}`;
-        await fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
-          method: "POST", headers, body: JSON.stringify({ refresh }),
-        });
-      }
-    } finally {
-      clearAuthTokens();
-      clearPermissionsCache();
-      router.replace("/login");
-      setLoggingOut(false);
-    }
+    await signOut();
   };
 
   const isHome = pathname === "/home" || pathname === "/dashboard" || pathname === "/";
@@ -124,12 +110,12 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
 
   return (
     <>
-      <header style={{
+      <header className="portal-header" style={{
         position: "sticky", top: 0, height: 56,
         background: "var(--bg-1)", borderBottom: "1px solid var(--bd)",
         zIndex: 50, display: "flex", alignItems: "center", flexShrink: 0,
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 16px", width: "100%", height: "100%" }}>
+        <div className="portal-bar" style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 16px", width: "100%", height: "100%" }}>
 
           {!isHome && (
             <button type="button" onClick={() => router.back()} title="Go back"
@@ -139,11 +125,10 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
           )}
 
           <Link href="/home" style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", flexShrink: 0 }}>
-            <img src="/image1.png" alt="eskoolia" style={{ width: 32, height: 32, borderRadius: 9, objectFit: "contain", flexShrink: 0 }} />
-            <span style={{ fontWeight: 600, fontSize: 17, letterSpacing: "-0.02em", color: "var(--ink-1)" }}>eskoolia</span>
+            <BrandLogo />
           </Link>
 
-          <nav style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: 8, flex: "1 1 0", minWidth: 0, overflow: "hidden" }} className="hidden md:flex">
+          <nav style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: 8, flex: "1 1 0", minWidth: 0, overflow: "hidden" }}>
             {navArrowBtn("left", canScrollLeft)}
             <div ref={navScrollRef} style={{ display: "flex", alignItems: "center", gap: 1, flex: 1, overflowX: "auto", scrollbarWidth: "none" }}>
               {activeModules.map(m => <ModulePill key={m.id} mod={m} />)}
@@ -162,7 +147,7 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
               <kbd style={{ marginLeft: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 10, color: "var(--ink-3)", background: '#fff', border: '1px solid var(--bd)', borderRadius: 4, padding: '1px 5px', lineHeight: 1.4 }}>⌘K</kbd>
             </button>
 
-            <button onClick={onCmdK} className="hidden md:flex xl:hidden"
+            <button onClick={onCmdK} className="flex xl:hidden"
               style={{ alignItems: "center", justifyContent: "center", width: 34, height: 34, borderRadius: 8, border: "1px solid var(--bd)", background: "var(--bg-2)", color: "var(--ink-3)", cursor: "pointer" }} title="Search (⌘K)">
               <Search size={15} strokeWidth={1.5} />
             </button>
@@ -171,10 +156,11 @@ export function TopBarNew({ onCmdK }: { onCmdK: () => void }) {
 
             {isHome && <div className="hidden md:block"><WidgetManager /></div>}
 
+            <InboxButton href="/inbox" />
             <NotificationBell />
 
             <div ref={avatarRef} style={{ position: "relative", flexShrink: 0 }}>
-              <button onClick={() => setAvatarOpen(v => !v)}
+              <button aria-label="My account" onClick={() => setAvatarOpen(v => !v)}
                 style={{ display: "flex", alignItems: "center", gap: 6, height: 34, padding: "0 6px", borderRadius: 8, border: "none", background: "transparent", cursor: "pointer" }}>
                 <div style={{ width: 28, height: 28, borderRadius: "50%", background: "var(--pu)", color: "#fff", display: "grid", placeItems: "center", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>
                   {getInitials(currentUserLabel)}

@@ -974,25 +974,12 @@ tr.date-alert:hover {
   color: var(--on-background);
 }
 
-/* ─── Material Symbols base ──────────────────────────────────────────────── */
-.material-symbols-outlined {
-  direction: ltr;
-  display: inline-block;
-  font-family: "Material Symbols Outlined";
+/* ─── Icons of the sign-in pages (components/public/Symbol.tsx) ──────────────────────────────────────────────── */
+.symbol {
+  align-items: center;
+  display: inline-flex;
   font-size: 24px;
-  font-style: normal;
-  font-weight: normal;
-  letter-spacing: normal;
   line-height: 1;
-  text-transform: none;
-  white-space: nowrap;
-  word-wrap: normal;
-  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
-  user-select: none;
-}
-
-.material-symbols-outlined.filled {
-  font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
 }
 
 /* ─── Form error helper ───────────────────────────────────────────────────── */
@@ -1163,7 +1150,7 @@ tr.date-alert:hover {
   gap: 8px;
 }
 
-.session-group .material-symbols-outlined {
+.session-group .symbol {
   color: rgba(49, 46, 129, 0.6);
   font-size: 14px;
 }
@@ -1177,10 +1164,7 @@ tr.date-alert:hover {
 .partner-brand:hover { opacity: 1; }
 .partner-brand span { letter-spacing: 0; }
 
-.partner-brand img {
-  filter: grayscale(1) brightness(0.5);
-  height: 16px;
-}
+.partner-brand img { opacity: 0.9; }
 
 .gateway-main {
   max-width: 1080px;
@@ -1261,7 +1245,7 @@ tr.date-alert:hover {
   text-transform: uppercase;
 }
 
-.gateway-badge .material-symbols-outlined {
+.gateway-badge .symbol {
   color: var(--saffron);
   font-size: 20px;
 }
@@ -1341,7 +1325,7 @@ tr.date-alert:hover {
   transition: background 0.2s ease, color 0.2s ease;
 }
 
-.feature-icon .material-symbols-outlined { font-size: 22px; }
+.feature-icon .symbol { font-size: 22px; }
 
 .feature-card strong {
   color: var(--on-background);
@@ -1540,7 +1524,7 @@ tr.date-alert:hover {
   transition: color 0.2s ease;
 }
 .input-eye-toggle:hover { color: var(--on-background); }
-.input-eye-toggle .material-symbols-outlined { font-size: 20px; }
+.input-eye-toggle .symbol { font-size: 20px; }
 
 /* Shift input padding-right so text doesn't overlap the eye icon */
 .input-wrap:has(.input-eye-toggle) input {
@@ -1597,7 +1581,7 @@ tr.date-alert:hover {
 
 .remember-control:hover .custom-checkbox { border-color: var(--aira-teal); }
 
-.custom-checkbox .material-symbols-outlined {
+.custom-checkbox .symbol {
   align-items: center;
   background: var(--aira-teal);
   color: white;
@@ -1610,7 +1594,7 @@ tr.date-alert:hover {
   width: 100%;
 }
 
-.custom-checkbox.checked .material-symbols-outlined { transform: scale(1); }
+.custom-checkbox.checked .symbol { transform: scale(1); }
 
 .text-action {
   background: transparent;
@@ -1668,8 +1652,8 @@ tr.date-alert:hover {
 }
 
 .btn-atrium:hover::before { left: 100%; }
-.btn-atrium .material-symbols-outlined { font-size: 20px; transition: transform 0.2s ease; }
-.btn-atrium:hover .material-symbols-outlined { transform: translateX(4px); }
+.btn-atrium .symbol { font-size: 20px; transition: transform 0.2s ease; }
+.btn-atrium:hover .symbol { transform: translateX(4px); }
 
 .btn-atrium:disabled {
   cursor: not-allowed;
@@ -1709,7 +1693,7 @@ tr.date-alert:hover {
   padding: 16px;
 }
 
-.security-panel > div {
+.security-panel > div:first-child {
   align-items: center;
   background: white;
   border: 1px solid var(--glass-stroke);
@@ -1722,7 +1706,7 @@ tr.date-alert:hover {
   justify-content: center;
 }
 
-.security-panel .material-symbols-outlined { font-size: 28px; }
+.security-panel .symbol { font-size: 28px; }
 
 .security-panel p {
   color: var(--atrium-indigo);
@@ -1747,7 +1731,7 @@ tr.date-alert:hover {
   position: fixed;
 }
 
-.floating-symbol .material-symbols-outlined { font-size: 240px; }
+.floating-symbol .symbol { font-size: 240px; }
 
 .left-symbol { color: var(--aira-teal); left: -64px; top: 25%; }
 .right-symbol { animation-delay: -3s; bottom: 25%; color: var(--saffron); right: -64px; }
@@ -1826,7 +1810,7 @@ tr.date-alert:hover {
 }
 
 .site-footer .support-link:hover { color: var(--saffron); }
-.site-footer .material-symbols-outlined { font-size: 16px; }
+.site-footer .symbol { font-size: 16px; }
 
 /* ─── Auth flow shells (forgot-password, reset-password, change-password) ── */
 
@@ -1972,7 +1956,7 @@ tr.date-alert:hover {
 }
 
 .compact-pill i { height: 14px; }
-.compact-pill .material-symbols-outlined { font-size: 18px; }
+.compact-pill .symbol { font-size: 18px; }
 
 .compact-powered { gap: 10px; opacity: 0.65; }
 
@@ -1983,7 +1967,7 @@ tr.date-alert:hover {
   text-transform: uppercase;
 }
 
-.compact-powered img { filter: grayscale(1) brightness(0.5); height: 18px; }
+
 
 .compact-footer {
   align-items: center;
@@ -2038,7 +2022,7 @@ tr.date-alert:hover {
   gap: 8px;
 }
 
-.compact-footer .material-symbols-outlined { font-size: 18px; }
+.compact-footer .symbol { font-size: 18px; }
 
 .compact-security {
   align-items: center;
@@ -2147,7 +2131,7 @@ tr.date-alert:hover {
   padding: 8px 16px;
 }
 
-.mini-badge .material-symbols-outlined { font-size: 20px; }
+.mini-badge .symbol { font-size: 20px; }
 
 .mini-badge span:last-child {
   font-size: 12px;
@@ -2294,9 +2278,9 @@ tr.date-alert:hover {
   position: relative;
 }
 
-.editorial-form .material-symbols-outlined,
-.reset-form label > div .material-symbols-outlined,
-.activation-field > div:first-of-type > .material-symbols-outlined {
+.editorial-form .symbol,
+.reset-form label > div .symbol,
+.activation-field > div:first-of-type > .symbol {
   color: var(--outline);
   font-size: 23px;
   left: 16px;
@@ -2323,9 +2307,9 @@ tr.date-alert:hover {
   color: var(--surface-tint);
 }
 
-.editorial-form label:focus-within .material-symbols-outlined,
-.reset-form label:focus-within .material-symbols-outlined,
-.activation-field:focus-within .material-symbols-outlined {
+.editorial-form label:focus-within .symbol,
+.reset-form label:focus-within .symbol,
+.activation-field:focus-within .symbol {
   color: var(--surface-tint);
 }
 
@@ -2367,8 +2351,8 @@ tr.date-alert:hover {
   transform: none;
 }
 
-.editorial-form button .material-symbols-outlined,
-.primary-flow-button .material-symbols-outlined {
+.editorial-form button .symbol,
+.primary-flow-button .symbol {
   color: white;
   font-size: 22px;
 }
@@ -2477,8 +2461,8 @@ tr.date-alert:hover {
   right: 16px;
 }
 
-.reset-form label button .material-symbols-outlined,
-.activation-field button .material-symbols-outlined {
+.reset-form label button .symbol,
+.activation-field button .symbol {
   position: static;
 }
 
@@ -2636,7 +2620,7 @@ tr.date-alert:hover {
   padding: 20px 56px;
 }
 
-.activation-field > div:first-of-type > .material-symbols-outlined { left: 20px; }
+.activation-field > div:first-of-type > .symbol { left: 20px; }
 .activation-field button { right: 20px; }
 
 .activation-meter { display: grid; gap: 12px; padding-top: 8px; }
@@ -2773,4 +2757,22 @@ tr.date-alert:hover {
   .primary-flow-button {
     padding: 18px 22px;
   }
+}
+
+/* A new sticky note is laid on the page. */
+@keyframes stickyNoteDown {
+  from { opacity: 0; transform: perspective(600px) rotateX(-38deg) translateY(-14px); }
+  to   { opacity: 1; transform: none; }
+}
+.sticky-note { transform-origin: top center; animation: stickyNoteDown 0.28s ease-out; }
+@media (prefers-reduced-motion: reduce) { .sticky-note { animation: none; } }
+
+/* Portals on a phone: the menu moves to a row of its own, so the bell and the account menu stay in reach. */
+@media (max-width: 760px) {
+  .portal-header { height: auto !important; }
+  .portal-bar { flex-wrap: wrap; padding: 6px 12px !important; }
+  .portal-bar > nav { order: 3; flex-basis: 100% !important; margin-left: 0 !important; }
+  .portal-wide { display: none !important; }
+  .portal-main { padding-left: 12px !important; padding-right: 12px !important; }
+  .portal-split { grid-template-columns: minmax(0, 1fr) !important; }
 }

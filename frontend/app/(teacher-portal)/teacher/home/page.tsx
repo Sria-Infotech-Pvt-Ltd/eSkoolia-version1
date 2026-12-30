@@ -1,5 +1,6 @@
 "use client";
 
+import { UpcomingEvents } from "@/components/calendar/UpcomingEvents";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -254,7 +255,7 @@ export default function TeacherHomePage() {
   }, []);
 
   const showLeft  = isEnabled("teacher-day-plan") || isEnabled("pinned-notes");
-  const showRight = isEnabled("week-ahead") || isEnabled("smart-todo") || isEnabled("broadcast");
+  const showRight = isEnabled("week-ahead") || isEnabled("academic-strip") || isEnabled("smart-todo") || isEnabled("broadcast");
 
   if (loading) {
     return (
@@ -300,6 +301,7 @@ export default function TeacherHomePage() {
         {showRight && (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {isEnabled("week-ahead") && <WeekAhead />}
+            {isEnabled("academic-strip") && <UpcomingEvents href="/teacher/calendar" />}
             {isEnabled("smart-todo") && <SmartTodoList />}
             {isEnabled("broadcast") && <QuickBroadcast />}
           </div>

@@ -1,5 +1,5 @@
 # This file is kept so every existing `pip install -r requirements.txt`
-# invocation (docs, setup.bat, docker-compose.yml, scripts/) keeps working
+# invocation (docs, docker-compose.yml) keeps working
 # unchanged. It installs the full dev set — the same packages this file
 # used to list directly.
 #

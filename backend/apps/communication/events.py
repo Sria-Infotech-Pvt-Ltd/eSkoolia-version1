@@ -1,7 +1,5 @@
 """What to send when something happens in a school. One function per event; views call them in one line.
 
-Copy to: backend/apps/communication/events.py   (needs school_mail.py beside it)
-
 Every function is safe to call from a view: people are taken from the record's own school only,
 mail leaves after the save, and a mail problem never breaks the screen.
 """
@@ -143,6 +141,27 @@ def absence_reported(report, withdrawn=False):
 
 
 @_never_break
+def sick_bay_parent(visit):
+    student = visit.student
+    name = f"{student.first_name} {student.last_name}".strip()
+    notify_user(visit.school, student.guardian.user, f"{student.first_name} is in the sick bay",
+                f"{name} is not feeling well and is being looked after in the school's sick bay. Reason: {visit.complaint}."
+                + (f" Care given: {visit.care_given}." if visit.care_given else "") + " Please call the school.",
+                event="sick_bay", created_by=visit.recorded_by, dedupe_key=f"sick-bay:{visit.pk}")
+
+
+@_never_break
+def sick_bay_sent_home(visit):
+    """The class teacher hears that the student has gone home."""
+    from apps.academics.class_teachers import class_teachers_of
+
+    student = visit.student
+    ring_many(visit.school, class_teachers_of(student), "Student sent home",
+              f"{student.first_name} {student.last_name}".strip() + " was sent home from the sick bay.",
+              link_url="/teacher/attendance", created_by=visit.recorded_by)
+
+
+@_never_break
 def message_received(message):
     """Bell only: the message itself is in the Messages page."""
     sender, person = message.sender, message.recipient
@@ -181,11 +200,73 @@ def _who_hold(school, code):
 
 
 @_never_break
+def mark_given_back(flag, teacher):
+    """The office wants a mark looked at again before the result goes out."""
+    if not teacher or teacher.pk == flag.resolved_by_id:
+        return
+    student = f"{flag.student.first_name} {flag.student.last_name}".strip()
+    notify_user(flag.school, teacher, "Please check a mark",
+                f"{flag.exam_term.title}, {student}: {flag.detail or flag.reason} The sheet is open again. Correct or save it, then hand it in.",
+                event="mark_given_back", link_url="/teacher/exams" if teacher.resolve_portal_type() == "teacher" else "/exams/marks-register-create",
+                dedupe_key=f"mark-back:{flag.pk}")
+
+
+@_never_break
+def marks_missing(school, exam, teacher, lines, *, by):
+    """One reminder a day with everything that is still open."""
+    page = "/teacher/exams" if teacher.resolve_portal_type() == "teacher" else "/exams/marks-register-create"
+    until = f" Please finish by {exam.end_date:%d/%m/%Y}." if exam.end_date >= timezone.localdate() else ""
+    notify_user(school, teacher, f"Marks still to enter: {exam.exam_type.title}", "\n".join(lines) + f"\n{until.strip()}".rstrip(),
+                event="marks_missing", link_url=page, created_by=by, dedupe_key=f"marks-missing:{exam.pk}:{teacher.pk}:{timezone.localdate()}")
+
+
+@_never_break
+def exam_slot_changed(slot, before, *, by):
+    """`before`: (date, start, end, room, invigilator id). Families hear of it once admit cards are out; a new invigilator always does."""
+    from apps.exams.models import AdmitCard
+    from apps.students.models import Student
+
+    if slot.exam_date < timezone.localdate():
+        return
+    where = f"{slot.school_class.name}{f'-{slot.section.name}' if slot.section_id else ''}"
+    when = f"{slot.exam_date:%d/%m/%Y}, {slot.start_time:%H:%M} to {slot.end_time:%H:%M}" + (f", room {slot.room}" if slot.room else "")
+    if slot.teacher_id and slot.teacher_id != before[4]:
+        ring_many(slot.school, [slot.teacher], "Exam duty for you", f"{slot.exam_term.title}: {where} {slot.subject.name} on {when}.", link_url="/teacher/exams?tab=timetable", created_by=by)
+    if before[:4] == (slot.exam_date, slot.start_time, slot.end_time, slot.room):
+        return
+    given = AdmitCard.objects.filter(school=slot.school, exam_term=slot.exam_term, student__current_class_id=slot.school_class_id)
+    if slot.section_id:
+        given = given.filter(student__current_section_id=slot.section_id)
+    parents = [s.guardian.user for s in Student.objects.filter(pk__in=given.values("student_id"), status="active").select_related("guardian__user") if s.guardian_id and s.guardian.user_id]
+    ring_many(slot.school, parents, "Exam timetable changed", f"{slot.exam_term.title}: {slot.subject.name} is now on {when}.", link_url="/parent/exams", created_by=by)
+
+
+@_never_break
+def exam_timetable_drafted(school, exam_term, invigilators, families, *, by):
+    """One message each, however many exams were planned. `families`: whose exams moved; told only if they hold an admit card."""
+    from apps.students.models import Student
+
+    ring_many(school, invigilators, "Exam duties for you", f"The timetable of {exam_term.title} is ready. Please look at your duties.", link_url="/teacher/exams?tab=timetable", created_by=by)
+    if not families:
+        return
+    students = Student.objects.filter(families, school=school, status="active", admit_cards__exam_term=exam_term).select_related("guardian__user").distinct()
+    parents = {s.guardian.user_id: s.guardian.user for s in students if s.guardian_id and s.guardian.user_id}
+    ring_many(school, list(parents.values()), "Exam timetable changed", f"The timetable of {exam_term.title} has changed. Please look at the new days.", link_url="/parent/exams", created_by=by)
+
+
+@_never_break
+def admit_cards_out(school, exam_term, students, by):
+    """New admit cards the parents may download."""
+    parents = [s.guardian.user for s in students if s.guardian_id and s.guardian.user_id]
+    ring_many(school, parents, "Admit card ready", f"The admit card for {exam_term.title} is ready to download.", link_url="/parent/exams", created_by=by)
+
+
+@_never_break
 def document_handed_in(row):
     name = f"{row.staff.first_name} {row.staff.last_name}".strip()
     what = f"a new copy of their {row.get_document_type_display()}" if row.replaces_id else f"a new certificate: {row.title}"
     ring_many(row.school, _who_hold(row.school, "human_resource.staff.edit").exclude(pk=row.staff.user_id), "Staff document to check",
-              f"{name} handed in {what}.", link_url="/hr/directory", created_by=row.staff.user)
+              f"{name} handed in {what}.", link_url="/inbox", created_by=row.staff.user)
 
 
 @_never_break
@@ -203,15 +284,50 @@ def grievance_passed_up(entry):
     notify_user(entry.school, entry.assigned_to, "Parent's grievance passed to you",
                 f"{teacher.get_full_name() or teacher.username} passed on a grievance from {entry.complaint_by}, "
                 f"parent of {child.first_name} {child.last_name}: {entry.description[:300]}",
-                event="grievance", link_url="/administration/communication-hub?tab=complaints", created_by=teacher)
+                event="grievance", link_url=_inbox_of(entry.assigned_to), created_by=teacher)
 
 
 @_never_break
 def grievance_answered(entry):
     if entry.created_by:
-        notify_user(entry.school, entry.created_by, "Answer to a parent's grievance",
+        parent = entry.created_by.resolve_portal_type() == "parent"
+        notify_user(entry.school, entry.created_by, "Answer to your concern" if parent else "Answer to a parent's grievance",
                     f"About {entry.student.first_name} {entry.student.last_name}: {entry.action_taken}",
-                    event="grievance_answered", link_url="/teacher/grievances")
+                    event="grievance_answered", link_url=f"{_inbox_of(entry.created_by)}?box=sent")
+
+
+def _inbox_of(person):
+    return {"teacher": "/teacher/inbox", "parent": "/parent/inbox"}.get(person.resolve_portal_type(), "/inbox")
+
+
+@_never_break
+def request_raised(row):
+    """The people who can decide it get a bell; their inbox holds the request."""
+    from apps.inbox.people import deciders
+    from apps.inbox.sources import name_of
+
+    about = f" for {name_of(row.student)}" if row.student_id else ""
+    by_page = {}
+    for person in deciders(row):
+        by_page.setdefault(_inbox_of(person), []).append(person)
+    for page, people in by_page.items():
+        ring_many(row.school, people, "New request in your inbox", f"{name_of(row.raised_by)}{about}: {row.get_kind_display()}.", link_url=page, created_by=row.raised_by)
+
+
+@_never_break
+def request_decided(row):
+    notify_user(row.school, row.raised_by, "Answer to your request",
+                f"{row.get_kind_display()}: {row.get_status_display().lower()}." + (f" {row.answer}" if row.answer else ""),
+                event="request_decided", link_url=f"{_inbox_of(row.raised_by)}?box=sent", created_by=row.decided_by)
+
+
+@_never_break
+def concern_waiting(entry, by):
+    """A parent's concern has reached somebody, from the parent or passed on by a colleague."""
+    child = entry.student
+    notify_user(entry.school, entry.assigned_to, "A parent's concern is waiting for you",
+                f"{entry.complaint_by}, parent of {child.first_name} {child.last_name}: {entry.description[:300]}" if child else entry.description[:300],
+                event="grievance", link_url=_inbox_of(entry.assigned_to), created_by=by)
 
 
 @_never_break

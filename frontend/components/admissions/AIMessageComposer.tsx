@@ -8,7 +8,6 @@ import type { Lead } from "./LeadCard";
 type AIVariants = {
   variant_a: string;
   variant_b: string;
-  prompt_used?: string;
 };
 
 type Props = {
@@ -20,6 +19,7 @@ type Props = {
 
 export default function AIMessageComposer({ lead, channel = "whatsapp", onClose, onSent }: Props) {
   const [variants, setVariants] = useState<AIVariants | null>(null);
+  const [turn, setTurn] = useState(0); // each "again" writes it differently
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -33,14 +33,12 @@ export default function AIMessageComposer({ lead, channel = "whatsapp", onClose,
     setLoading(true);
     setError("");
     try {
-      const res = await apiRequestWithRefresh("/api/v1/admissions/ai/generate/", {
+      const { data } = await apiRequestWithRefresh<{ data: AIVariants }>("/api/v1/admissions/ai/generate/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lead_id: lead.id }),
-      }) as Response;
-      if (!res.ok) throw new Error("Failed to generate variants");
-      const json = await res.json();
-      const data: AIVariants = json.data ?? json;
+        body: JSON.stringify({ lead_id: lead.id, turn }),
+      });
+      setTurn((n) => n + 1);
       setVariants(data);
       setEditedA(data.variant_a);
       setEditedB(data.variant_b);
@@ -69,12 +67,11 @@ export default function AIMessageComposer({ lead, channel = "whatsapp", onClose,
         channel === "email"
           ? { subject: emailSubject, body: text }
           : { text };
-      const res = await apiRequestWithRefresh(urlMap[channel], {
+      await apiRequestWithRefresh(urlMap[channel], {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      }) as Response;
-      if (!res.ok) throw new Error("Send failed");
+      });
       onSent?.();
       onClose();
     } catch (e: unknown) {

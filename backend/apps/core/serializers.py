@@ -256,15 +256,23 @@ class ClassSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         name = attrs.get("name") or (self.instance.name if self.instance else "")
-        normalized = Class.normalize_name(name) or name
-        is_senior = normalized in ("Grade 11", "Grade 12")
+        position, chosen = Class.position_of(name), attrs.get("numeric_order")
+        if None not in (position, chosen) and position != chosen:
+            raise serializers.ValidationError({"name": f"\"{name}\" is the name of another year. Choose that class, or another name."})
+        if position is None:
+            position = attrs.get("numeric_order", self.instance.numeric_order if self.instance else None)
+        if position is None:
+            raise serializers.ValidationError({"numeric_order": f"Choose which class \"{name}\" stands level with."})
+        attrs["numeric_order"] = position
+        self._refuse_same_year(name, position)
+        is_senior = position >= Class.LAST_POSITION - 1
 
         stream_caps = attrs.get("stream_capacities")
         streams_field = attrs.get("streams")
 
         if (stream_caps or streams_field) and not is_senior:
             raise serializers.ValidationError({
-                "streams": "Streams can only be assigned to Grade 11 or Grade 12."
+                "streams": "Streams are for the last two years of school (Grade 11 and Grade 12)."
             })
 
         # If stream_capacities provided, ignore streams + class-level capacity for senior classes.
@@ -322,22 +330,34 @@ class ClassSerializer(serializers.ModelSerializer):
     def validate_name(self, value):
         cleaned = Class.normalize_name(value)
         if not cleaned:
-            raise serializers.ValidationError("Class name must be Nursery, LKG, UKG, or Grade 1 to Grade 12")
+            raise serializers.ValidationError("Enter the class name with letters and numbers, up to 50 characters.")
 
         school_id = self._school_id()
         if school_id and cleaned:
             duplicate_qs = Class.objects.filter(school_id=school_id)
             if self.instance is not None:
                 duplicate_qs = duplicate_qs.exclude(pk=self.instance.pk)
-            if any(Class.normalize_name(existing_name) == cleaned for existing_name in duplicate_qs.values_list("name", flat=True)):
+            if duplicate_qs.filter(name__iexact=cleaned).exists():
                 raise serializers.ValidationError("Class name already exists")
 
         return cleaned
 
+    def _refuse_same_year(self, name, position):
+        """"Class 5" next to "Grade 5" is the same class twice; "Class 11 Science" next to "Class 11" is not."""
+        if Class.position_of(name) is None:
+            return
+        others = Class.objects.filter(school_id=self._school_id(), numeric_order=position)
+        if self.instance is not None:
+            others = others.exclude(pk=self.instance.pk)
+        same = next((other for other in others if Class.position_of(other.name) == position), None)
+        if same and (self.instance is None or self.instance.name != name):
+            raise serializers.ValidationError({"name": f"This class is already here as {same.name}. Rename that one instead."})
+
     class Meta:
         model = Class
         fields = ["id", "school", "name", "numeric_order", "level", "is_active", "sections", "total_students", "capacity", "streams", "stream_capacities", "stream_details", "created_at"]
-        read_only_fields = ["id", "school", "numeric_order", "level", "sections", "total_students", "stream_details", "created_at"]
+        read_only_fields = ["id", "school", "level", "sections", "total_students", "stream_details", "created_at"]
+        extra_kwargs = {"numeric_order": {"required": False, "min_value": 0, "max_value": Class.LAST_POSITION}}
 
 
 class StreamSerializer(serializers.ModelSerializer):
@@ -728,6 +748,8 @@ class ItemSellSerializer(serializers.ModelSerializer):
 class HolidaySerializer(SameSchoolMixin, serializers.ModelSerializer):
     type_label = serializers.SerializerMethodField()
     duration_days = serializers.SerializerMethodField()
+    # Tell the families now, by these ways. Used once, when saving; it is not stored.
+    tell = serializers.MultipleChoiceField(choices=["push", "email", "sms"], write_only=True, required=False)
 
     def get_type_label(self, obj):
         return dict(Holiday.TYPE_CHOICES).get(obj.holiday_type, obj.holiday_type)
@@ -748,13 +770,13 @@ class HolidaySerializer(SameSchoolMixin, serializers.ModelSerializer):
     def validate_name(self, value):
         cleaned = (value or "").strip()
         if not cleaned:
-            raise serializers.ValidationError("Holiday name is required.")
+            raise serializers.ValidationError("Name is required.")
         if len(cleaned) < 2:
-            raise serializers.ValidationError("Holiday name must be at least 2 characters.")
+            raise serializers.ValidationError("The name must be at least 2 characters.")
         if len(cleaned) > 120:
-            raise serializers.ValidationError("Holiday name must be 120 characters or less.")
+            raise serializers.ValidationError("The name must be 120 characters or less.")
         if len(set(cleaned.replace(" ", "").lower())) == 1 and len(cleaned.replace(" ", "")) >= 2:
-            raise serializers.ValidationError("Please enter a real holiday name.")
+            raise serializers.ValidationError("Please enter a real name.")
         return cleaned
 
     def validate(self, attrs):
@@ -769,7 +791,7 @@ class HolidaySerializer(SameSchoolMixin, serializers.ModelSerializer):
         if end_date and date and end_date < date:
             errors["end_date"] = ["End date cannot be before start date."]
         if end_date and date and (end_date - date).days > 60:
-            errors["end_date"] = ["Holiday span cannot exceed 60 days."]
+            errors["end_date"] = ["It cannot be longer than 60 days."]
 
         school_id = self._school_id()
         if school_id and date and name:
@@ -777,7 +799,27 @@ class HolidaySerializer(SameSchoolMixin, serializers.ModelSerializer):
             if self.instance is not None:
                 dup_qs = dup_qs.exclude(pk=self.instance.pk)
             if dup_qs.exists():
-                errors["name"] = [f'A holiday named "{name}" already exists on {date}.']
+                errors["name"] = [f'"{name}" is already in the calendar on {date}.']
+
+        now = lambda field: attrs.get(field, getattr(self.instance, field, None))  # noqa: E731
+        if now("end_time") and not now("start_time"):
+            errors["start_time"] = ["Enter the start time too."]
+        elif now("end_time") and now("start_time") and now("end_time") <= now("start_time") and (not end_date or end_date == date):
+            errors["end_time"] = ["The end time must be after the start time."]
+        if (now("remind_days") or 0) > 60:
+            errors["remind_days"] = ["A reminder can be at most 60 days before."]
+        classes = attrs.get("classes")
+        if classes is None and self.instance is not None:
+            classes = list(self.instance.classes.all())
+        if classes and (now("is_day_off") if now("is_day_off") is not None else True):
+            errors["classes"] = ["A day off is for the whole school. Choose classes only for an event on a working day."]
+        if attrs.get("tell"):
+            from apps.communication.school_mail import delivery_status
+
+            ready = delivery_status(self.context["request"].user.school)
+            missing = [label for way, label in (("email", "Email"), ("sms", "SMS")) if way in attrs["tell"] and not ready[way]["ready"]]
+            if missing:
+                errors["tell"] = [f"{' and '.join(missing)} is not set up for this school. Add it in Settings > Email & SMS."]
 
         if errors:
             raise serializers.ValidationError(errors)
@@ -788,6 +830,7 @@ class HolidaySerializer(SameSchoolMixin, serializers.ModelSerializer):
         fields = [
             "id", "school", "academic_year", "name", "date", "end_date",
             "holiday_type", "type_label", "description", "audience", "is_optional",
+            "is_day_off", "category", "classes", "start_time", "end_time", "remind_days", "tell",
             "active_status", "duration_days",
             "created_at", "updated_at",
         ]

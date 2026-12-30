@@ -1,11 +1,10 @@
 'use client';
-import { useEffect, useState, useCallback } from 'react';
+import { useState } from 'react';
 import { Phone, MessageCircle, Check, AlertTriangle, Plus, FileText, X, CheckCheck, Trash2 } from 'lucide-react';
-import { getAccessToken } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/api';
+import { useMyList } from '@/hooks/useMyList';
 
 interface CallEntry {
-  id: string;
+  id: number;
   name: string;
   role: string;
   reason: string;
@@ -15,22 +14,7 @@ interface CallEntry {
   isEmergency: boolean;
   notes?: string;
   done?: boolean;
-  isExample?: boolean;
 }
-
-// A single, clearly-labeled placeholder — not a real contact. No backend
-// exists yet for this queue (/api/ai/calls-queue/ 404s below), so real
-// entries only ever come from what the user adds themselves. Per CLAUDE.md:
-// no mock mode — never present fabricated names/phone numbers as live data.
-const EXAMPLE: CallEntry[] = [
-  { id: 'example-1', name: 'Example contact', role: 'Parent', reason: 'e.g. "Follow up on attendance concern"', phone: '', urgency: 'normal', isEmergency: false, isExample: true },
-];
-
-const LS_KEY = 'eskoolia_calls_queue';
-function loadLS(): CallEntry[] {
-  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(d) && d.length ? d : EXAMPLE; } catch { return EXAMPLE; }
-}
-function saveLS(d: CallEntry[]) { try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch {} }
 
 const URGENCY = {
   low:       { bg: '#F3F4F6', text: '#6B7280' },
@@ -40,72 +24,26 @@ const URGENCY = {
 };
 
 export function CallsQueue() {
-  const [calls, setCalls] = useState<CallEntry[]>([]);
-  const [expandedNotes, setExpandedNotes] = useState<string | null>(null);
-  const [draftNote, setDraftNote] = useState<Record<string, string>>({});
+  const { items: calls, loading, error, load, add, change, remove } = useMyList<CallEntry>('/api/ai/calls-queue/');
+  const [expandedNotes, setExpandedNotes] = useState<number | null>(null);
+  const [draftNote, setDraftNote] = useState<Record<number, string>>({});
+  const [adding, setAdding] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [addForm, setAddForm] = useState({ name: '', role: 'Parent', reason: '', phone: '', urgency: 'normal' as CallEntry['urgency'] });
 
-  const fetchData = useCallback(() => {
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/ai/calls-queue/`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (Array.isArray(d) && d.length) { setCalls(d); saveLS(d); } else setCalls(loadLS()); })
-      .catch(() => setCalls(loadLS()));
-  }, []);
-
-  useEffect(() => { fetchData(); }, [fetchData]);
-
-  const saveAll = (next: CallEntry[]) => { setCalls(next); saveLS(next); };
-
-  const markDone = (id: string) => {
-    saveAll(calls.map(c => c.id === id ? { ...c, done: true } : c));
-    setTimeout(() => saveAll(calls.filter(c => c.id !== id)), 800);
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/ai/calls-queue/${id}/`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ called: true }),
-    }).catch(() => {});
+  const saveNote = async (id: number) => {
+    if (await change(id, { notes: (draftNote[id] || '').trim() })) setExpandedNotes(null);
   };
 
-  const deleteCall = (id: string) => {
-    saveAll(calls.filter(c => c.id !== id));
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/ai/calls-queue/${id}/`, {
-      method: 'DELETE',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    }).catch(() => {});
-  };
-
-  const saveNote = (id: string) => {
-    const note = (draftNote[id] || '').trim();
-    saveAll(calls.map(c => c.id === id ? { ...c, notes: note || undefined } : c));
-    setExpandedNotes(null);
-  };
-
-  const addCall = () => {
-    if (!addForm.name.trim() || !addForm.reason.trim()) return;
-    const entry: CallEntry = {
-      id: `local-${Date.now()}`,
-      name: addForm.name.trim(),
-      role: addForm.role,
-      reason: addForm.reason.trim(),
-      phone: addForm.phone.trim(),
-      urgency: addForm.urgency,
-      isEmergency: addForm.urgency === 'emergency',
-    };
-    saveAll([...calls, entry]);
-    setAddForm({ name: '', role: 'Parent', reason: '', phone: '', urgency: 'normal' });
-    setShowAddForm(false);
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/ai/calls-queue/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(entry),
-    }).catch(() => {});
+  const addCall = async () => {
+    const name = addForm.name.trim(), reason = addForm.reason.trim();
+    if (!name || !reason || adding) return;
+    setAdding(true);
+    if (await add({ ...addForm, name, reason, phone: addForm.phone.trim(), isEmergency: addForm.urgency === 'emergency' })) {
+      setAddForm({ name: '', role: 'Parent', reason: '', phone: '', urgency: 'normal' });
+      setShowAddForm(false);
+    }
+    setAdding(false);
   };
 
   const activeCalls = calls.filter(c => !c.done);
@@ -144,82 +82,81 @@ export function CallsQueue() {
                 {(['low', 'normal', 'high', 'emergency'] as const).map(u => <option key={u} value={u}>{u.charAt(0).toUpperCase() + u.slice(1)}</option>)}
               </select>
             </div>
-            <button onClick={addCall} style={{ alignSelf: 'flex-end', fontSize: 11.5, fontWeight: 600, padding: '5px 14px', border: 'none', borderRadius: 8, background: '#3B82F6', color: '#fff', cursor: 'pointer' }}>Add to queue</button>
+            <button type="button" disabled={adding || !addForm.name.trim() || !addForm.reason.trim()} onClick={() => void addCall()} style={{ alignSelf: 'flex-end', fontSize: 11.5, fontWeight: 600, padding: '5px 14px', border: 'none', borderRadius: 8, background: '#3B82F6', color: '#fff', cursor: 'pointer' }}>Add to queue</button>
           </div>
         </div>
       )}
 
-      {activeCalls.length === 0 && (
+      {error && (
+        <div role="alert" style={{ fontSize: 11.5, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 8, padding: '6px 9px', marginBottom: 8 }}>
+          {error} <button type="button" onClick={() => void load()} style={{ border: 'none', background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', fontSize: 'inherit', padding: 0 }}>Reload</button>
+        </div>
+      )}
+      {activeCalls.length === 0 && !loading && !error && (
         <div style={{ textAlign: 'center', padding: '12px 0', fontSize: 12, color: 'var(--ink-3)' }}>No pending calls 🎉</div>
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-        {calls.map(c => {
+        {activeCalls.map(c => {
           const ug = URGENCY[c.urgency];
           const showNotes = expandedNotes === c.id;
           return (
             <div
               key={c.id}
-              style={{ borderRadius: 10, padding: '9px 10px', background: c.done ? '#F0FDF4' : 'var(--bg-0)', borderLeft: c.isEmergency ? '3px solid #E0463A' : '3px solid transparent', border: c.isEmergency ? '1px solid #FEE2E2' : '1px solid var(--bd)', opacity: c.done ? 0.6 : 1, transition: 'opacity 0.4s' }}
+              style={{ borderRadius: 10, padding: '9px 10px', background: 'var(--bg-0)', borderLeft: c.isEmergency ? '3px solid #E0463A' : '3px solid transparent', border: c.isEmergency ? '1px solid #FEE2E2' : '1px solid var(--bd)' }}
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 }}>
                 <div style={{ flex: 1 }}>
-                  {c.isEmergency && !c.done && (
+                  {c.isEmergency && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 3 }}>
                       <AlertTriangle size={10} color="#E0463A" strokeWidth={2.5} />
                       <span style={{ fontSize: 9.5, fontWeight: 700, color: '#E0463A', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Emergency</span>
                     </div>
                   )}
-                  <div style={{ fontSize: 12.5, fontWeight: 600, color: c.done ? '#6B7280' : 'var(--ink-1)', textDecoration: c.done ? 'line-through' : 'none' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-1)' }}>
                     {c.name} <span style={{ fontWeight: 400, color: 'var(--ink-3)', fontSize: 11 }}>· {c.role}</span>
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--ink-2)', marginTop: 2 }}>Re: {c.reason}</div>
                   {c.notes && <div style={{ fontSize: 10.5, color: 'var(--ink-3)', marginTop: 3, background: '#FEF3C7', borderRadius: 4, padding: '2px 6px' }}>📝 {c.notes}</div>}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                  {c.isExample ? (
-                    <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-3)', background: 'var(--bg-2)', border: '1px dashed var(--bd)', padding: '1px 6px', borderRadius: 20 }}>Example</span>
-                  ) : (
-                    <span style={{ fontSize: 9.5, fontWeight: 600, background: ug.bg, color: ug.text, padding: '2px 7px', borderRadius: 20 }}>{c.urgency}</span>
-                  )}
-                  <button onClick={() => deleteCall(c.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#E0463A', display: 'flex', padding: 2 }} title="Remove">
+                  <span style={{ fontSize: 9.5, fontWeight: 600, background: ug.bg, color: ug.text, padding: '2px 7px', borderRadius: 20 }}>{c.urgency}</span>
+                  <button aria-label={`Remove ${c.name}`} onClick={() => void remove(c.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#E0463A', display: 'flex', padding: 2 }} title="Remove">
                     <Trash2 size={10} strokeWidth={2} />
                   </button>
                 </div>
               </div>
 
               {/* Action buttons */}
-              {!c.done && (
-                <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
-                  {c.phone && (
-                    <a href={`tel:${c.phone}`} style={{ textDecoration: 'none' }}>
-                      <ActionBtn icon={<Phone size={10} strokeWidth={2.5} />} label="Call" color="#3B82F6" bg="#DBEAFE" />
-                    </a>
-                  )}
-                  {c.phone && (
-                    <a href={`https://wa.me/${c.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
-                      <ActionBtn icon={<MessageCircle size={10} strokeWidth={2.5} />} label="WhatsApp" color="#22C55E" bg="#D1FAE5" />
-                    </a>
-                  )}
-                  <ActionBtn
-                    icon={<FileText size={10} strokeWidth={2.5} />}
-                    label="Notes"
-                    color={showNotes ? '#6D4AFF' : '#6B7280'}
-                    bg={showNotes ? '#EEEAFF' : '#F3F4F6'}
-                    onClick={() => { setExpandedNotes(showNotes ? null : c.id); setDraftNote(d => ({ ...d, [c.id]: c.notes || '' })); }}
-                  />
-                  <ActionBtn
-                    icon={<CheckCheck size={10} strokeWidth={2.5} />}
-                    label="Mark done"
-                    color="#059669"
-                    bg="#D1FAE5"
-                    onClick={() => markDone(c.id)}
-                  />
-                </div>
-              )}
+              <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
+                {c.phone && (
+                  <a href={`tel:${c.phone}`} style={{ textDecoration: 'none' }}>
+                    <ActionBtn icon={<Phone size={10} strokeWidth={2.5} />} label="Call" color="#3B82F6" bg="#DBEAFE" />
+                  </a>
+                )}
+                {c.phone && (
+                  <a href={`https://wa.me/${c.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                    <ActionBtn icon={<MessageCircle size={10} strokeWidth={2.5} />} label="WhatsApp" color="#22C55E" bg="#D1FAE5" />
+                  </a>
+                )}
+                <ActionBtn
+                  icon={<FileText size={10} strokeWidth={2.5} />}
+                  label="Notes"
+                  color={showNotes ? '#6D4AFF' : '#6B7280'}
+                  bg={showNotes ? '#EEEAFF' : '#F3F4F6'}
+                  onClick={() => { setExpandedNotes(showNotes ? null : c.id); setDraftNote(d => ({ ...d, [c.id]: c.notes || '' })); }}
+                />
+                <ActionBtn
+                  icon={<CheckCheck size={10} strokeWidth={2.5} />}
+                  label="Mark done"
+                  color="#059669"
+                  bg="#D1FAE5"
+                  onClick={() => void change(c.id, { done: true })}
+                />
+              </div>
 
               {/* Notes textarea */}
-              {showNotes && !c.done && (
+              {showNotes && (
                 <div style={{ marginTop: 7 }}>
                   <textarea
                     autoFocus
@@ -231,7 +168,7 @@ export function CallsQueue() {
                   />
                   <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginTop: 4 }}>
                     <button onClick={() => setExpandedNotes(null)} style={{ fontSize: 11, padding: '3px 10px', border: '1px solid var(--bd)', borderRadius: 7, background: 'none', cursor: 'pointer', color: 'var(--ink-2)' }}>Cancel</button>
-                    <button onClick={() => saveNote(c.id)} style={{ fontSize: 11, fontWeight: 600, padding: '3px 12px', border: 'none', borderRadius: 7, background: 'var(--pu)', color: '#fff', cursor: 'pointer' }}>Save</button>
+                    <button onClick={() => void saveNote(c.id)} style={{ fontSize: 11, fontWeight: 600, padding: '3px 12px', border: 'none', borderRadius: 7, background: 'var(--pu)', color: '#fff', cursor: 'pointer' }}>Save</button>
                   </div>
                 </div>
               )}

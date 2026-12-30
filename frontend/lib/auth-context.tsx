@@ -11,7 +11,7 @@ import {
 } from "react";
 import { API_BASE_URL } from "@/lib/api";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
-import { clearAuthTokens, getAccessToken, getRefreshToken, setAuthTokens } from "@/lib/auth";
+import { clearAuthTokens, getAccessToken, setAuthTokens } from "@/lib/auth";
 import { clearPermissionsCache } from "@/hooks/usePermissions";
 import { clearRecentsLS } from "@/lib/recentsStore";
 
@@ -171,7 +171,6 @@ interface AuthContextValue {
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (username: string, password: string) => Promise<LoginResponse>;
-  logout: () => Promise<void>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
 }
 
@@ -185,16 +184,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const token = getAccessToken();
     if (!token) { setIsLoading(false); return; }
-
-    // Mock mode: restore the mock user saved at login time.
-    if (token === 'mock-access-token') {
-      try {
-        const stored = localStorage.getItem('mock_user');
-        if (stored) setUser(JSON.parse(stored) as MeResponse);
-      } catch { /* ignore */ }
-      setIsLoading(false);
-      return;
-    }
 
     apiGetMe()
       .then((me) => setUser(me))
@@ -210,37 +199,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (username: string, password: string): Promise<LoginResponse> => {
-      // Mock mode: bypass Django for dev test accounts.
-      if (process.env.NEXT_PUBLIC_USE_MOCK === 'true') {
-        const { MOCK_ACCOUNTS } = await import('./login-permission/mock-data');
-        const found = MOCK_ACCOUNTS.find(
-          (a) => a.username === username && a.password === password
-        );
-        if (found) {
-          const mockResp: LoginResponse = {
-            access: 'mock-access-token',
-            refresh: 'mock-refresh-token',
-            must_change_password: false,
-            portal_type: found.roleType as LoginResponse['portal_type'],
-          };
-          setAuthTokens(mockResp.access, mockResp.refresh);
-          const nameParts = found.name.split(' ');
-          const mockUser: MeResponse = {
-            id: parseInt(found.id.replace(/\D/g, '')) || 9999,
-            username: found.username,
-            email: found.email,
-            first_name: nameParts[0] ?? '',
-            last_name: nameParts[1] ?? '',
-            must_change_password: false,
-            is_superuser: false,
-            role_names: [found.roleType],
-          };
-          localStorage.setItem('mock_user', JSON.stringify(mockUser));
-          setUser(mockUser);
-          return mockResp;
-        }
-      }
-
       const result = await apiLogin(username, password);
       clearPermissionsCache(); // Ensure no stale identity from previous user
       clearRecentsLS(); // Ensure no stale recently-visited pages from previous user
@@ -260,29 +218,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const logout = useCallback(async (): Promise<void> => {
-    const refresh = getRefreshToken();
-    try {
-      if (refresh) {
-        const token = getAccessToken();
-        await authFetch(
-          "/api/v1/auth/logout/",
-          { method: "POST", body: JSON.stringify({ refresh }) },
-          token,
-        );
-      }
-    } catch {
-      // Always clear local tokens even if the server call fails.
-    }
-    clearAuthTokens();
-    clearPermissionsCache();
-    clearRecentsLS();
-    localStorage.removeItem('mock_user');
-    sessionStorage.removeItem("school_code");
-    sessionStorage.removeItem("tenant_id");
-    setUser(null);
-  }, []);
-
   const changePassword = useCallback(async (oldPassword: string, newPassword: string): Promise<void> => {
     await apiChangePassword(oldPassword, newPassword);
     const me = await apiGetMe();
@@ -295,10 +230,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       isAuthenticated: user !== null,
       login,
-      logout,
       changePassword,
     }),
-    [user, isLoading, login, logout, changePassword],
+    [user, isLoading, login, changePassword],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

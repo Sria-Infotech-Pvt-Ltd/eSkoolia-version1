@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { CLASS_POSITIONS, classNameProblem, classPayload, ownNameOf, placeOf } from "@/lib/class-positions";
 import type { SchoolClass, Stream, Toast } from "../types";
 import ConfirmDeleteDialog from "../ConfirmDeleteDialog";
 
@@ -22,14 +23,12 @@ const LEVEL_OPTS = [
 ];
 
 const NAMES_BY_LEVEL: Record<string, string[]> = {
-  pre:       ["Nursery", "LKG", "UKG"],
+  pre:       CLASS_POSITIONS.slice(0, 4),
   primary:   Array.from({ length: 5  }, (_, i) => `Grade ${i + 1}`),
   middle:    Array.from({ length: 3  }, (_, i) => `Grade ${i + 6}`),
   secondary: Array.from({ length: 2  }, (_, i) => `Grade ${i + 9}`),
   senior:    Array.from({ length: 2  }, (_, i) => `Grade ${i + 11}`),
 };
-
-const VALID_NAMES = ["Nursery", "LKG", "UKG", ...Array.from({ length: 12 }, (_, i) => `Grade ${i + 1}`)];
 
 const LEVEL_DEFAULTS: { name: string; level: string; strength: number }[] = [
   { name: "Nursery", level: "pre",       strength: 25 },
@@ -52,35 +51,17 @@ function levelLabel(lvl: string): string {
   return LEVEL_OPTS.find((o) => o.value === lvl)?.label ?? lvl;
 }
 
-function normalizeClassName(raw: string): string {
-  const cleaned = (raw || "").trim();
-  if (!cleaned) return cleaned;
-  const upper = cleaned.toUpperCase();
-  if (upper === "NURSERY") return "Nursery";
-  if (upper === "LKG") return "LKG";
-  if (upper === "UKG") return "UKG";
-  const m = /^(?:GRADE\s*)?(1[0-2]|[1-9])$/.exec(upper);
-  if (m) return `Grade ${parseInt(m[1], 10)}`;
-  return cleaned;
-}
-
 const MIN_CAPACITY = 1;
 const MAX_CAPACITY = 200;
 const CLASSES_PER_PAGE = 10;
 
-function inferLevel(className: string): string {
-  if (["Nursery", "LKG", "UKG"].includes(className)) return "pre";
-  const num = parseInt(className.replace("Grade ", ""));
-  if (num >= 11) return "senior";
-  if (num >= 9)  return "secondary";
-  if (num >= 6)  return "middle";
-  if (num >= 1)  return "primary";
-  return "";
-}
+const LEVEL_KEYS: Record<string, string> = { pre_primary: "pre", primary: "primary", middle: "middle", secondary: "secondary", senior_secondary: "senior" };
+const levelKey = (cls: SchoolClass): string => LEVEL_KEYS[cls.level ?? ""] ?? "";
 
 export default function ClassesPane({ classes, loading, onRefresh, showToast, onBack, onNext }: Props) {
   const [level, setLevel]         = useState("primary");
   const [name, setName]           = useState("");
+  const [ownName, setOwnName]     = useState("");
   const [capacity, setCapacity]   = useState("40");
   const [stream, setStream]       = useState("");
   const [saving, setSaving]       = useState(false);
@@ -177,6 +158,7 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
   function handleLevelChange(newLevel: string) {
     setLevel(newLevel);
     setName("");
+    setOwnName("");
     setStream("");
     setSelectedStreams(new Set());
     setStreamCapacities({});
@@ -190,17 +172,19 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
   }
 
   async function addClass() {
-    if (!name) { setError("Class name is required."); return; }
+    const problem = classNameProblem(name, ownName);
+    if (problem) { setError(problem); return; }
+    const payload = classPayload(name, ownName);
     const isSenior = level === "senior";
 
-    if (classes.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
-      const msg = `Class "${name}" already exists. Please choose a different name.`;
+    if (classes.some((c) => c.name.toLowerCase() === payload.name.toLowerCase())) {
+      const msg = `Class "${payload.name}" already exists. Please choose a different name.`;
       setError(msg);
       showToast(msg, "error");
       return;
     }
 
-    let body: Record<string, unknown> = { name };
+    const body: Record<string, unknown> = { ...payload };
 
     if (isSenior) {
       if (selectedStreams.size === 0) {
@@ -235,8 +219,9 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      showToast(`Class "${name}" created.`);
+      showToast(`Class "${payload.name}" created.`);
       setName("");
+      setOwnName("");
       setSelectedStreams(new Set());
       setStreamCapacities({});
       onRefresh();
@@ -249,7 +234,7 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
         } catch { msg = err.message; }
       }
       if (/already exists|unique|duplicate/i.test(msg)) {
-        msg = `Class "${name}" already exists. Please choose a different name.`;
+        msg = `Class "${payload.name}" already exists. Please choose a different name.`;
       }
       setError(msg);
       showToast(msg, "error");
@@ -317,9 +302,9 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
   }
 
   function openEditClass(cls: SchoolClass) {
-    const lvl = inferLevel(cls.name);
-    setLevel(lvl || "primary");
-    setName(cls.name);
+    setLevel(levelKey(cls) || "primary");
+    setName(placeOf(cls));
+    setOwnName(ownNameOf(cls));
     setStream("");
     setCapacity("40");
     setEditCls(cls.id);
@@ -341,6 +326,7 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
   function cancelEditClass() {
     setEditCls(null);
     setName("");
+    setOwnName("");
     setLevel("primary");
     setCapacity("40");
     setStream("");
@@ -352,11 +338,14 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
   }
 
   async function updateClass() { // Fix #2F — PATCH the class being edited (editingClassId is set by openEditClass)
-    if (!name || !editingClassId) return;
+    if (!editingClassId) return;
+    const problem = classNameProblem(name, ownName);
+    if (problem) { setError(problem); return; }
+    const payload = classPayload(name, ownName);
     const isSenior = level === "senior";
     setSaving(true); setError("");
     try {
-      const body: Record<string, unknown> = { name };
+      const body: Record<string, unknown> = { ...payload };
       if (isSenior) {
         if (selectedStreams.size === 0) {
           const msg = "Select at least one stream for Senior Secondary classes.";
@@ -382,7 +371,7 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      showToast(`Class updated to "${name}".`);
+      showToast(`Class updated to "${payload.name}".`);
       cancelEditClass();
       onRefresh();
     } catch (err: unknown) {
@@ -477,13 +466,24 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
             className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-2 text-[13px] text-[#1A1D1F] outline-none focus:border-[#5B4FCF] focus:bg-white transition-colors"
           >
             <option value="">— select class —</option>
-            {(NAMES_BY_LEVEL[level] ?? VALID_NAMES).map((n) => (
+            {(NAMES_BY_LEVEL[level] ?? CLASS_POSITIONS).map((n) => (
               <option key={n} value={n}>{n}</option>
             ))}
           </select>
           <p className="text-[11px] text-[#9FA6AD] mt-1">
-            Only names valid for <span className="font-semibold">{LEVEL_OPTS.find((o) => o.value === level)?.label}</span> are shown.
+            Classes of <span className="font-semibold">{LEVEL_OPTS.find((o) => o.value === level)?.label}</span> are shown.
           </p>
+          <label htmlFor="own-class-name" className="text-[11px] font-semibold text-[#6F767E] uppercase tracking-wide block mt-2.5 mb-1">
+            Your school calls it
+          </label>
+          <input
+            id="own-class-name"
+            value={ownName}
+            maxLength={50}
+            onChange={(e) => setOwnName(e.target.value)}
+            placeholder={name && name !== CLASS_POSITIONS[0] ? `${name} (leave empty to keep)` : "Class 5, Std V, Playgroup…"}
+            className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-2 text-[13px] text-[#1A1D1F] outline-none focus:border-[#5B4FCF] focus:bg-white transition-colors"
+          />
         </div>
 
         {/* ── Stream (Senior Secondary only) ── */}
@@ -706,8 +706,8 @@ export default function ClassesPane({ classes, loading, onRefresh, showToast, on
                       editingClassId === cls.id ? "bg-[#F5F3FF]" : "",
                     ].join(" ")}
                   >
-                    <td className="px-3 py-2.5 border-b border-[#E8ECEF] font-semibold text-[#1A1D1F]">{normalizeClassName(cls.name)}</td>
-                    <td className="px-3 py-2.5 border-b border-[#E8ECEF] text-[#6F767E]">{levelLabel(inferLevel(normalizeClassName(cls.name)))}</td>
+                    <td className="px-3 py-2.5 border-b border-[#E8ECEF] font-semibold text-[#1A1D1F]">{cls.name}</td>
+                    <td className="px-3 py-2.5 border-b border-[#E8ECEF] text-[#6F767E]">{levelLabel(levelKey(cls))}</td>
                     {/* Streams — shown as pills for Senior Secondary, dash otherwise */}
                     <td className="px-3 py-2.5 border-b border-[#E8ECEF]">
                       {cls.stream_details && cls.stream_details.length > 0 ? (

@@ -4,28 +4,7 @@ import { useRouter } from 'next/navigation';
 import type { Student, AttendanceStatus } from '../types';
 import { getToken } from '../utils/attendanceHelpers';
 import { API_BASE_URL } from '@/lib/api';
-
-async function refreshAccessToken(): Promise<string | null> {
-  const refresh = typeof window !== 'undefined'
-    ? localStorage.getItem('school_erp_refresh_token') : null;
-  if (!refresh) return null;
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.access) {
-      localStorage.setItem('school_erp_access_token', data.access);
-      return data.access;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+import { refreshAccessToken } from '@/lib/api-auth';
 
 const AVATAR_COLORS = ['#4729F4','#0A8C5A','#B4721B','#C2264E','#7B61FF','#0891B2'];
 
@@ -51,50 +30,6 @@ interface DjangoStudent {
   pickup_time?: string | null;
   pickup_by?: string | null;
   lunch?: boolean;
-}
-
-interface RuntimeAttendanceMeta {
-  sign_in_time?: string | null;
-  sign_out_time?: string | null;
-  arrival_time?: string | null;
-  pickup_time?: string | null;
-}
-
-function runtimeMetaKey(date: string): string {
-  return `attendance-runtime-meta:${date}`;
-}
-
-function readRuntimeMeta(date: string): Record<number, RuntimeAttendanceMeta> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(runtimeMetaKey(date));
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, RuntimeAttendanceMeta>;
-    return Object.entries(parsed).reduce<Record<number, RuntimeAttendanceMeta>>((acc, [k, v]) => {
-      const id = Number(k);
-      if (!Number.isNaN(id) && v) acc[id] = v;
-      return acc;
-    }, {});
-  } catch {
-    return {};
-  }
-}
-
-function writeRuntimeMeta(date: string, studentId: number, meta: RuntimeAttendanceMeta): void {
-  if (typeof window === 'undefined') return;
-  const current = readRuntimeMeta(date);
-  current[studentId] = {
-    ...current[studentId],
-    ...meta,
-  };
-  localStorage.setItem(runtimeMetaKey(date), JSON.stringify(current));
-}
-
-function clearRuntimeMeta(date: string, studentIds: number[]): void {
-  if (typeof window === 'undefined') return;
-  const current = readRuntimeMeta(date);
-  studentIds.forEach((id) => { delete current[id]; });
-  localStorage.setItem(runtimeMetaKey(date), JSON.stringify(current));
 }
 
 function mapDjangoStudentToStudent(raw: DjangoStudent): Student {
@@ -164,22 +99,7 @@ export function useStudents() {
       const data: { students?: DjangoStudent[]; is_holiday?: boolean; holiday_name?: string | null } = await res.json();
       const list: DjangoStudent[] = data.students ?? [];
       setHolidayByDate((p) => ({ ...p, [date]: data.is_holiday ? (data.holiday_name ?? 'Holiday') : null }));
-      const metaMap = readRuntimeMeta(date);
-      const mapped = list.map((raw) => {
-        const student = mapDjangoStudentToStudent(raw);
-        const meta = metaMap[student.id];
-        if (!meta) return student;
-        // Issue #3: respect explicit nulls in runtime meta (the user may have
-        // reset times — null must override the server value, not fall through).
-        return {
-          ...student,
-          sign_in_time: 'sign_in_time' in meta ? (meta.sign_in_time ?? null) : student.sign_in_time,
-          sign_out_time: 'sign_out_time' in meta ? (meta.sign_out_time ?? null) : student.sign_out_time,
-          arrival_time: 'arrival_time' in meta ? (meta.arrival_time ?? null) : student.arrival_time,
-          pickup_time: 'pickup_time' in meta ? (meta.pickup_time ?? null) : student.pickup_time,
-        };
-      });
-      setStudents((p) => ({ ...p, [key]: mapped }));
+      setStudents((p) => ({ ...p, [key]: list.map(mapDjangoStudentToStudent) }));
     };
 
     try {
@@ -192,20 +112,12 @@ export function useStudents() {
     }
   }, [router]);
 
-  const updateStudent = useCallback((classId: number, sectionId: number, updated: Student, date?: string) => {
+  const updateStudent = useCallback((classId: number, sectionId: number, updated: Student) => {
     const key = `${classId}-${sectionId}`;
     setStudents((p) => ({
       ...p,
       [key]: (p[key] ?? []).map((s) => s.id === updated.id ? updated : s),
     }));
-    if (date) {
-      writeRuntimeMeta(date, updated.id, {
-        sign_in_time: updated.sign_in_time,
-        sign_out_time: updated.sign_out_time,
-        arrival_time: updated.arrival_time,
-        pickup_time: updated.pickup_time,
-      });
-    }
   }, []);
 
   // Clear all cached student data (called on date change so stale data is never shown)
@@ -215,11 +127,5 @@ export function useStudents() {
     setError({});
   }, []);
 
-  // Issue #3: wipe runtime-meta entries (sign-in/out times etc.) so a refetch
-  // returns to genuine server state instead of replaying stale optimistic data.
-  const clearStudentMeta = useCallback((date: string, studentIds: number[]) => {
-    clearRuntimeMeta(date, studentIds);
-  }, []);
-
-  return { students, loading, error, holidayByDate, loadSection, updateStudent, clearStudents, clearStudentMeta };
+  return { students, loading, error, holidayByDate, loadSection, updateStudent, clearStudents };
 }

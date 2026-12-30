@@ -2,6 +2,18 @@ from .base import *  # noqa
 
 DEBUG = True
 
+# Developers' own hosts: port-forwarded tunnels, school addresses on this computer, phones on the same network.
+ALLOWED_HOSTS += [".devtunnels.ms", ".githubpreview.dev", ".eskoolia.local", "192.168.0.230", "192.168.0.195"]
+CORS_ALLOW_ALL_ORIGINS = True
+CSRF_TRUSTED_ORIGINS += [
+    "https://*.devtunnels.ms",
+    "https://*.inc1.devtunnels.ms",
+    "https://*.usw3.devtunnels.ms",
+    "https://*.githubpreview.dev",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+
 # ── Local-dev-only shim, NOT part of the shared tenancy architecture ──────────
 # apps/tenancy/middleware.py's TenantContextMiddleware (installed unconditionally
 # in MIDDLEWARE, regardless of MULTI_TENANCY_ENABLED) calls

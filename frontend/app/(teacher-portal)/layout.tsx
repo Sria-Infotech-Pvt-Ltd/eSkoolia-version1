@@ -12,27 +12,29 @@
  * Sub-nav tabs are filtered by usePermissions() — same as admin console.
  */
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { signOut } from "@/lib/sign-out";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Search, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import AuthGate from "@/components/layout/AuthGate";
 import { ModulePill } from "@/components/nav/ModulePill";
 import { NoteTrigger } from "@/components/notes/NoteTrigger";
+import { AIBot } from "@/components/AIBot";
+import { CommandPalette, useCmdK } from "@/components/nav/CommandPalette";
+import { InboxButton } from "@/components/inbox/InboxButton";
 import { NotificationBell } from "@/components/nav/NotificationBell";
 import { WidgetManager } from "@/components/home/WidgetManager";
-import { usePermissions, clearPermissionsCache } from "@/hooks/usePermissions";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
-import { clearAuthTokens, getAccessToken, getRefreshToken } from "@/lib/auth";
-import { API_BASE_URL } from "@/lib/api";
 import { useStaffPhotoUrl } from "@/hooks/useStaffPhotoUrl";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { PageNotesPanel } from "@/components/notes/PageNotesPanel";
 
 // ── Teacher TopBar ────────────────────────────────────────────────────────────
 
-function TeacherTopBar() {
-  const router = useRouter();
+function TeacherTopBar({ onSearch }: { onSearch: () => void }) {
   const pathname = usePathname();
   const { me } = usePermissions();
   const navModules = useVisibleModules({ includeHome: true });
@@ -88,22 +90,6 @@ function TeacherTopBar() {
 
   const isHome = pathname === "/teacher/home";
 
-  async function handleLogout() {
-    const refresh = getRefreshToken();
-    try {
-      if (refresh) {
-        const token = getAccessToken();
-        await fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({ refresh }),
-        });
-      }
-    } catch { /* always clear locally */ }
-    clearAuthTokens();
-    clearPermissionsCache();
-    router.push("/login");
-  }
 
   const navArrowBtn = (dir: "left" | "right", enabled: boolean) => (
     <button
@@ -127,7 +113,7 @@ function TeacherTopBar() {
   );
 
   return (
-    <header style={{
+    <header className="portal-header" style={{
       position: "sticky", top: 0,
       height: 56,
       background: "var(--bg-1)",
@@ -135,27 +121,17 @@ function TeacherTopBar() {
       zIndex: 50,
       display: "flex", alignItems: "center", flexShrink: 0,
     }}>
-      <div style={{
+      <div className="portal-bar" style={{
         display: "flex", alignItems: "center", gap: 8,
         padding: "0 16px", width: "100%", height: "100%",
       }}>
         {/* Logo */}
         <Link href="/teacher/home" style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", flexShrink: 0 }}>
-          <span style={{
-            width: 32, height: 32, borderRadius: 9,
-            background: "linear-gradient(135deg, var(--pu) 0%, var(--pu-deep) 100%)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            color: "#fff", fontWeight: 700, fontSize: 18, letterSpacing: "-0.04em", flexShrink: 0,
-          }}>
-            e
-          </span>
-          <span style={{ fontWeight: 600, fontSize: 17, letterSpacing: "-0.02em", color: "var(--ink-1)" }}>
-            eskoolia
-          </span>
+          <BrandLogo />
         </Link>
 
         {/* Teacher portal badge */}
-        <div style={{
+        <div className="portal-wide" style={{
           fontSize: 10, fontWeight: 700, letterSpacing: "0.08em",
           textTransform: "uppercase", color: "var(--pu)",
           background: "var(--pu-soft, #EEEAFF)",
@@ -182,7 +158,7 @@ function TeacherTopBar() {
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
 
           {/* Search */}
-          <button style={{
+          <button type="button" aria-label="Search" onClick={onSearch} style={{
             display: "flex", alignItems: "center", gap: 8,
             height: 34, padding: "0 10px",
             borderRadius: 8, border: "1px solid var(--bd)",
@@ -193,8 +169,8 @@ function TeacherTopBar() {
             onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--bg-2)"; (e.currentTarget as HTMLElement).style.borderColor = "var(--bd)"; }}
           >
             <Search size={14} strokeWidth={1.5} />
-            <span>Search…</span>
-            <kbd style={{
+            <span className="portal-wide">Search…</span>
+            <kbd className="portal-wide" style={{
               marginLeft: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 10,
               color: "var(--ink-3)", background: "#fff",
               border: "1px solid var(--bd)", borderRadius: 4, padding: "1px 5px", lineHeight: 1.4,
@@ -205,14 +181,16 @@ function TeacherTopBar() {
           <NoteTrigger />
 
           {/* Widget manager — home only */}
-          {isHome && <WidgetManager />}
+          {isHome && <div className="portal-wide"><WidgetManager /></div>}
 
           {/* Bell */}
+          <InboxButton href="/teacher/inbox" />
           <NotificationBell />
 
           {/* Avatar */}
           <div ref={avatarRef} style={{ position: "relative", flexShrink: 0 }}>
             <button
+              aria-label="My account"
               onClick={() => setAvatarOpen((o) => !o)}
               style={{
                 display: "flex", alignItems: "center", gap: 6,
@@ -230,7 +208,7 @@ function TeacherTopBar() {
                   ? <img src={photoUrl} alt={fullName} onError={() => setPhotoBroken(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                   : initials}
               </div>
-              <span style={{
+              <span className="portal-wide" style={{
                 fontSize: 12, color: "var(--ink-1)", fontWeight: 500,
                 maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               }}>
@@ -259,7 +237,7 @@ function TeacherTopBar() {
                   My account
                 </Link>
                 <button
-                  onClick={handleLogout}
+                  onClick={() => void signOut()}
                   style={{
                     width: "100%", textAlign: "left", display: "flex", alignItems: "center",
                     height: 32, padding: "0 10px", borderRadius: 6,
@@ -411,18 +389,22 @@ function TeacherSubNav() {
 // ── Layout ────────────────────────────────────────────────────────────────────
 
 function TeacherShell({ children }: { children: React.ReactNode }) {
+  const [searching, setSearching] = useState(false);
+  useCmdK(() => setSearching(true));
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden" }}>
-      <TeacherTopBar />
+      <TeacherTopBar onSearch={() => setSearching(true)} />
       <TeacherSubNav />
-      <main style={{
+      <main className="portal-main" style={{
         flex: 1, overflowY: "auto",
         background: "var(--bg-0, #FAFAFC)",
         padding: "22px 22px 60px",
       }}>
         {children}
       </main>
+      <CommandPalette open={searching} onClose={() => setSearching(false)} />
       <PageNotesPanel />
+      <AIBot />
     </div>
   );
 }

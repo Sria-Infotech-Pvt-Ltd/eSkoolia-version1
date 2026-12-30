@@ -19,7 +19,7 @@ from apps.core.models import Class
 from .models import Student, StudentLeaving, StudentRecordAudit, StudentTransferHistory
 
 SEE, CHANGE = ExactCode("student_info.student_list.view"), ExactCode("student_info.add_student.edit")
-BOARD_CLASSES = {"Grade 10", "Grade 12"}  # students may pass out here even when the school goes further
+BOARD_YEARS = (10, 12)  # students may pass out here even when the school goes further
 STATUS_AFTER = {StudentLeaving.PASSED_OUT: "passed_out", StudentLeaving.TRANSFER: "transferred", StudentLeaving.LEFT: "dropped"}
 GONE = tuple(STATUS_AFTER.values())
 
@@ -42,11 +42,9 @@ def can_pass_out(school_class):
     """The school's own last class, or a board class."""
     if school_class is None:
         return False
-    if Class.normalize_name(school_class.name) in BOARD_CLASSES:
+    if school_class.year in BOARD_YEARS:
         return True
-    names = Class.objects.filter(school_id=school_class.school_id, is_active=True).values_list("name", flat=True)
-    known = [order for order in map(Class.resolve_numeric_order, names) if order < 1000]
-    return bool(known) and Class.resolve_numeric_order(school_class.name) == max(known)
+    return not Class.objects.filter(school_id=school_class.school_id, is_active=True, numeric_order__gt=school_class.numeric_order).exists()
 
 
 def _rupees(amount):

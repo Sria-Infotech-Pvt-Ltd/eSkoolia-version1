@@ -91,6 +91,8 @@ class Stream(models.Model):
 class Class(models.Model):
     school = models.ForeignKey("tenancy.School", on_delete=models.CASCADE, related_name="classes")
     name = models.CharField(max_length=64, help_text="e.g. Grade 1, Class 10")
+    # Where the class stands in school life, whatever the school calls it: 0 before Nursery, 1 Nursery, 2 LKG,
+    # 3 UKG, 4 to 15 the first to the twelfth year. Sorting, ages, streams, promotion and levels follow it.
     numeric_order = models.PositiveSmallIntegerField(default=0, help_text="For sorting")
     is_active = models.BooleanField(default=True)
     streams = models.ManyToManyField(
@@ -102,7 +104,11 @@ class Class(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # The names offered first; a school may use its own ("Class 5", "Std V", "Playgroup").
     class_names = ["Nursery", "LKG", "UKG"] + [f"Grade {index}" for index in range(1, 13)]
+    LAST_POSITION = 15
+    FIRST_GRADE = 4  # the position of the first year after kindergarten
+    ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
 
     class Meta:
         db_table = "school_classes"
@@ -113,52 +119,41 @@ class Class(models.Model):
 
     @staticmethod
     def normalize_name(name):
-        cleaned = " ".join((name or "").strip().split())
-        if not cleaned:
+        """The name as it is kept: spaces tidied, "5" and "grade 5" written "Grade 5", anything else as typed."""
+        cleaned = " ".join((name or "").split())
+        if not cleaned or len(cleaned) > 50 or not re.fullmatch(r"[^\W_][\w .,&()/'+-]*", cleaned):
             return None
-
-        upper = cleaned.upper()
-        if upper == "NURSERY":
-            return "Nursery"
-        if upper == "LKG":
-            return "LKG"
-        if upper == "UKG":
-            return "UKG"
-
-        match = re.fullmatch(r"(?:GRADE\s*)?([1-9]|1[0-2])", upper)
-        if match:
-            return f"Grade {int(match.group(1))}"
-
-        return None
+        if cleaned.upper() in ("NURSERY", "LKG", "UKG"):
+            return {"NURSERY": "Nursery"}.get(cleaned.upper(), cleaned.upper())
+        match = re.fullmatch(r"(?:GRADE\s*)?([1-9]|1[0-2])", cleaned.upper())
+        return f"Grade {int(match[1])}" if match else cleaned
 
     @classmethod
-    def resolve_numeric_order(cls, name):
-        normalized = cls.normalize_name(name)
-        if normalized == "Nursery":
-            return 1
-        if normalized == "LKG":
-            return 2
-        if normalized == "UKG":
-            return 3
+    def position_of(cls, name):
+        """Where a class of this name stands, or None when the name alone does not say ("Playgroup", "Form 1")."""
+        text = (cls.normalize_name(name) or "").upper()
+        if text in ("NURSERY", "LKG", "UKG"):
+            return ("NURSERY", "LKG", "UKG").index(text) + 1
+        match = re.fullmatch(r"(?:(?:GRADE|CLASS|STD\.?|STANDARD)\s*-?\s*)?(\d{1,2}|[IVX]+)", text)
+        if not match:
+            return None
+        year = int(match[1]) if match[1].isdigit() else cls.ROMAN.index(match[1]) + 1 if match[1] in cls.ROMAN else 0
+        return year + cls.FIRST_GRADE - 1 if 1 <= year <= 12 else None
 
-        match = re.fullmatch(r"Grade ([1-9]|1[0-2])", normalized or "")
-        if match:
-            return int(match.group(1)) + 3
-
-        return 1000
-
-    # Level group is derived from numeric_order rather than stored as its own
-    # column: `save()` above already forces `name`/`numeric_order` to one of a
-    # fixed set of values (Nursery/LKG/UKG/Grade 1-12), so a stored `level`
-    # field would just be a second source of truth that could drift out of
-    # sync. Ranges mirror the Academics Timetable prototype's level groups.
+    # The level comes from the position, not from a column of its own that could drift apart from it.
+    # Ranges mirror the Academics Timetable prototype's level groups.
     LEVEL_GROUPS = [
-        ("pre_primary", "Pre-Primary", range(1, 4)),        # Nursery, LKG, UKG
+        ("pre_primary", "Pre-Primary", range(0, 4)),
         ("primary", "Primary", range(4, 9)),                 # Grade 1-5
         ("middle", "Middle", range(9, 12)),                  # Grade 6-8
         ("secondary", "Secondary", range(12, 14)),           # Grade 9-10
         ("senior_secondary", "Senior Secondary", range(14, 16)),  # Grade 11-12
     ]
+
+    @property
+    def year(self):
+        """1 to 12 for the school years after kindergarten, else None."""
+        return self.numeric_order - self.FIRST_GRADE + 1 if self.numeric_order >= self.FIRST_GRADE else None
 
     @property
     def level(self):
@@ -174,10 +169,12 @@ class Class(models.Model):
     def save(self, *args, **kwargs):
         normalized_name = self.normalize_name(self.name)
         if not normalized_name:
-            raise ValidationError({"name": "Class name must be Nursery, LKG, UKG, or Grade 1 to Grade 12."})
+            raise ValidationError({"name": "Enter the class name with letters and numbers, up to 50 characters."})
 
         self.name = normalized_name
-        self.numeric_order = self.resolve_numeric_order(normalized_name)
+        position = self.position_of(normalized_name)
+        if position is not None:  # a name of the school's own keeps the position it was given
+            self.numeric_order = position
 
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
@@ -624,7 +621,16 @@ class Holiday(models.Model):
     date          = models.DateField()
     end_date      = models.DateField(null=True, blank=True, help_text="Optional - for multi-day holidays")
     holiday_type  = models.CharField(max_length=20, choices=TYPE_CHOICES, default="public")
-    description   = models.CharField(max_length=255, blank=True, default="")
+    description   = models.CharField(max_length=1000, blank=True, default="")
+    # A school event (sports week, exhibition, olympiad, parents' meeting) is usually a working day:
+    # attendance, leave and exams go on. Only a day off stops them.
+    is_day_off    = models.BooleanField(default=True)
+    category      = models.CharField(max_length=60, blank=True, default="", help_text="The school's own word for the kind of event, e.g. Sports.")
+    classes       = models.ManyToManyField("core.Class", blank=True, related_name="calendar_events", help_text="Empty = the whole school. Only for events on working days.")
+    start_time    = models.TimeField(null=True, blank=True)
+    end_time      = models.TimeField(null=True, blank=True)
+    remind_days   = models.PositiveSmallIntegerField(default=0, help_text="Remind the families this many days before; 0 = no reminder.")
+    reminded_on   = models.DateField(null=True, blank=True, editable=False)
     active_status = models.BooleanField(default=True)
     # Default "all" preserves existing Foundation behavior exactly; only
     # apps.settings' staff-only holiday creation ever sets "staff_only".

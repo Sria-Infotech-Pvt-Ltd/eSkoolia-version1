@@ -215,3 +215,18 @@ def custom_exception_handler(exc, context):
             },
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+
+
+def page_not_found(request, exception=None):
+    """An address that does not exist: a short answer in the same form as every other error."""
+    from django.http import JsonResponse
+
+    return JsonResponse({"success": False, "status": 404, "error": {"code": "not_found", "message": "Not found"}}, status=404)
+
+
+def server_error(request):
+    from django.http import JsonResponse
+
+    return JsonResponse(
+        {"success": False, "status": 500, "error": {"code": "internal_server_error", "message": "An unexpected error occurred"}}, status=500
+    )

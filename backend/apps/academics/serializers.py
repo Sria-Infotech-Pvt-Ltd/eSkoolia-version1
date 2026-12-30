@@ -146,10 +146,17 @@ class ClassSubjectAssignmentSerializer(LegacyAliasMixin):
         if self.instance is not None:
             duplicate_qs = duplicate_qs.exclude(pk=self.instance.pk)
 
-        if duplicate_qs.exists():
-            raise serializers.ValidationError({"message": "Subject already assigned for this class and section"})
+        taken = duplicate_qs.select_related("teacher").first()
+        self._waiting = taken if taken and not taken.teacher_id and self.instance is None else None
+        if taken and not self._waiting:
+            by = f" to {taken.teacher.get_full_name() or taken.teacher.username}. Edit that line to change the teacher" if taken.teacher else ""
+            raise serializers.ValidationError({"message": f"Subject already assigned for this class and section{by}"})
 
         return attrs
+
+    def create(self, validated_data):
+        """A subject listed for the section without a teacher yet gets its teacher; it is not added twice."""
+        return self.update(self._waiting, validated_data) if self._waiting else super().create(validated_data)
 
     class Meta:
         model = ClassSubjectAssignment
@@ -358,8 +365,8 @@ class ClassRoutineSlotSerializer(LegacyAliasMixin):
 
     def _normalize_room(self, attrs):
         room_id = attrs.get("room_id")
-        room = (attrs.get("room") or getattr(self.instance, "room", "") or "").strip()
-        attrs["room"] = room
+        room = (attrs["room"] if "room" in attrs else getattr(self.instance, "room", "")) or ""
+        attrs["room"] = room = room.strip()
         if room_id in (None, ""):
             attrs["room_id"] = None
         return room_id, room

@@ -58,7 +58,7 @@ function MarksTable({ marks }: { marks: ExamMarkRow[] }) {
       {Object.entries(byTerm).map(([term, rows]) => (
         <div key={term}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ink-3)", letterSpacing: "0.07em", textTransform: "uppercase", marginBottom: 8 }}>{term}</div>
-          <div style={{ border: "1px solid var(--bd)", borderRadius: 10, overflow: "hidden" }}>
+          <div style={{ border: "1px solid var(--bd)", borderRadius: 10, overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ background: "var(--bg-2,#F5F5FB)" }}>
@@ -215,7 +215,7 @@ export default function ChildrenPage() {
 
       {/* ── Loading skeleton ────────────────────────────────────────────── */}
       {(loading || detailLoading) && !detail && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 300px", gap: 20 }}>
+        <div className="portal-split" style={{ display: "grid", gridTemplateColumns: "1fr 300px", gap: 20 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             <Skeleton h={160} /><Skeleton h={220} /><Skeleton h={200} />
           </div>
@@ -234,7 +234,7 @@ export default function ChildrenPage() {
 
       {/* ── 2-col content ────────────────────────────────────────────────── */}
       {detail && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 300px", gap: 20, alignItems: "start" }}>
+        <div className="portal-split" style={{ display: "grid", gridTemplateColumns: "1fr 300px", gap: 20, alignItems: "start" }}>
 
           {/* ── Left ─────────────────────────────────────────────────────── */}
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -257,7 +257,7 @@ export default function ChildrenPage() {
                   </div>
                 </div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", background: "#fff" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 120px), 1fr))", background: "#fff" }}>
                 {[
                   { icon: Hash, label: "Admission No.", value: detail.admission_no || "—" },
                   { icon: User, label: "Gender", value: detail.gender ? detail.gender.charAt(0).toUpperCase() + detail.gender.slice(1) : "—" },
@@ -317,7 +317,7 @@ export default function ChildrenPage() {
               </div>
               <div style={{ padding: "20px 22px", display: "flex", alignItems: "center", gap: 28, flexWrap: "wrap" }}>
                 <AttRing pct={att?.pct ?? null} />
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px 36px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 140px), 1fr))", gap: "14px 36px" }}>
                   {[
                     { label: "Present", value: att?.present ?? 0, color: "var(--ok)" },
                     { label: "Absent",  value: att?.absent  ?? 0, color: "#DC2626" },

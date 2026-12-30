@@ -15,39 +15,6 @@ const REASONS: { value: RetentionReason; label: string; sub: string }[] = [
   { value: 'other',          label: 'Other',          sub: 'Specify in notes' },
 ];
 
-// NEW (Fix 4): mandatory subjects by class level — static, no API
-const MANDATORY_SUBJECTS: Record<string, string[]> = {
-  'nursery': ['English (Oral)','Hindi (Oral)','Mathematics (Basic)','Environmental Awareness','Art & Craft','Music & Rhymes','Physical Development'],
-  'lkg':     ['English','Hindi','Mathematics','Environmental Studies','Art & Craft','Music & Rhymes','Physical Education'],
-  'ukg':     ['English','Hindi','Mathematics','Environmental Studies','General Knowledge','Art & Craft','Physical Education'],
-  'grade 1': ['English','Hindi','Mathematics','EVS','General Knowledge','Art & Craft','Physical Education','Computer Basics'],
-  'grade 2': ['English','Hindi','Mathematics','EVS','General Knowledge','Art & Craft','Physical Education','Computer Basics'],
-  'grade 3': ['English','Hindi','Mathematics','Science','Social Studies','Computer Science','Physical Education','General Knowledge'],
-  'grade 4': ['English','Hindi','Mathematics','Science','Social Studies','Computer Science','Physical Education','General Knowledge'],
-  'grade 5': ['English','Hindi','Mathematics','Science','Social Studies','Computer Science','Physical Education','General Knowledge'],
-  'grade 6': ['English','Hindi / Sanskrit','Mathematics','Science','Social Studies','Computer Science','Physical Education','Art & Craft'],
-  'grade 7': ['English','Hindi / Sanskrit','Mathematics','Science','Social Studies','Computer Science','Physical Education','Art & Craft'],
-  'grade 8': ['English','Hindi / Sanskrit','Mathematics','Science','Social Studies','Computer Science','Physical Education','Art & Craft'],
-  'grade 9': ['English','Hindi','Mathematics','Physics','Chemistry','Biology','Social Studies / History','Computer Science'],
-  'grade 10':['English','Hindi','Mathematics','Physics','Chemistry','Biology','Social Studies / History','Computer Science'],
-};
-
-function getSubjectsForClass(classDisplay: string): string[] {
-  const normalized = String(classDisplay ?? '').toLowerCase().trim();
-  if (MANDATORY_SUBJECTS[normalized]) return MANDATORY_SUBJECTS[normalized];
-  if (/^\d+$/.test(normalized)) return MANDATORY_SUBJECTS[`grade ${normalized}`] ?? MANDATORY_SUBJECTS['grade 9'];
-  // Try "class 5", "standard 7" → "grade N"
-  const numMatch = normalized.match(/(\d+)/);
-  if (numMatch) {
-    const key = `grade ${numMatch[1]}`;
-    if (MANDATORY_SUBJECTS[key]) return MANDATORY_SUBJECTS[key];
-  }
-  for (const key of Object.keys(MANDATORY_SUBJECTS)) {
-    if (normalized.includes(key) || key.includes(normalized)) return MANDATORY_SUBJECTS[key];
-  }
-  return MANDATORY_SUBJECTS['grade 9'];
-}
-
 interface Props {
   batchId: number;
   record: PromotionRecord;
@@ -84,7 +51,12 @@ export default function NotPromotedDialog({
   const [submitting, setSubmitting] = useState(false);
 
   // NEW (Fix 4): Subjects of Concern state
-  const subjectsForClass = getSubjectsForClass(record.from_class_name ?? '');
+  const [subjectsForClass, setSubjectsForClass] = useState<string[]>([]);
+  useEffect(() => {
+    let open = true;
+    promotionApi.subjects(batchId, record.id).then((names) => { if (open) setSubjectsForClass(names); }).catch(() => undefined);
+    return () => { open = false; };
+  }, [batchId, record.id]);
   const [selectedSubjects, setSelectedSubjects] = useState<Set<string>>(() => {
     // Try to seed from existing notes if they contain "Subjects of concern: …"
     const m = (initialNotes ?? '').match(/Subjects of concern:\s*([^\n]+)/i);

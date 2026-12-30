@@ -255,7 +255,7 @@ const STATUS_META: Record<InvoiceStatus, { label: string; dot: string; text: str
 
 function StatusChip({ status, daysOverdue }: { status: InvoiceStatus; daysOverdue?: number }) {
   const m = STATUS_META[status] ?? STATUS_META.draft;
-  const label = status === 'overdue' && daysOverdue ? `${m.label} � ${daysOverdue}d` : m.label;
+  const label = status === 'overdue' && daysOverdue ? `${m.label} · ${daysOverdue}d` : m.label;
   return (
     <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${m.text}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
@@ -321,6 +321,8 @@ function TaxInvoiceCard({
   sellerState,
   onMarkPaid,
   onDownloadPdf,
+  onSend,
+  seller,
   onEdit,
   onCancel,
   actionBusy,
@@ -330,6 +332,8 @@ function TaxInvoiceCard({
   sellerState: string;
   onMarkPaid: () => void;
   onDownloadPdf: () => void;
+  onSend: () => void;
+  seller: { address: string; payment: string };
   onEdit: () => void;
   onCancel: () => void;
   actionBusy: boolean;
@@ -403,12 +407,11 @@ function TaxInvoiceCard({
             <div className="text-right">
               <p className="text-[13px] font-semibold text-[var(--ink-1)]">{invoice.seller_name || 'Eskoolia Technologies Pvt Ltd'}</p>
               <p className="text-[10.5px] leading-snug text-[var(--ink-3)]">
-                12th Floor, Bagmane Tech Park,<br />
-                CV Raman Nagar, Bengaluru,<br />
-                {sellerState || invoice.seller_state} 560048 � India
+                {seller.address && <>{seller.address}<br /></>}
+                {sellerState || invoice.seller_state}, India
               </p>
               <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
-                GSTIN <span className="font-mono text-[var(--ink-2)]">{sellerGstin || invoice.seller_gstin || '�'}</span>
+                GSTIN <span className="font-mono text-[var(--ink-2)]">{sellerGstin || invoice.seller_gstin || '—'}</span>
               </p>
             </div>
           </div>
@@ -444,7 +447,7 @@ function TaxInvoiceCard({
           <div>
             <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Place of supply</p>
             <p className="mt-1 text-[12px] font-semibold text-[var(--ink-1)]">
-              {buyerCode && <span className="font-mono text-[var(--ink-3)]">{buyerCode} � </span>}
+              {buyerCode && <span className="font-mono text-[var(--ink-3)]">{buyerCode} · </span>}
               {invoice.buyer_state}
             </p>
             <p className="text-[11px] text-[var(--ink-3)]">{inter ? 'Inter-state supply' : 'Intra-state supply'}</p>
@@ -452,7 +455,7 @@ function TaxInvoiceCard({
               Reverse charge <span className="text-[var(--ink-1)]">— {invoice.reverse_charge ? 'Yes' : 'No'}</span>
             </p>
             <p className="text-[10.5px] text-[var(--ink-3)]">
-              Currency <span className="text-[var(--ink-1)]">� INR</span>
+              Currency <span className="text-[var(--ink-1)]">₹ INR</span>
             </p>
           </div>
         </div>
@@ -510,7 +513,7 @@ function TaxInvoiceCard({
 
         {/* Amount in words */}
         <div className="mt-4 rounded-lg bg-[var(--bg-3)] px-3 py-2 text-[11.5px] text-[var(--ink-2)]">
-          <span className="italic">Amount in words � </span>
+          <span className="italic">Amount in words: </span>
           <span className="font-semibold text-[var(--ink-1)]">{amountWords}</span>
         </div>
 
@@ -519,10 +522,9 @@ function TaxInvoiceCard({
           <div>
             <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]">Payment terms</p>
             <p className="mt-1 leading-snug">
-              Payable within 15 days of invoice date. Bank transfer to{' '}
-              <Pill>HDFC 0000123456789</Pill> � IFSC <Pill>HDFC0001234</Pill> � A/c name Eskoolia
-              Technologies Pvt Ltd � UPI <Pill>eskoolia@hdfcbank</Pill> � Reference{' '}
-              <Pill>{invoice.invoice_number}</Pill> in remittance.
+              Payable by {fmtDate(invoice.due_date)}. Please quote <Pill>{invoice.invoice_number}</Pill> with the payment.
+              {seller.payment && <> {seller.payment}</>}
+              {invoice.terms_conditions && <> {invoice.terms_conditions}</>}
             </p>
           </div>
           <div className="text-right">
@@ -534,6 +536,7 @@ function TaxInvoiceCard({
         <div className="mt-3 text-[11px] text-[var(--ink-3)]">
           <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]">Notes</p>
           <p className="mt-1 leading-snug">
+            {invoice.notes && <>{invoice.notes}<br /></>}
             Whether tax payable under reverse charge — {invoice.reverse_charge ? 'Yes' : 'No'}. This is a computer-generated invoice; signature not required if digitally signed.
           </p>
         </div>
@@ -547,11 +550,11 @@ function TaxInvoiceCard({
           <div className="mt-3 space-y-2 text-[12px]">
             <Row label="Taxable value" value={fmtINR(Number(tax.subtotal || 0))} />
             {inter ? (
-              <Row label="IGST � 18%" value={fmtINR(Number(tax.igst || 0))} />
+              <Row label="IGST @ 18%" value={fmtINR(Number(tax.igst || 0))} />
             ) : (
               <>
-                <Row label="CGST � 9%" value={fmtINR(Number(tax.cgst || 0))} />
-                <Row label="SGST � 9%" value={fmtINR(Number(tax.sgst || 0))} />
+                <Row label="CGST @ 9%" value={fmtINR(Number(tax.cgst || 0))} />
+                <Row label="SGST @ 9%" value={fmtINR(Number(tax.sgst || 0))} />
               </>
             )}
             <div className="flex items-center justify-between border-t border-[var(--bd)] pt-2">
@@ -565,8 +568,8 @@ function TaxInvoiceCard({
         <div className="rounded-2xl border border-[var(--bd)] bg-[var(--bg-1)] p-4">
           <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Tax logic applied</p>
           <div className="mt-3 space-y-1.5 text-[11.5px]">
-            <LogicRow label="Seller state" right={<><Pill>{sellerCode || '�'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{sellerState || invoice.seller_state}</span></>} />
-            <LogicRow label="Buyer state" right={<><Pill>{buyerCode || '�'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{invoice.buyer_state}</span></>} />
+            <LogicRow label="Seller state" right={<><Pill>{sellerCode || '—'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{sellerState || invoice.seller_state}</span></>} />
+            <LogicRow label="Buyer state" right={<><Pill>{buyerCode || '—'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{invoice.buyer_state}</span></>} />
             <LogicRow label="Supply type" right={<span className="font-semibold text-[var(--ink-1)]">{inter ? 'Inter-state' : 'Intra-state'}</span>} />
             <LogicRow label="Applied" right={<span className="font-semibold text-[var(--ink-1)]">{inter ? 'IGST' : 'CGST + SGST'}</span>} />
             <LogicRow label="SAC" right={<><Pill>998313</Pill> <span className="ml-1 text-[var(--ink-2)]">Education software</span></>} />
@@ -582,7 +585,7 @@ function TaxInvoiceCard({
               icon={<ExternalLink className="h-3.5 w-3.5" />}
               label="Send to buyer"
               disabled={invoice.status === 'cancelled'}
-              onClick={() => toast.info('Send to buyer coming soon')}
+              onClick={onSend}
             />
             <ActionRow
               icon={<CheckCircle2 className="h-3.5 w-3.5" />}
@@ -823,6 +826,22 @@ export default function SuperAdminBillingPage() {
     window.print();
   };
 
+  /** Opens the sender's own email app with the letter written; the PDF is saved from the print window to attach. */
+  const handleSend = () => {
+    if (!selected) return;
+    const total = fmtINR(Number(selected.tax_breakdown?.grand_total || 0));
+    const lines = [
+      `Dear ${selected.buyer_name || selected.school_name},`, '',
+      `Please find attached invoice ${selected.invoice_number} of ${fmtDate(selected.invoice_date)} for ${total}, payable by ${fmtDate(selected.due_date)}.`,
+      ...(mrr?.payment_details ? ['', mrr.payment_details] : []), '',
+      'Regards,', selected.seller_name || 'Eskoolia',
+    ];
+    const subject = `Invoice ${selected.invoice_number} from ${selected.seller_name || 'Eskoolia'}`;
+    window.location.href = `mailto:${encodeURIComponent(selected.buyer_email ?? '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\r\n'))}`;
+    toast.info('Save the invoice as PDF in the print window, then attach it to the email that has opened.');
+    setTimeout(() => window.print(), 600);
+  };
+
   const handleEdit = () => {
     if (!selected) return;
     setEditingInvoice(selected);
@@ -877,10 +896,10 @@ export default function SuperAdminBillingPage() {
               GST-compliant invoicing across all schools.{' '}
               {sellerGstin && (
                 <>
-                  � Seller GSTIN <span className="font-mono text-[var(--ink-1)]">{sellerGstin}</span>{' '}
+                  · Seller GSTIN <span className="font-mono text-[var(--ink-1)]">{sellerGstin}</span>{' '}
                 </>
               )}
-              {sellerState && <>� {sellerState}.</>} Place of supply auto-detected from buyer state code � IGST for inter-state, CGST + SGST for intra-state.
+              {sellerState && <> · {sellerState}.</>} Place of supply auto-detected from buyer state code · IGST for inter-state, CGST + SGST for intra-state.
             </p>
           </div>
           <div className="flex flex-shrink-0 items-center gap-2">
@@ -908,20 +927,20 @@ export default function SuperAdminBillingPage() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label="MRR"
-          value={loading || !mrr ? '�' : fmtINR(mrr.current_mrr, { compact: true })}
+          value={loading || !mrr ? '—' : fmtINR(mrr.current_mrr, { compact: true })}
           trend={
             !loading && mrr && mrr.trend_percent
               ? `${mrr.trend_percent > 0 ? '+' : ''}${mrr.trend_percent}%`
               : undefined
           }
           trendTone={(mrr?.trend_percent ?? 0) >= 0 ? 'up' : 'down'}
-          footnote="Recurring � pre-GST"
+          footnote="Recurring · pre-GST"
           spark={mrr?.mrr_series}
           sparkColor="var(--pu)"
         />
         <KpiCard
           label={`GST Collected (${monthLabel})`}
-          value={loading || !mrr ? '�' : fmtINR(mrr.gst_collected, { compact: true })}
+          value={loading || !mrr ? '—' : fmtINR(mrr.gst_collected, { compact: true })}
           trend={
             !loading && mrr && (mrr.gst_trend_percent ?? 0)
               ? `${(mrr.gst_trend_percent ?? 0) > 0 ? '+' : ''}${mrr.gst_trend_percent}%`
@@ -930,7 +949,7 @@ export default function SuperAdminBillingPage() {
           trendTone={(mrr?.gst_trend_percent ?? 0) >= 0 ? 'up' : 'down'}
           footnote={
             mrr
-              ? `IGST ${fmtINR(mrr.gst_igst ?? 0, { compact: true })} � CGST+SGST ${fmtINR(
+              ? `IGST ${fmtINR(mrr.gst_igst ?? 0, { compact: true })} · CGST+SGST ${fmtINR(
                   mrr.gst_cgst_sgst ?? 0,
                   { compact: true },
                 )}`
@@ -941,7 +960,7 @@ export default function SuperAdminBillingPage() {
         />
         <KpiCard
           label="Outstanding"
-          value={loading || !mrr ? '�' : fmtINR(mrr.outstanding_amount, { compact: true })}
+          value={loading || !mrr ? '—' : fmtINR(mrr.outstanding_amount, { compact: true })}
           trend={
             mrr?.outstanding_count
               ? `${mrr.outstanding_count} invoice${mrr.outstanding_count === 1 ? '' : 's'}`
@@ -958,7 +977,7 @@ export default function SuperAdminBillingPage() {
         />
         <KpiCard
           label="Invoices YTD"
-          value={loading || !mrr ? '�' : String(mrr.invoices_ytd ?? 0)}
+          value={loading || !mrr ? '—' : String(mrr.invoices_ytd ?? 0)}
           trend={mrr?.invoices_paid ? `${mrr.invoices_paid} paid` : undefined}
           trendTone="up"
           footnote={fyLabel}
@@ -977,7 +996,7 @@ export default function SuperAdminBillingPage() {
             <div>
               <p className="text-[13px] font-semibold text-[var(--ink-1)]">Subscription plans</p>
               <p className="text-[11px] text-[var(--ink-3)]">
-                India-priced � GST {plans?.gst_percent ?? 18}% under SAC{' '}
+                India-priced · GST {plans?.gst_percent ?? 18}% under SAC{' '}
                 <span className="font-mono">{plans?.sac_code ?? '998313'}</span> ({plans?.sac_description ?? 'Education software'})
               </p>
             </div>
@@ -1020,7 +1039,7 @@ export default function SuperAdminBillingPage() {
           ))}
           {(!plans || plans.plans.length === 0) && (
             <div className="col-span-full py-6 text-center text-[12px] text-[var(--ink-3)]">
-              {loading ? 'Loading plans�' : 'No plans configured.'}
+              {loading ? 'Loading plans…' : 'No plans configured.'}
             </div>
           )}
         </div>
@@ -1033,6 +1052,8 @@ export default function SuperAdminBillingPage() {
         sellerState={sellerState}
         onMarkPaid={() => handleMarkPaid()}
         onDownloadPdf={() => handleDownloadPdf()}
+        onSend={handleSend}
+        seller={{ address: mrr?.seller_address ?? '', payment: mrr?.payment_details ?? '' }}
         onEdit={handleEdit}
         onCancel={() => handleCancel()}
         actionBusy={actionBusy}
@@ -1048,7 +1069,7 @@ export default function SuperAdminBillingPage() {
             <div>
               <p className="text-[13px] font-semibold text-[var(--ink-1)]">Recent invoices</p>
               <p className="text-[11px] text-[var(--ink-3)]">
-                {invoices ? `${invoices.results.length} of ${invoices.count} invoices` : ''} � {fyLabel}
+                {invoices ? `${invoices.results.length} of ${invoices.count} invoices` : ''} · {fyLabel}
               </p>
             </div>
           </div>

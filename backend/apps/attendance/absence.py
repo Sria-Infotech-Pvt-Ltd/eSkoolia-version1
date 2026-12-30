@@ -82,7 +82,12 @@ def reports_for(school_id, sections=None):
         for class_id, section_id in sections:
             wanted |= Q(student__current_class_id=class_id, student__current_section_id=section_id)
         rows = rows.filter(wanted)
-    return [as_row(r) for r in rows.order_by("from_date", "student__first_name")[:200]]
+    rows = list(rows.order_by("from_date", "student__first_name")[:200])
+    # The school marked these children as here today, though a parent wrote that they are not: someone should look.
+    here = set(StudentAttendance.objects.filter(
+        student__in=[r.student_id for r in rows], attendance_date=timezone.localdate(), attendance_type__in=("P", "L", "F"),
+    ).values_list("student_id", flat=True))
+    return [{**as_row(r), "marked_present": r.from_date <= timezone.localdate() and r.student_id in here} for r in rows]
 
 
 def as_row(report):

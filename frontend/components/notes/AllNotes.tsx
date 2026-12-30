@@ -1,32 +1,9 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
-import { X, Search, StickyNote, Pin, Archive, ArrowRight } from 'lucide-react';
-import { getAccessToken } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/api';
+import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { X, Search, StickyNote, Pin, Archive, ArchiveRestore, ArrowRight, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-
-interface Note {
-  id: number;
-  route: string;
-  color: 'yellow' | 'pink' | 'green' | 'blue' | 'purple';
-  text: string;
-  pinned: boolean;
-  archived: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-const COLOR_BG: Record<string, string> = {
-  yellow: '#FEF3C7', pink: '#FCE7F3', green: '#D1FAE5', blue: '#DBEAFE', purple: '#EDE9FE',
-};
-const COLOR_BORDER: Record<string, string> = {
-  yellow: '#FDE68A', pink: '#F9A8D4', green: '#6EE7B7', blue: '#93C5FD', purple: '#C4B5FD',
-};
-
-function routeLabel(r: string) {
-  if (!r || r === '/') return 'Home';
-  return r.split('/').filter(Boolean).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' › ');
-}
+import { NOTE_COLORS, NOTE_LABELS, changeNote, deleteNote, loadNotes, noteLook, pageName, useNotes, type Note } from '@/lib/notes';
 
 function timeAgo(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
@@ -40,45 +17,31 @@ function timeAgo(iso: string) {
 
 export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { notes, ready, failed } = useNotes();
   const [searchQ, setSearchQ] = useState('');
   const [filterColor, setFilterColor] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
 
-  const fetchNotes = useCallback(async () => {
-    setLoading(true);
-    const token = getAccessToken();
-    try {
-      const params = new URLSearchParams();
-      if (showArchived) params.set('archived', 'true');
-      const r = await fetch(`${API_BASE_URL}/api/notes/?${params}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        signal: AbortSignal.timeout(8000),
-      });
-      if (r.ok) setNotes(await r.json());
-      else setNotes([]);
-    } catch { setNotes([]); }
-    setLoading(false);
-  }, [showArchived]);
+  const [sure, setSure] = useState<string | null>(null);
 
-  useEffect(() => { if (open) fetchNotes(); }, [open, fetchNotes]);
+  useEffect(() => { if (open) void loadNotes(); setSure(null); }, [open]);
 
   // Keyboard close
   useEffect(() => {
+    if (!open) return;
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', h);
     return () => document.removeEventListener('keydown', h);
-  }, [onClose]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
   const filtered = notes.filter(n => {
-    if (!showArchived && n.archived) return false;
+    if (n.archived !== showArchived) return false;
     if (filterColor && n.color !== filterColor) return false;
     if (searchQ) {
       const q = searchQ.toLowerCase();
-      return n.text.toLowerCase().includes(q) || n.route.toLowerCase().includes(q);
+      return n.text.toLowerCase().includes(q) || pageName(n.route).toLowerCase().includes(q);
     }
     return true;
   });
@@ -88,32 +51,12 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
     router.push(note.route || '/');
   }
 
-  async function togglePin(id: number) {
-    const note = notes.find(n => n.id === id);
-    if (!note) return;
-    setNotes(prev => prev.map(n => n.id === id ? { ...n, pinned: !n.pinned } : n));
-    const token = getAccessToken();
-    try {
-      await fetch(`${API_BASE_URL}/api/notes/${id}/`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ pinned: !note.pinned }),
-      });
-    } catch { /* silently fail */ }
-  }
-
-  async function archiveNote(id: number) {
-    setNotes(prev => prev.map(n => n.id === id ? { ...n, archived: true } : n));
-    const token = getAccessToken();
-    try {
-      await fetch(`${API_BASE_URL}/api/notes/${id}/`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ archived: true }),
-      });
-    } catch { /* silently fail */ }
-  }
-
-  return (
+  // Drawn over the whole page, not inside the top bar it is opened from.
+  return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="All notes"
       style={{ position: 'fixed', inset: 0, background: 'rgba(15,18,34,0.55)', zIndex: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, backdropFilter: 'blur(4px)' }}
       onClick={onClose}
     >
@@ -125,7 +68,7 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
         <div style={{ padding: '18px 22px 14px', borderBottom: '1px solid var(--bd)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
           <StickyNote size={18} color="var(--pu)" strokeWidth={2} />
           <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-1)', flex: 1 }}>All Notes</span>
-          <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>⌘⇧N</span>
+          <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>Alt+Shift+N</span>
           <button onClick={onClose} style={{ background: 'var(--bg-2)', border: 'none', borderRadius: 8, width: 30, height: 30, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <X size={14} color="var(--ink-2)" />
           </button>
@@ -147,11 +90,15 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
           {/* Color filters */}
           <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
             <span style={{ fontSize: 11, color: 'var(--ink-3)', fontWeight: 600 }}>Color</span>
-            {(['yellow', 'pink', 'green', 'blue', 'purple'] as const).map(c => (
+            {NOTE_COLORS.map(c => (
               <button
                 key={c}
+                type="button"
+                title={NOTE_LABELS[c]}
+                aria-label={`Only ${NOTE_LABELS[c]}`}
+                aria-pressed={filterColor === c}
                 onClick={() => setFilterColor(filterColor === c ? null : c)}
-                style={{ width: 20, height: 20, borderRadius: '50%', background: COLOR_BG[c], border: filterColor === c ? `2px solid ${COLOR_BORDER[c]}` : '2px solid transparent', cursor: 'pointer', outline: filterColor === c ? `2px solid ${COLOR_BORDER[c]}` : 'none', outlineOffset: 1 }}
+                style={{ width: 20, height: 20, borderRadius: '50%', background: noteLook(c).bg, border: filterColor === c ? `2px solid ${noteLook(c).line}` : '2px solid transparent', cursor: 'pointer', outline: filterColor === c ? `2px solid ${noteLook(c).line}` : 'none', outlineOffset: 1 }}
               />
             ))}
           </div>
@@ -166,23 +113,25 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
 
         {/* Masonry notes grid */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '16px 22px' }}>
-          {loading ? (
+          {!ready && !failed ? (
             <div style={{ textAlign: 'center', padding: 40, color: 'var(--ink-3)', fontSize: 12.5 }}>Loading notes…</div>
           ) : filtered.length === 0 ? (
             <div style={{ textAlign: 'center', padding: 40 }}>
               <StickyNote size={32} color="var(--ink-3)" strokeWidth={1.2} style={{ margin: '0 auto 10px' }} />
-              <div style={{ fontSize: 13, color: 'var(--ink-2)', fontWeight: 500 }}>{searchQ || filterColor ? 'No notes match your filters' : 'No notes yet'}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 4 }}>Press ⌘N on any page to add a note</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-2)', fontWeight: 500 }}>{failed && !ready ? 'Your notes could not be loaded' : searchQ || filterColor ? 'No notes match your filters' : showArchived ? 'Nothing was put away' : 'No notes yet'}</div>
+              {failed && !ready
+                ? <button type="button" onClick={() => void loadNotes()} style={{ marginTop: 8, fontSize: 12, color: 'var(--pu)', background: 'none', border: 'none', cursor: 'pointer' }}>Try again</button>
+                : <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 4 }}>Press Alt+N on any page to add a note</div>}
             </div>
           ) : (
-            <div style={{ columns: 3, gap: 12 }}>
+            <div style={{ columns: '3 220px', gap: 12 }}>
               {filtered.map(n => (
                 <div
-                  key={n.id}
+                  key={n.key}
                   style={{
                     breakInside: 'avoid', marginBottom: 12,
-                    background: COLOR_BG[n.color] || '#FEF3C7',
-                    border: `1px solid ${COLOR_BORDER[n.color] || '#FDE68A'}`,
+                    background: noteLook(n.color).bg,
+                    border: `1px solid color-mix(in srgb, ${noteLook(n.color).line} 45%, transparent)`,
                     borderRadius: 14, padding: '12px 14px',
                     boxShadow: '0 2px 8px -2px rgba(15,18,34,0.08)',
                     position: 'relative',
@@ -195,7 +144,7 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
                   >
                     <ArrowRight size={9} strokeWidth={2.5} style={{ flexShrink: 0 }} />
                     <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(0,0,0,0.55)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {routeLabel(n.route)}
+                      {pageName(n.route)}
                     </span>
                   </button>
 
@@ -209,18 +158,29 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
                     <span style={{ fontSize: 10, color: 'rgba(0,0,0,0.4)' }}>{timeAgo(n.updated_at)}</span>
                     <div style={{ display: 'flex', gap: 4 }}>
                       <button
-                        onClick={() => togglePin(n.id)}
+                        onClick={() => changeNote(n.key, { pinned: !n.pinned })}
                         title={n.pinned ? 'Unpin' : 'Pin'}
                         style={{ background: n.pinned ? 'rgba(109,74,255,0.12)' : 'rgba(0,0,0,0.05)', border: 'none', borderRadius: 6, width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
                       >
                         <Pin size={10} strokeWidth={2.5} color={n.pinned ? 'var(--pu)' : 'rgba(0,0,0,0.4)'} />
                       </button>
                       <button
-                        onClick={() => archiveNote(n.id)}
-                        title="Archive"
-                        style={{ background: 'rgba(0,0,0,0.05)', border: 'none', borderRadius: 6, width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                        type="button"
+                        onClick={() => changeNote(n.key, { archived: !n.archived })}
+                        title={n.archived ? 'Bring back to its page' : 'Archive'}
+                        aria-label={n.archived ? 'Bring back to its page' : 'Archive'}
+                        style={{ background: 'rgba(0,0,0,0.05)', border: 'none', borderRadius: 6, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', width: 22 }}
                       >
-                        <Archive size={10} strokeWidth={2.5} color="rgba(0,0,0,0.4)" />
+                        {n.archived ? <ArchiveRestore size={10} strokeWidth={2.5} color="rgba(0,0,0,0.4)" /> : <Archive size={10} strokeWidth={2.5} color="rgba(0,0,0,0.4)" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => (sure === n.key ? void deleteNote(n.key) : setSure(n.key))}
+                        title="Delete for good"
+                        aria-label="Delete for good"
+                        style={{ background: 'rgba(0,0,0,0.05)', border: 'none', borderRadius: 6, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', minWidth: 22, padding: sure === n.key ? '0 7px' : 0, fontSize: 10, fontWeight: 600, color: 'var(--err)' }}
+                      >
+                        {sure === n.key ? 'Delete?' : <Trash2 size={10} strokeWidth={2.5} color="rgba(0,0,0,0.4)" />}
                       </button>
                     </div>
                   </div>
@@ -230,6 +190,7 @@ export function AllNotes({ open, onClose }: { open: boolean; onClose: () => void
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

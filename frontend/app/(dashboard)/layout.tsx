@@ -24,11 +24,6 @@ function useRecentsTracking() {
   useEffect(() => {
     if (!shouldTrack(pathname)) return;
     saveRecentLS(pathname);
-    fetch("/api/user/recents/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: pathname }),
-    }).catch(() => {});
   }, [pathname]);
 }
 

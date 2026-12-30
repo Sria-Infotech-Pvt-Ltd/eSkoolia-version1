@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { X, Send, ExternalLink } from 'lucide-react';
 import { clearWinner, exactMatch, EXTRA_PAGES, findPages, navigationTarget, type PageEntry as FlatEntry } from '@/lib/aiSearch';
 import { FLAT_INDEX } from '@/lib/routes';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useVisiblePages } from '@/hooks/useVisiblePages';
 import { quickPages } from '@/lib/quick-pages';
 import { getAccessToken } from '@/lib/auth';
@@ -13,6 +14,7 @@ import { parseIntent, plannerDate } from '@/lib/aiBotIntent';
 import type { BotAction, DisambiguationResult, LastViewedEntity, ResolvedIntent } from '@/types/bot';
 import { createFAQProvider, createIntentResolver, createMessageDraftProvider } from '@/lib/bot/botFactory';
 import { useBotContextValue } from '@/lib/bot/useBotContextValue';
+import { askSchool, exampleQuestions } from '@/lib/bot/askSchool';
 import { logBotQuery } from '@/lib/bot/telemetry';
 import { describeBotFetchError } from '@/lib/bot/errorHandling';
 import { listTodos, createTodo, toggleTodo, deleteTodo, type RemoteTodo } from '@/lib/bot/todosApi';
@@ -25,6 +27,7 @@ import { EnquiryProfilePopup } from './aibot/EnquiryProfilePopup';
 import { AbsenceFlow, type AbsenceResult } from './aibot/AbsenceFlow';
 import { IssueFlow, type IssueType } from './aibot/IssueFlow';
 import { DisambiguationCard } from './aibot/DisambiguationCard';
+import { BotText } from './aibot/BotText';
 import { ConfirmationCard } from './aibot/ConfirmationCard';
 import { GenericEntityResults } from './aibot/GenericEntityResults';
 
@@ -78,30 +81,12 @@ interface Msg {
   isTyping?: boolean;
   phonePrompt?: string;
   quickActions?: boolean;
+  examples?: boolean;
   absenceFlow?: { prefillName?: string };
   issueFlow?: { type: IssueType };
   disambiguation?: DisambiguationResult;
   disambiguationQuery?: string;
   confirmation?: { action: BotAction; params: Record<string, unknown> };
-}
-
-const ENDPOINT = process.env.NEXT_PUBLIC_ASSISTANT_ENDPOINT;
-
-async function remoteSearch(q: string): Promise<{ pages?: FlatEntry[]; reply?: string } | null> {
-  if (!ENDPOINT) return null;
-  try {
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}${ENDPOINT}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ q }),
-    });
-    if (!res.ok) return null;
-    return res.json() as Promise<{ pages?: FlatEntry[]; reply?: string }>;
-  } catch { return null; }
 }
 
 let _id = 0;
@@ -135,6 +120,9 @@ export function AIBot() {
   const botContext = useBotContextValue();
   const menuPages = useVisiblePages();
   const { can } = botContext;
+  const portal = usePermissions().me?.portal_type;
+  const office = portal !== 'parent' && portal !== 'teacher' && portal !== 'student';
+  const examples = useMemo(() => exampleQuestions(portal, can), [portal, can]);
   const myPages = useMemo(() => [...menuPages, ...EXTRA_PAGES.filter(p => !p.permission || [p.permission].flat().some(can))], [menuPages, can]);
   const resolverRef = useRef(createIntentResolver());
   const faqProviderRef = useRef(createFAQProvider());
@@ -155,7 +143,11 @@ export function AIBot() {
     void faqProviderRef.current.preload?.();
     listTodos().then(setTodos).catch(() => {});
     if (msgs.length === 0) {
-      addMsg({ role: 'bot', text: "Hi — I'm your eskoolia assistant. I can log parent calls (absence, bus issues, etc.), find students, check enquiries by phone number, navigate pages, and add tasks to your planner. Try a quick action below, or type a student name, phone number, or page." });
+      addMsg({ role: 'bot', examples: true, text: office
+        ? "Hi — I'm your eskoolia assistant. Ask me about attendance, fees, students or the calendar. I can also log parent calls, find students, check enquiries by phone number, open pages and add tasks to your planner."
+        : portal === 'teacher'
+          ? "Hi — I'm your eskoolia assistant. Ask me about your classes, your students, homework, leave or the calendar, or type the name of a page."
+          : "Hi — I'm your eskoolia assistant. Ask me about your child's attendance, fees, homework, marks or the school calendar, or type the name of a page." });
     } else {
       setMsgs(prev => {
         const resultCount = prev.filter(m => m.results || m.redirect).length;
@@ -167,7 +159,7 @@ export function AIBot() {
       });
     }
     setTimeout(() => inputRef.current?.focus(), 100);
-  }, [msgs.length, addMsg]);
+  }, [msgs.length, addMsg, office, portal]);
 
   const handleClose = useCallback(() => setOpen(false), []);
 
@@ -226,6 +218,46 @@ export function AIBot() {
     }
 
     const intent = parseIntent(q);
+    /** Shows an answer from the school's records, with the pages this person has. True when there was one. */
+    const answerFromRecords = async (question: string) => {
+      setLoading(true);
+      addMsg({ role: 'bot', isTyping: true, text: '' });
+      const answer = await askSchool(question);
+      setLoading(false);
+      setMsgs(prev => prev.filter(m => !m.isTyping));
+      if (!answer) return false;
+      const pages = answer.pages.flatMap(path => myPages.find(p => p.path === path) ?? []);
+      addMsg({ role: 'bot', text: answer.reply, results: pages.length ? pages : undefined });
+      if (answer.student_id && office) botContext.setLastViewedEntity({ type: 'student', id: answer.student_id, label: 'this student' });
+      return true;
+    };
+    /** For a request this person's role does not include: the page where they can do it, or a plain reason. */
+    const notHere = (text: string, path?: string) => {
+      const page = myPages.find(p => p.path === path);
+      addMsg({ role: 'bot', text: page ? text : "Your role can't do that here. Ask your administrator if you need it.", results: page ? [page] : undefined });
+    };
+
+    // A question about the school's own figures ("who is absent today") before anything is recorded.
+    if (!['phone-lookup', 'planner-task', 'compose-message'].includes(intent.kind) && await answerFromRecords(q)) return;
+
+    if (intent.kind === 'report-absence' && !can('student_info.student_attendance.add')) {
+      notHere(portal === 'parent' ? 'You can report the absence here. The class teacher is told at once.' : 'You can mark this in your attendance page.',
+        portal === 'parent' ? '/parent/attendance' : '/teacher/attendance');
+      return;
+    }
+    if (['report-bus', 'report-lunch', 'report-emergency'].includes(intent.kind) && !can('admin_section.complaint.add')) {
+      notHere(portal === 'parent' ? "Send this to the class teacher here. If it is urgent, please also call the school." : 'You can pass this on to the office here.',
+        portal === 'parent' ? '/parent/messages' : '/teacher/grievances');
+      return;
+    }
+    if (['phone-lookup', 'enquiry-lookup'].includes(intent.kind) && !can('admin_section.admission_query.view')) {
+      notHere('');
+      return;
+    }
+    if (intent.kind === 'planner-task' && (portal === 'parent' || portal === 'student')) {
+      addMsg({ role: 'bot', text: 'Use the note button at the top of the page to write yourself a reminder.' });
+      return;
+    }
 
     // Phone number lookup — check for existing enquiry
     if (intent.kind === 'phone-lookup') {
@@ -387,7 +419,7 @@ export function AIBot() {
 
     let resolved: Awaited<ReturnType<typeof resolverRef.current.resolve>>;
     try {
-      resolved = await resolverRef.current.resolve(q, botContext);
+      resolved = can('student_info.student_list.view') ? await resolverRef.current.resolve(q, botContext) : null;
     } catch (e) {
       const text = await describeBotFetchError(e, 'student records');
       setLoading(false);
@@ -431,14 +463,12 @@ export function AIBot() {
       }
     }
 
-    let pages: FlatEntry[] = [];
-    let reply = '';
-    const remote = await remoteSearch(q);
-    if (remote?.pages?.length) {
-      pages = remote.pages;
-      reply = remote.reply || '';
-    } else {
-      pages = mine.slice(0, 5).map(m => m.page);
+    const pages: FlatEntry[] = mine.slice(0, 5).map(m => m.page);
+
+    // Teachers type a student's name too: the report of a student in their own classes.
+    if (!pages.length && portal === 'teacher' && /^[a-z .'-]{3,60}$/i.test(q)) {
+      setMsgs(prev => prev.filter(m => !m.isTyping));
+      if (await answerFromRecords(`report of ${q}`)) return;
     }
 
     setLoading(false);
@@ -447,14 +477,15 @@ export function AIBot() {
       const botReply: Msg = {
         id: uid(),
         role: 'bot',
-        text: reply || (pages.length > 0
+        text: pages.length > 0
           ? `Found ${pages.length} result${pages.length > 1 ? 's' : ''} for "${q}":`
-          : `No results found for "${q}". Try a different keyword.`),
+          : `I don't have an answer for "${q}" yet. Try one of these:`,
+        examples: !pages.length,
         results: pages.length > 0 ? pages : undefined,
       };
       return [...withoutTyping, botReply];
     });
-  }, [addMsg, router, botContext, renderResolvedIntent, myPages]);
+  }, [addMsg, router, botContext, renderResolvedIntent, myPages, can, office, portal]);
 
   return (
     <>
@@ -516,7 +547,7 @@ export function AIBot() {
         <div
           style={{
             position: 'fixed', right: 22, bottom: 'calc(92px + var(--page-footer-height, 0px))', zIndex: 460,
-            width: 380, maxHeight: 'min(540px, calc(100vh - 104px - var(--page-footer-height, 0px)))', borderRadius: 22,
+            width: 'min(380px, calc(100vw - 24px))', maxHeight: 'min(540px, calc(100vh - 104px - var(--page-footer-height, 0px)))', borderRadius: 22,
             background: 'var(--bg-1)', border: '1px solid var(--bd)',
             boxShadow: '0 20px 60px -10px rgba(14,16,32,0.25)',
             display: 'flex', flexDirection: 'column', overflow: 'hidden',
@@ -547,7 +578,7 @@ export function AIBot() {
               <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-1)' }}>Ask eskoolia</div>
               <div style={{ fontSize: 11, color: 'var(--ink-3)', display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }}/>
-                Online · navigate by keyword
+                Online · ask a question or open a page
               </div>
             </div>
             <button onClick={handleClose} style={{
@@ -666,7 +697,17 @@ export function AIBot() {
                           borderRadius: m.role === 'user' ? '12px 12px 4px 12px' : '12px 12px 12px 4px',
                           fontSize: 13, lineHeight: '1.5',
                         }}>
-                          {m.text}
+                          {m.role === 'bot' ? <BotText text={m.text} /> : m.text}
+                        </div>
+                      )}
+                      {m.examples && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, maxWidth: '92%' }}>
+                          {examples.map(question => (
+                            <button key={question} type="button" disabled={loading} onClick={() => ask(question)} style={{
+                              fontSize: 11, padding: '4px 10px', border: '1px solid var(--bd)', borderRadius: 20,
+                              background: 'var(--pu-soft)', color: 'var(--pu)', fontWeight: 600, cursor: 'pointer',
+                            }}>{question}</button>
+                          ))}
                         </div>
                       )}
                       {m.redirect && (
@@ -890,7 +931,7 @@ export function AIBot() {
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(input); } }}
-              placeholder="Type a page or student name…"
+              placeholder={portal === 'parent' ? 'Ask about your child, or type a page…' : 'Ask a question, or type a page or name…'}
               disabled={loading}
               style={{
                 flex: 1, height: 36, borderRadius: 10, border: '1px solid var(--bd)',
@@ -912,7 +953,7 @@ export function AIBot() {
             </button>
             </div>
             <p style={{ fontSize: 10, color: 'var(--ink-3)', margin: '0', padding: '0 4px', textAlign: 'center' }}>
-              Type a student name, phone number, or page name
+              {office ? 'Ask a question, or type a student name, phone number or page name' : 'Answers come from the school’s own records'}
             </p>
             {/* Collapsible quick-actions */}
             <button
@@ -971,7 +1012,7 @@ export function AIBot() {
                   </div>
                 </div>
                 {/* ── Group 3: Search & Tools ── */}
-                <div>
+                {portal !== 'parent' && portal !== 'student' && <div>
                   <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
                     🔍 Search & Tools
                   </div>
@@ -980,7 +1021,7 @@ export function AIBot() {
                     {can('admin_section.admission_query.view') && <button onClick={() => { setInput('find enquiry '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(234,88,12,0.4)', borderRadius: 20, background: '#FEF3C7', cursor: 'pointer', color: '#92400E', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = '#EA580C'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = '#FEF3C7'; (e.currentTarget as HTMLButtonElement).style.color = '#92400E'; }}>📋 Find enquiry…</button>}
                     <button onClick={() => { setInput('add wednesday 10am '); setShowChips(false); setTimeout(() => inputRef.current?.focus(), 50); }} style={{ fontSize: 10.5, padding: '3px 9px', border: '1px solid rgba(59,130,246,0.4)', borderRadius: 20, background: '#DBEAFE', cursor: 'pointer', color: '#1E40AF', fontWeight: 600, transition: 'all 0.12s' }} onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = '#3B82F6'; (e.currentTarget as HTMLButtonElement).style.color = '#fff'; }} onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = '#DBEAFE'; (e.currentTarget as HTMLButtonElement).style.color = '#1E40AF'; }}>📅 Add to planner…</button>
                   </div>
-                </div>
+                </div>}
               </div>
             )}
           </div>

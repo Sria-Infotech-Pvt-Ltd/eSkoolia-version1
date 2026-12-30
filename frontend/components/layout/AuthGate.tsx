@@ -5,12 +5,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { API_BASE_URL } from "@/lib/api";
 import { clearAuthTokens, getAccessToken, getRefreshToken, setAuthTokens } from "@/lib/auth";
 import { refreshAccessToken } from "@/lib/api-auth";
+import { keepSession } from "@/lib/session-keeper";
 import { getModulesForUser } from "@/lib/portal-modules";
 import type { MeData } from "@/hooks/usePermissions";
 
 type AuthGateProps = { children: ReactNode };
 
-const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === 'true';
 
 /** Add new portals here as they are built. */
 const PORTAL_HOMES: Partial<Record<string, string>> = {
@@ -146,6 +146,8 @@ export default function AuthGate({ children }: AuthGateProps) {
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
 
+  useEffect(() => keepSession(), []);
+
   useEffect(() => {
     const ensureAuth = async () => {
       const access = getAccessToken();
@@ -153,25 +155,7 @@ export default function AuthGate({ children }: AuthGateProps) {
 
       if (access) {
         if (pathname !== '/change-password') {
-          // ── Mock mode: read portal_type from localStorage ──────────────
-          if (USE_MOCK && access === 'mock-access-token') {
-            try {
-              const stored = localStorage.getItem('mock_user');
-              if (stored) {
-                const mockUser = JSON.parse(stored) as { role_names?: string[] };
-                const portalType = mockUser.role_names?.[0];
-                const redirect = nonAdminHome(portalType);
-                if (redirect && isAdminRoute(pathname)) {
-                  router.replace(redirect);
-                  return;
-                }
-              }
-            } catch { /* ignore */ }
-            setReady(true);
-            return;
-          }
-
-          // ── Real mode: call /me and apply portal routing ───────────────
+          // ── Call /me and apply portal routing ───────────────
           try {
             let meRes = await fetch(`${API_BASE_URL}/api/v1/auth/me/`, {
               headers: { Authorization: `Bearer ${access}` },

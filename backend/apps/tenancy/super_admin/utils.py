@@ -5,14 +5,12 @@ from uuid import uuid4
 
 from django.utils import timezone
 
+from apps.core.client_ip import client_ip
 from apps.tenancy.audit import log_audit
 
 
 def get_client_ip(request) -> str:
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "")
+    return client_ip(request)
 
 
 def audit_super_admin_action(*, request, action: str, tenant_id: str | None = None, status: str = "success", details: dict | None = None, error_message: str | None = None):

@@ -1,0 +1,35 @@
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.stack { display: grid; gap: 10px; }
+.group { margin: 10px 0 0; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.group:first-child { margin-top: 0; }
+.card { display: grid; gap: 8px; padding: 14px 16px; border-radius: 14px; background: var(--bg-1); border: 1px solid var(--erp-line); min-width: 0; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.head h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink-1); overflow-wrap: anywhere; }
+.muted { margin: 0; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.text { margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.state { flex-shrink: 0; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--warn-soft); color: var(--warn); }
+.yes { background: var(--ok-soft); color: var(--ok); }
+.no { background: var(--danger-soft); color: var(--danger); }
+.quiet { background: var(--erp-frame-bg); color: var(--ink-3); }
+.changes { display: grid; gap: 4px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--erp-frame-bg); font-size: 13px; }
+.changes div { display: grid; grid-template-columns: minmax(90px, 160px) minmax(0, 1fr); gap: 10px; }
+.changes dt { color: var(--ink-3); }
+.changes dd { margin: 0; color: var(--ink-1); font-weight: 600; overflow-wrap: anywhere; }
+.changes s { color: var(--ink-3); font-weight: 400; margin-right: 8px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.field { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); min-width: 0; }
+.field :is(input, select, textarea) { width: 100%; min-height: 38px; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--erp-field); background: var(--bg-1); color: var(--ink-1); font: inherit; font-size: 13px; font-weight: 400; }
+.field :is(input, select, textarea):focus { outline: none; border-color: var(--erp-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--erp-primary) 12%, transparent); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.wide { grid-column: 1 / -1; }
+.kinds { display: flex; gap: 8px; flex-wrap: wrap; }
+.kind { min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--erp-line); background: var(--bg-1); color: var(--ink-2); font-size: 13px; font-weight: 600; cursor: pointer; }
+.kind[aria-pressed="true"] { border-color: var(--erp-primary); background: var(--pu-soft); color: var(--erp-primary); }
+.kind:focus-visible { outline: 2px solid var(--erp-primary); outline-offset: 2px; }
+.said { margin: 0; padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; background: var(--ok-soft); color: var(--ok); }
+.bad { background: var(--danger-soft); color: var(--danger); }
+
+.button { position: relative; display: inline-grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 8px; color: var(--ink-2); }
+.button:hover { background: var(--erp-row-hover); }
+.button:focus-visible { outline: 2px solid var(--erp-primary); }
+.button b { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--danger); color: var(--bg-1); font-size: 10px; line-height: 16px; text-align: center; }

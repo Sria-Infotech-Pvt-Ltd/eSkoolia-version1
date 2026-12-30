@@ -1,7 +1,5 @@
 """One place for every e-mail and bell notification a school sends.
 
-Copy to: backend/apps/communication/school_mail.py
-
     from apps.communication.school_mail import notify_user, mail_address
     notify_user(school, user, "Result published", "...", event="result_published", link_url="/parent/results")
 

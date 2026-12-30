@@ -3,17 +3,12 @@ from django.db import IntegrityError, transaction
 from apps.core.models import Class
 from apps.library.models import LibrarySettings
 
-# D6: the junior fee group is stored as a list of class ids, filled once from
-# these canonical class names (Class.normalize_name output).
-JUNIOR_CLASS_NAMES = frozenset({"Nursery", "LKG", "UKG", "Grade 1", "Grade 2", "Grade 3", "Grade 4"})
+# D6: the junior fee group is stored as a list of class ids, filled once with every class up to the fourth year.
+LAST_JUNIOR_POSITION = Class.position_of("Grade 4")
 
 
 def default_junior_class_ids(school):
-    ids = []
-    for class_id, name in Class.objects.filter(school=school).values_list("id", "name"):
-        if Class.normalize_name(name) in JUNIOR_CLASS_NAMES:
-            ids.append(class_id)
-    return sorted(ids)
+    return sorted(Class.objects.filter(school=school, numeric_order__lte=LAST_JUNIOR_POSITION).values_list("id", flat=True))
 
 
 def get_settings(school):

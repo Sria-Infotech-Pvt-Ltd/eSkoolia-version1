@@ -430,7 +430,7 @@ class ChildAttendanceCalendarView(APIView):
             "late": late,
             "half_day": type_map.get("F", 0),
             "total": total_school_days,
-            "pct": round((present + late) / total_school_days * 100, 1) if total_school_days else None,
+            "pct": attended_percent(present, late, type_map.get("F", 0), type_map.get("A", 0)),
         }
 
         # ── Holidays ───────────────────────────────────────────────────────────
@@ -687,7 +687,7 @@ def class_timetable(student):
     slots = [
         {
             "day_of_week": slot.day,
-            "period_number": slot.period.period if slot.period else slot.class_period_id,
+            "period_number": slot.period.period if slot.period else None,
             "subject": slot.subject.name if slot.subject else "",
             "teacher": (
                 f"{slot.teacher.first_name} {slot.teacher.last_name}".strip()
@@ -866,6 +866,18 @@ class ParentResultsView(APIView):
         })
 
 
+class ParentExamsView(APIView):
+    """GET /api/v1/parent/exams/?child_id=<id>: when and where the child's exams are, and whether the admit card is out."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsParentPortalUser]
+
+    def get(self, request):
+        from apps.exams.admit_cards import exams_of
+
+        return Response(exams_of(_resolve_child(request)))
+
+
 class ParentReportCardView(APIView):
     """
     GET /api/v1/parent/results/report-card/?child_id=<id>
@@ -880,10 +892,9 @@ class ParentReportCardView(APIView):
     permission_classes = [IsParentPortalUser]
 
     def get(self, request):
-        from apps.exams.marks import results_of
+        from apps.exams.report_card import whole_card
 
-        student = _resolve_child(request)
-        return Response({"child_id": student.id, "rows": results_of(student, published_only=True)})
+        return Response(whole_card(_resolve_child(request), published_only=True))
 
 
 # ── Item 7: Messages (Two-Way) ───────────────────────────────────────────────────

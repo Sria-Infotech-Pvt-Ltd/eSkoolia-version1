@@ -7,6 +7,7 @@ import re
 from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 from apps.access_control.models import Role
+from apps.access_control.private_details import STAFF_PRIVATE, PrivateDetailsMixin
 from apps.core.field_rules import MOBILE_ERROR, FieldRulesMixin, is_mobile
 from apps.core.models import AcademicYear, Class as SchoolClass, Section
 from apps.students.models import Student
@@ -234,7 +235,9 @@ class DepartmentSerializer(serializers.ModelSerializer):
         return cleaned.lower()
 
     def validate(self, attrs):
-        # Keep is_active in sync with the status field
+        # Keep is_active in sync with the status field, whichever of the two was sent
+        if "is_active" in attrs and "status" not in attrs:
+            attrs["status"] = "active" if attrs["is_active"] else "inactive"
         status = attrs.get("status", getattr(self.instance, "status", "active") if self.instance else "active")
         if status in ("inactive", "archived"):
             attrs["is_active"] = False
@@ -338,7 +341,7 @@ class DesignationSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class StaffDocumentSerializer(serializers.ModelSerializer):
+class StaffDocumentSerializer(PrivateDetailsMixin, serializers.ModelSerializer):
     """
     Serializer for staff document uploads with proper validation.
     Supports multiple file uploads with type categorization.
@@ -351,6 +354,11 @@ class StaffDocumentSerializer(serializers.ModelSerializer):
     status = serializers.ReadOnlyField(default="uploaded")
     uploaded_at = serializers.DateTimeField(source="created_at", read_only=True)
     file_url = serializers.SerializerMethodField()
+
+    private_code, private_fields = STAFF_PRIVATE, ("file_url", "file_path")
+
+    def _may_see_private(self, instance=None):
+        return super()._may_see_private(getattr(instance, "staff", None))
 
     def get_file_url(self, obj):
         path = obj.file_path or ""
@@ -421,8 +429,24 @@ class StaffDocumentSerializer(serializers.ModelSerializer):
         return value.strip()
 
 
-class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
+# Home address, identity numbers, bank and pay. HR and the principal see these; a colleague does not.
+STAFF_PRIVATE_FIELDS = (
+    "current_address", "current_address_line2", "current_city", "current_state", "current_pin", "current_country",
+    "permanent_address", "permanent_address_line2", "permanent_city", "permanent_state", "permanent_pin", "permanent_country",
+    "city", "state", "pin", "pincode", "postal_code", "personal_email", "religion", "driving_license", "driving_licence",
+    "nin", "aadhaar", "aadhaar_no", "aadhar_card", "pan", "pan_no", "passport_no", "uan", "esi_no", "epf_no", "pt_registration",
+    "bank_account_name", "bank_account_no", "bank_name", "bank_branch", "bank_city", "bank_state", "bank_mobile_no", "ifsc_code",
+    "basic_salary", "hra", "da", "travel_allowance", "medical_allowance", "special_allowance", "allowance", "deduction",
+    "custom_allowances", "custom_earnings", "custom_deductions", "salary_mode", "nominees", "prev_salary", "previous_employment",
+    "disability_status", "disability_pct", "disability_cert_no", "disability_authority", "medical_conditions", "med_cert_no",
+    "med_exam_date", "eye_exam_result", "colour_blindness", "workplace_accommodations",
+)
+
+
+class StaffSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelSerializer):
     mobile_fields = ("phone", "emergency_mobile", "bank_mobile_no")
+    private_code = STAFF_PRIVATE
+    private_fields = STAFF_PRIVATE_FIELDS
 
     staff_photo = serializers.ImageField(
         required=False,
@@ -756,13 +780,49 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
 
         if isinstance(custom, dict):
             for k, v in custom.items():
-                if k not in data:
+                if k not in data and not k.endswith("_input"):
                     data[k] = v
 
-        return data
+        if isinstance(data.get("custom_field"), dict):
+            data["custom_field"] = {k: v for k, v in data["custom_field"].items() if not k.endswith("_input")}
+        return self.hide_private(instance, data)
+
+    def _one_name_each(self, data):
+        """
+        The edit form sends back what it was given next to what was typed: `hra` (as loaded) and `hra_input` (as
+        typed), `current_city` and `city`. What was typed wins, and only one name of each is stored.
+        """
+        for key in [k for k in data if str(k).endswith("_input")]:
+            typed = data.pop(key)
+            if hasattr(data, "setlist"):  # a form with files pops the whole list
+                typed = typed[-1] if typed else ""
+            if key != "basic_salary_input" and key != "blood_group_input" or key[:-6] not in data:
+                data[key[:-6]] = typed
+        for shown, stored in (("current_city", "city"), ("current_state", "state")):
+            if shown in data:
+                value = data.pop(shown)
+                if hasattr(data, "setlist"):
+                    value = value[-1] if value else ""
+                if stored not in data:
+                    data[stored] = value
+
+        # The official address is the record's email; the personal one stands in only when there is no official one.
+        saved = getattr(self.instance, "custom_field", None) or {}
+        if data.get("official_email"):
+            data["email"] = data["official_email"]
+        elif "official_email" in data:
+            if self.instance is not None and not self._may_see_private(self.instance):
+                data.pop("email", None)  # the personal address was not shown to them, so its blank means nothing
+            elif "email" not in data or data["email"] == saved.get("official_email"):
+                data["email"] = data.get("personal_email", saved.get("personal_email")) or ""
+        elif "email" in data and saved.get("official_email"):
+            data["official_email"] = data["email"]
 
     def to_internal_value(self, data):
         mutable_data = data.copy() if hasattr(data, "copy") else dict(data)
+        self._one_name_each(mutable_data)
+        if self.parent is None:
+            self.initial_data = mutable_data  # validate() reads what was sent
 
         if "emergency_phone" in mutable_data and "emergency_mobile" not in mutable_data:
             mutable_data["emergency_mobile"] = mutable_data.get("emergency_phone")
@@ -798,10 +858,13 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
             custom_dict = dict(custom_field)
 
         known_fields = set(self.get_fields().keys())
+        saved_answers = getattr(self.instance, "custom_field", None) or {}
         for key, value in mutable_data.items():
             if key not in known_fields and key != "custom_field":
                 if value is not None and value != "":
                     custom_dict[key] = value
+                elif saved_answers.get(key) not in (None, ""):
+                    custom_dict[key] = ""  # the box was emptied
 
         if custom_dict:
             if hasattr(mutable_data, "setlist"):
@@ -910,6 +973,7 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
         else:
             merged_custom = instance.custom_field if isinstance(instance.custom_field, dict) else {}
 
+        merged_custom = {k: v for k, v in merged_custom.items() if not k.endswith("_input")}
         validated_data["custom_field"] = self._apply_payroll_defaults(merged_custom, instance.school)
         return super().update(instance, validated_data)
 
@@ -1006,6 +1070,13 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
             required_errors["basic_salary"] = "Enter valid salary amount"
         if not contract_type:
             required_errors["contract_type"] = "Select contract type"
+        if self.partial and self.instance is not None:
+            # An older record may lack something else: ask only about what was sent, and only what this person can see.
+            hidden = () if self._may_see_private(self.instance) else self.private_fields
+            required_errors = {
+                name: text for name, text in required_errors.items()
+                if name not in hidden and (name in self.initial_data or name == "bank_branch" and "bank_name" in self.initial_data)
+            }
         if required_errors:
             raise serializers.ValidationError(required_errors)
 
@@ -1079,9 +1150,8 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
             raise serializers.ValidationError({"bank_mobile_no": "Mobile number must contain digits only and must not exceed 12 digits."})
 
         # ========== CONTACT STEP VALIDATION ==========
-        custom_field_data = get_value("custom_field") or {}
-        if not isinstance(custom_field_data, dict):
-            custom_field_data = {}
+        custom_field_data = get_value("custom_field")
+        custom_field_data = dict(custom_field_data) if isinstance(custom_field_data, dict) else {}
 
         # Persist top-level contact and address fields into custom_field storage.
         for key in [
@@ -1100,15 +1170,10 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
             "permanent_country",
         ]:
             if key in attrs:
-                value = attrs.pop(key)
-                if value is not None and value != "":
-                    custom_field_data[key] = value
+                custom_field_data[key] = attrs.pop(key) or ""
 
         if "official_email" in attrs:
-            off_email = self._normalize_text_input(attrs.pop("official_email"))
-            if off_email:
-                attrs["email"] = off_email
-                custom_field_data.setdefault("official_email", off_email)
+            custom_field_data["official_email"] = self._normalize_text_input(attrs.pop("official_email"))
 
         attrs["custom_field"] = custom_field_data
 
@@ -1378,7 +1443,7 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
             salary_value = Decimal(str(basic_salary))
         except (InvalidOperation, TypeError, ValueError):
             raise serializers.ValidationError({"basic_salary": "Basic Salary must contain numbers only."})
-        if salary_value <= 0:
+        if salary_value <= 0 and (self.instance is None or "basic_salary" in attrs):
             raise serializers.ValidationError({"basic_salary": "Basic Salary must be greater than zero."})
         if salary_value > Decimal("99999999.99"):
             raise serializers.ValidationError({"basic_salary": "Basic Salary cannot exceed ₹9,99,99,999."})
@@ -1420,23 +1485,23 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
                 raise serializers.ValidationError({field: f"Please enter a valid {label.lower()} name."})
 
         _validate_payroll_amount(
-            self.initial_data.get("hra", self.initial_data.get("hra_input", "")),
+            self.initial_data.get("hra", ""),
             "hra", "HRA",
         )
         _validate_payroll_amount(
-            self.initial_data.get("da", self.initial_data.get("da_input", "")),
+            self.initial_data.get("da", ""),
             "da", "DA",
         )
         _validate_payroll_amount(
-            self.initial_data.get("travel_allowance", self.initial_data.get("travel_allowance_input", "")),
+            self.initial_data.get("travel_allowance", ""),
             "travel_allowance", "Travel Allowance",
         )
         _validate_payroll_amount(
-            self.initial_data.get("medical_allowance", self.initial_data.get("medical_allowance_input", "")),
+            self.initial_data.get("medical_allowance", ""),
             "medical_allowance", "Medical Allowance",
         )
         _validate_payroll_amount(
-            self.initial_data.get("special_allowance", self.initial_data.get("special_allowance_input", "")),
+            self.initial_data.get("special_allowance", ""),
             "special_allowance", "Special Allowance",
         )
 
@@ -1448,49 +1513,17 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
                 return Decimal("0")
 
         _basic_val = _to_decimal(basic_salary)
-        if _basic_val > 0:
-            _hra_raw = self.initial_data.get("hra", self.initial_data.get("hra_input", "")) or ""
-            _hra_val = _to_decimal(_hra_raw) if str(_hra_raw).strip() else Decimal("0")
-            _hra_limit = (_basic_val * Decimal("0.50")).quantize(Decimal("1"), rounding="ROUND_HALF_UP")
-            if _hra_val > _hra_limit:
-                raise serializers.ValidationError({
-                    "hra": f"HRA cannot exceed 50% of Basic Salary (max ₹{_hra_limit:,})."
-                })
-
-            _da_raw = self.initial_data.get("da", self.initial_data.get("da_input", "")) or ""
-            _da_val = _to_decimal(_da_raw) if str(_da_raw).strip() else Decimal("0")
-            _da_limit = (_basic_val * Decimal("0.50")).quantize(Decimal("1"), rounding="ROUND_HALF_UP")
-            if _da_val > _da_limit:
-                raise serializers.ValidationError({
-                    "da": f"DA cannot exceed 50% of Basic Salary (max ₹{_da_limit:,})."
-                })
-
-            _ta_raw = (self.initial_data.get("travel_allowance") or
-                       self.initial_data.get("travel_allowance_input") or "")
-            _ta_val = _to_decimal(_ta_raw) if str(_ta_raw).strip() else Decimal("0")
-            _ta_limit = (_basic_val * Decimal("0.25")).quantize(Decimal("1"), rounding="ROUND_HALF_UP")
-            if _ta_val > _ta_limit:
-                raise serializers.ValidationError({
-                    "travel_allowance": f"Travel Allowance cannot exceed 25% of Basic Salary (max ₹{_ta_limit:,})."
-                })
-
-            _med_raw = (self.initial_data.get("medical_allowance") or
-                        self.initial_data.get("medical_allowance_input") or "")
-            _med_val = _to_decimal(_med_raw) if str(_med_raw).strip() else Decimal("0")
-            _med_limit = (_basic_val * Decimal("0.20")).quantize(Decimal("1"), rounding="ROUND_HALF_UP")
-            if _med_val > _med_limit:
-                raise serializers.ValidationError({
-                    "medical_allowance": f"Medical Allowance cannot exceed 20% of Basic Salary (max ₹{_med_limit:,})."
-                })
-
-            _sp_raw = (self.initial_data.get("special_allowance") or
-                       self.initial_data.get("special_allowance_input") or "")
-            _sp_val = _to_decimal(_sp_raw) if str(_sp_raw).strip() else Decimal("0")
-            _sp_limit = _basic_val  # 100%
-            if _sp_val > _sp_limit:
-                raise serializers.ValidationError({
-                    "special_allowance": f"Special Allowance cannot exceed 100% of Basic Salary (max ₹{_sp_limit:,})."
-                })
+        _allowances = {}
+        for _part, _label, _percent in (
+            ("hra", "HRA", 50), ("da", "DA", 50), ("travel_allowance", "Travel Allowance", 25),
+            ("medical_allowance", "Medical Allowance", 20), ("special_allowance", "Special Allowance", 100),
+        ):
+            _raw = str(self.initial_data.get(_part) or "").strip()
+            _val = _to_decimal(_raw) if _raw else Decimal("0")
+            _limit = (_basic_val * _percent / 100).quantize(Decimal("1"), rounding="ROUND_HALF_UP")
+            if _basic_val > 0 and _val > _limit:
+                raise serializers.ValidationError({_part: f"{_label} cannot exceed {_percent}% of Basic Salary (max ₹{_limit:,})."})
+            _allowances[_part] = str(_val) if _raw else ""
 
         # Custom allowance rows: expected as JSON array [{"label": "...", "amount": "..."}, ...].
         # The onboarding wizard sends these as "custom_earnings" — "custom_allowances" is
@@ -1545,13 +1578,16 @@ class StaffSerializer(FieldRulesMixin, serializers.ModelSerializer):
         # Payroll step showed blank when re-opened even though the wizard's own CTC
         # preview clearly used them. Store them alongside the other extensible
         # payroll data already kept in custom_field (ifsc_code, allowance, etc.).
-        _cf_mut["hra"] = str(_hra_val) if str(_hra_raw).strip() else ""
-        _cf_mut["da"] = str(_da_val) if str(_da_raw).strip() else ""
-        _cf_mut["travel_allowance"] = str(_ta_val) if str(_ta_raw).strip() else ""
-        _cf_mut["medical_allowance"] = str(_med_val) if str(_med_raw).strip() else ""
-        _cf_mut["special_allowance"] = str(_sp_val) if str(_sp_raw).strip() else ""
-        _cf_mut["custom_earnings"] = _custom_allowances_raw if isinstance(_custom_allowances_raw, list) else []
-        _cf_mut["custom_deductions"] = _custom_deductions_raw if isinstance(_custom_deductions_raw, list) else []
+        # A save that did not send a part leaves it as it is.
+        for _part, _amount in _allowances.items():
+            if self.instance is None or _part in self.initial_data:
+                _cf_mut[_part] = _amount
+        for _part, _names, _rows in (
+            ("custom_earnings", ("custom_allowances", "custom_earnings"), _custom_allowances_raw),
+            ("custom_deductions", ("custom_deductions",), _custom_deductions_raw),
+        ):
+            if self.instance is None or any(_name in self.initial_data for _name in _names):
+                _cf_mut[_part] = _rows if isinstance(_rows, list) else []
         attrs["custom_field"] = _cf_mut
 
         if epf_no and not re.fullmatch(r"[A-Za-z0-9\-/]{4,30}", epf_no):

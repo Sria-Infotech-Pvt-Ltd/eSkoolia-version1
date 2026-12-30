@@ -1,61 +1,64 @@
 "use client";
 
+import { useEffect } from "react";
+import Link from "next/link";
+import { Check } from "lucide-react";
 import { useExamFocus } from "@/contexts/ExamFocusContext";
+import { useExamCommandCenterSummary } from "@/hooks/useExamsApi";
 import { examTheme as T } from "@/lib/examTheme";
+import type { ExamStep } from "@/types/exams";
+import s from "./exam-bar.module.css";
 
 export interface ExamFocusOption {
   id: number;
   title: string;
 }
 
-const selectSx: React.CSSProperties = {
-  height: 34, borderRadius: 8, border: `1px solid ${T.borderStrong}`,
-  padding: "0 10px", fontSize: 13, fontWeight: 600, color: T.ink1, background: "#fff", outline: "none",
-};
-
 /**
- * The exam picked here is shared module-wide (see contexts/ExamFocusContext.tsx) —
- * every page renders this same bar bound to the same context instead of keeping
- * its own local "which exam" state, so switching pages no longer resets the choice.
- * Each page still fetches and owns its own `options` list (already does, via its
- * existing criteria hook) — this component only binds the *selected value*.
+ * The same bar on top of every exam page: which exam (shared through ExamFocusContext, so it stays chosen from page
+ * to page) and the exam's steps, so one always sees where one is, what is done, and gets to the next step in a click.
  */
-export function ExamContextBar({
-  icon: Icon,
-  options,
-  status,
-  note,
-}: {
-  icon?: React.ElementType;
+export function ExamContextBar({ options, status, mayLeave, current, fresh }: {
   options: ExamFocusOption[];
   status?: React.ReactNode;
-  note?: string;
+  /** Asked before another exam is opened; false keeps the present one. */
+  mayLeave?: () => boolean;
+  /** The step this page is about. Left out: the bar shows no steps. */
+  current?: ExamStep["key"];
+  /** Changes when something was saved here, so the steps are read again. */
+  fresh?: unknown;
 }) {
   const { examTypeId, setExamTypeId, hydrated } = useExamFocus();
+  const { data, error } = useExamCommandCenterSummary(examTypeId, Boolean(current && hydrated), fresh);
+
+  // With no exam chosen, or one that is gone, every page opens the one the server points at (running, unfinished or next).
+  const known = options.some((one) => one.id === examTypeId);
+  const start = data?.exam?.id ?? (error ? options[0]?.id : undefined);
+  useEffect(() => {
+    if (hydrated && options.length && !known && start && start !== examTypeId) setExamTypeId(start);
+  }, [hydrated, options.length, known, start, examTypeId, setExamTypeId]);
 
   return (
-    <div style={{
-      display: "flex", alignItems: "center", gap: 12, background: "#fff", border: `1px solid ${T.border}`,
-      borderRadius: 12, padding: "12px 16px", marginBottom: 16, flexWrap: "wrap",
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        {Icon && <Icon size={14} color={T.purple} />}
-        <span style={{ fontSize: 10.5, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap" }}>
-          Exam in focus
-        </span>
-      </div>
-      <select
-        value={hydrated ? examTypeId ?? "" : ""}
-        onChange={(e) => setExamTypeId(e.target.value ? Number(e.target.value) : null)}
-        style={selectSx}
-      >
-        <option value="">Select exam</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>{o.title}</option>
-        ))}
-      </select>
-      {status && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{status}</div>}
-      {note && <span style={{ fontSize: 11.5, color: T.purple, flex: 1, minWidth: 160 }}>{note}</span>}
+    <div className={s.bar}>
+      <label className={s.exam}>
+        <span>Exam</span>
+        <select value={hydrated ? examTypeId ?? "" : ""} aria-label="Exam in focus" onChange={(e) => (!mayLeave || mayLeave()) && setExamTypeId(e.target.value ? Number(e.target.value) : null)}>
+          <option value="">Select exam</option>
+          {options.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+        </select>
+      </label>
+      {status}
+      {current && data && data.exam?.id === examTypeId && (
+        <nav className={s.steps} aria-label="Steps of this exam">
+          {data.steps.map((step, index) => (
+            <Link key={step.key} href={step.link} title={step.text} aria-current={step.key === current ? "step" : undefined}
+              className={`${s.step} ${step.state === "done" ? s.done : step.state === "later" ? s.later : ""}`}
+              onClick={(e) => { if (mayLeave && step.key !== current && !mayLeave()) e.preventDefault(); }}>
+              <i aria-hidden>{step.state === "done" ? <Check size={11} strokeWidth={3} /> : index + 1}</i>{step.title}
+            </Link>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }

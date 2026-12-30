@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
 export type StatusFilter = 'all' | 'pending' | 'promote' | 'not_promoted';
-export type ClassOption = { key: string; classLabel: string };
+export type ClassOption = { key: string; classLabel: string; order: number };
 export type SectionOption = { key: string; label: string };
 
 interface Props {

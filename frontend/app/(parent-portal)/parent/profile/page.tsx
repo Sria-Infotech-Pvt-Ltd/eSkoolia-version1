@@ -60,7 +60,7 @@ function Section({
         </span>
         <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 650, color: "var(--ink-1)" }}>{title}</h3>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "16px 20px" }}>{children}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))", overflowWrap: "anywhere", gap: "16px 20px" }}>{children}</div>
     </div>
   );
 }

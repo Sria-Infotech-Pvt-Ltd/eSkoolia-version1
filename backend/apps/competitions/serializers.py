@@ -85,6 +85,7 @@ class AIReviewItemSerializer(serializers.Serializer):
     points = serializers.IntegerField(required=False, default=0)
     personal_contribution = serializers.CharField(required=False, allow_blank=True)
     performance_notes = serializers.CharField(required=False, allow_blank=True)
+    turn = serializers.IntegerField(required=False, default=0, min_value=0, max_value=1000)  # 1, 2, … for another wording
 
 
 class AIReviewBatchSerializer(serializers.Serializer):

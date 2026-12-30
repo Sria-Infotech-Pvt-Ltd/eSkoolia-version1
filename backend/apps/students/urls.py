@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from .admission_form import EmailAdmissionForm
 from .leaving import LeavingFinishMany, LeavingList, StudentComeBack, StudentLeavingFinish, StudentLeavingView
+from .sick_bay import SickBayDetail, SickBayList, SickBayStudentSearch
 from .views import (
     GuardianViewSet,
     PromotionAuditLogViewSet,
@@ -35,6 +36,9 @@ router.register("record-audits", StudentRecordAuditViewSet, basename="student-re
 urlpatterns = [
     path("admission-form/email/", EmailAdmissionForm.as_view()),
     path("leaving/", LeavingList.as_view()),
+    path("sick-bay/", SickBayList.as_view()),
+    path("sick-bay/students/", SickBayStudentSearch.as_view()),
+    path("sick-bay/<int:pk>/", SickBayDetail.as_view()),
     path("leaving/finish/", LeavingFinishMany.as_view()),
     path("students/<int:pk>/leaving/", StudentLeavingView.as_view()),
     path("students/<int:pk>/leaving/finish/", StudentLeavingFinish.as_view()),

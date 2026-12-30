@@ -25,7 +25,7 @@ const TEMPLATE_GROUPS: TemplateGroup[] = [
         label: "Warm Welcome",
         body: (inq) => {
           const first = inq.full_name.split(" ")[0] || "there";
-          const grade = inq.class_name_resolved ? `Grade ${inq.class_name_resolved}` : "your chosen grade";
+          const grade = inq.class_name_resolved ? inq.class_name_resolved : "your chosen grade";
           return `Hello ${first}! 👋\n\nThank you for your interest in admission for ${grade}.\n\nWe'd love to show you around our campus. Would you be available for a visit this week?\n\nPlease reply with a convenient time!\n\nWarm regards,\nAdmissions Team`;
         },
       },
@@ -38,7 +38,7 @@ const TEMPLATE_GROUPS: TemplateGroup[] = [
         label: "Gentle Reminder",
         body: (inq) => {
           const first = inq.full_name.split(" ")[0] || "there";
-          const grade = inq.class_name_resolved ? `Grade ${inq.class_name_resolved}` : "the grade";
+          const grade = inq.class_name_resolved ? inq.class_name_resolved : "the grade";
           return `Hi ${first}! 😊\n\nJust following up on your admission inquiry for ${grade}.\n\nWe still have seats available for the upcoming academic year — but they're filling up fast!\n\n🗓️ Book your campus visit today. Reply with a convenient time.\n\nBest wishes,\nAdmissions Team`;
         },
       },
@@ -77,7 +77,7 @@ const TEMPLATE_GROUPS: TemplateGroup[] = [
         label: "Seat Offer",
         body: (inq) => {
           const first = inq.full_name.split(" ")[0] || "there";
-          const grade = inq.class_name_resolved ? `Grade ${inq.class_name_resolved}` : "your chosen grade";
+          const grade = inq.class_name_resolved ? inq.class_name_resolved : "your chosen grade";
           return `Dear ${first},\n\n🎉 We are pleased to offer your child a seat in ${grade}!\n\nPlease visit us at your earliest convenience to complete the enrollment formalities.\n\nAdmissions Team`;
         },
       },
@@ -141,7 +141,7 @@ const TEMPLATE_GROUPS: TemplateGroup[] = [
         label: "30-Second Pitch",
         body: (inq) => {
           const first = inq.full_name.split(" ")[0] || "there";
-          const grade = inq.class_name_resolved ? `Grade ${inq.class_name_resolved}` : "your child's grade";
+          const grade = inq.class_name_resolved ? inq.class_name_resolved : "your child's grade";
           return `Hi ${first} ⚡\n\nQuick update — seats for ${grade} are filling fast.\n\n✅ Top faculty\n✅ Strong results\n✅ Safe campus\n\nCan we do a 20-min campus visit this Saturday? I'll keep it brief.\n\nReply YES and I'll block a slot for you.\n\nAdmissions Team`;
         },
       },

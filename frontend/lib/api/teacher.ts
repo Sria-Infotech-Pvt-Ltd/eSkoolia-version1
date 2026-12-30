@@ -11,6 +11,8 @@
  */
 
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from '@/lib/api-auth';
+import type { ExamSectionSheet, ExamSheetRow } from '@/types/exams';
+import type { ChildReportCard } from '@/lib/api/parent';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -47,6 +49,7 @@ export interface PendingItems {
 
 export interface TodayPeriod {
   period: number;
+  period_label: string;
   subject: string;
   class_name: string;
   section_name: string;
@@ -283,7 +286,7 @@ export interface StudentCommunicationRecord {
 export interface StudentProfile {
   sections_available: ProfileTab[];
   overview: StudentOverview;
-  academic: { marks: ExamMarkRow[] } | null;
+  academic: { marks: ExamMarkRow[]; report_card: boolean } | null;
   attendance: { records: AttendanceRecord[]; summary: AttendanceSummary } | null;
   behaviour: { records: BehaviourRecord[]; total_points: number } | null;
   homework: StudentHomeworkRecord[];
@@ -680,6 +683,11 @@ export function fetchStudentResults(studentPk: number): Promise<StudentResultsDa
   return teacherGet<StudentResultsData>(`/students/${studentPk}/results/`);
 }
 
+/** The child's published report card, if the school opened it to this teacher. */
+export function fetchStudentReportCard(studentPk: number): Promise<ChildReportCard> {
+  return teacherGet<ChildReportCard>(`/students/${studentPk}/report-card/`);
+}
+
 // ── Sprint 8 — Exam Marks Entry ───────────────────────────────────────────────
 
 /** One exam the teacher can enter marks for */
@@ -762,6 +770,17 @@ export function saveExamMarks(payload: {
   }>;
 }): Promise<{ success: boolean; saved: number; not_entered: number; partly_entered: number }> {
   return teacherPost('/exam-marks/save/', payload);
+}
+
+/** POST /api/v1/teacher/exam-marks/remarks/ — ready remarks for the sheet on the screen; nothing is saved */
+export function fetchSmartRemarks(payload: {
+  exam_id: number;
+  class_id: number;
+  section_id?: number | null;
+  subject_id: number;
+  students: { student: number; marks: Record<string, string>; absent: boolean }[];
+}): Promise<{ remarks: Record<string, string[]> }> {
+  return teacherPost('/exam-marks/remarks/', payload);
 }
 
 /** POST /api/v1/teacher/exam-marks/lock/ — lock (final submit) */
@@ -1040,3 +1059,30 @@ export function fetchGrievances(): Promise<{ people: GrievancePerson[]; results:
 export function sendGrievance(payload: { student_id: number; assigned_to: number; description: string }): Promise<Grievance> {
   return teacherPost<Grievance>('/grievances/', payload);
 }
+
+// ── Exams: timetable, roll call, the class teacher's class ───────────────────
+
+export interface TeacherExamSlot {
+  id: number; exam_id: number; exam: string; date: string; start_time: string; end_time: string; class_name: string; section_name: string;
+  subject: string; room: string; invigilator: string; my_duty: boolean; my_subject: boolean; can_call: boolean;
+}
+export interface ExamRollCall {
+  id: number; exam: string; subject: string; date: string; room: string; class_name: string; handed_in: boolean;
+  students: { id: number; name: string; roll_no: string; called: "P" | "A" | "" }[];
+}
+export interface ExamClassChoices { exams: { id: number; title: string }[]; classes: { class_id: number; section_id: number; name: string }[] }
+export interface ExamClassSheet extends Omit<ExamSectionSheet, "rows"> {
+  rows: (ExamSheetRow & { overall: string; improvement: string; suggested_overall?: string; suggested_improvement?: string })[];
+  asks: { overall: boolean; improvement: boolean };
+}
+interface ExamClassScope { exam_id: number; class_id: number; section_id: number }
+
+export const fetchExamTimetable = () => teacherGet<{ today: string; rows: TeacherExamSlot[] }>('/exam-timetable/');
+export const fetchExamRollCall = (slot: number) => teacherGet<ExamRollCall>(`/exam-roll-call/${slot}/`);
+export const saveExamRollCall = (slot: number, called: Record<string, "P" | "A">) =>
+  teacherPost<{ saved: number; present: number }>(`/exam-roll-call/${slot}/`, { called });
+export const fetchExamClassChoices = () => teacherGet<ExamClassChoices>('/exam-class/');
+export const fetchExamClass = (scope: ExamClassScope, suggest = false) =>
+  teacherGet<ExamClassSheet>(`/exam-class/?exam_id=${scope.exam_id}&class_id=${scope.class_id}&section_id=${scope.section_id}${suggest ? '&suggest=1' : ''}`);
+export const saveExamComments = (body: ExamClassScope & { comments: { student: number; overall: string; improvement: string }[] }) =>
+  teacherPost<{ saved: number }>('/exam-class/', body);

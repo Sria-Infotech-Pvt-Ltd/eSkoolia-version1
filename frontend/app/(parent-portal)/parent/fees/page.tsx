@@ -95,11 +95,11 @@ export default function FeesPage() {
 
       {/* Summary bar */}
       {(loading || ctxLoading) ? (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14, marginBottom: 24 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 14, marginBottom: 24 }}>
           {[1,2,3].map(i => <Skeleton key={i} h={80} />)}
         </div>
       ) : summary && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14, marginBottom: 24 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 14, marginBottom: 24 }}>
           {[
             { label: "Total Billed", value: summary.total_billed, color: "var(--ink-1)", bg: "var(--bg-2)", icon: CreditCard },
             { label: "Total Paid",   value: summary.total_paid,   color: "var(--ok)",  bg: "rgba(34,197,94,0.08)", icon: CheckCircle2 },
@@ -126,7 +126,7 @@ export default function FeesPage() {
           {data.groups.map((group) => {
             const groupDue = group.items.reduce((s, i) => s + i.due_amount, 0);
             return (
-              <div key={group.group_name} style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden" }}>
+              <div key={group.group_name} style={{ border: "1px solid var(--bd)", borderRadius: 14, overflowX: "auto" }}>
                 <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--bd)", background: "var(--bg-2)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink-1)" }}>{group.group_name}</span>
                   {groupDue > 0 && (

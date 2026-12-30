@@ -123,7 +123,7 @@ class SetupGuide:
                 step("timetable", "Timetable", "Parents and teachers see it in their own pages.", "/academics/timetable", "academics.class_routine.view",
                      *covered(no_timetable, "a timetable")),
                 step("holidays", "Holidays", "Attendance and leave skip these days.", "/settings/holidays", "settings.holidays.view",
-                     self._count(Holiday, "holiday")),
+                     self._count(Holiday, "holiday", is_day_off=True)),
                 step("leave", "Leave types", "Staff can ask for leave once the types and days are set.", "/settings/leave-policy", "settings.leave_policy.view",
                      self._count(LeaveType, "leave type")),
                 step("transport", "Bus routes", "Only if the school runs buses.", "/transport/routes", "transport.route.view",
@@ -133,8 +133,8 @@ class SetupGuide:
             ]},
         ]
 
-    def _count(self, model, one):
-        number = model.objects.filter(school_id=self.school).count()
+    def _count(self, model, one, **only):
+        number = model.objects.filter(school_id=self.school, **only).count()
         return _many(number, one) if number else ""
 
     # -- records to correct ------------------------------------------------------------------------

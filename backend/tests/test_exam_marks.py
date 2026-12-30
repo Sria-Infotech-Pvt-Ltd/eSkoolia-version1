@@ -5,11 +5,12 @@ import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
-from apps.academics.models import ClassSubjectAssignment
+from apps.academics.models import ClassSubjectAssignment, ClassTeacherAssignment
 from apps.access_control.models import Role, UserRole
 from apps.core.models import AcademicYear, Class, Section, Subject
 from apps.exams.models import (
-    Exam, ExamAttendance, ExamAttendanceChild, ExamGradeScale, ExamMarkRegister, ExamResultPublish, ExamSetup, ExamType,
+    Exam, ExamAttendance, ExamAttendanceChild, ExamGradeScale, ExamMarkRegister, ExamResultModerationFlag, ExamResultPublish,
+    ExamSetup, ExamType, ReportCardSetting,
 )
 from apps.hr.models import Staff
 from apps.students.models import Guardian, Student
@@ -187,3 +188,89 @@ def test_students_are_listed_in_the_order_of_their_roll_numbers(world):
         Student.objects.filter(pk=child.pk).update(roll_no=roll)
     for answer in (world.search(), world.teach("students")):
         assert [row["first_name"] for row in answer.data["students"]] == ["Ravi", "Asha", "Noor"]
+
+
+def test_report_card_follows_the_setup(school):
+    w = World(school)
+    assert w.office({w.asha: (30, 10)}).status_code in (200, 201)
+    ExamMarkRegister.objects.filter(student=w.asha).update(teacher_remarks="Practise reading")
+    card = lambda: signed_in(w.parent).get(f"{PARENT}report-card/", {"child_id": w.asha.pk}).data
+    assert card()["rows"] == [] and card()["cards"] == {}  # nothing before it is published
+    ExamResultPublish.objects.create(school=school, exam_term=w.term, school_class=w.grade, section=w.a, academic_year=w.year, is_published=True)
+    first = card()
+    extras = first["cards"]["Unit Test"]
+    assert first["rows"][0]["remarks"] == "Practise reading"
+    assert "40.0% overall" in extras["notes"] and extras["improvement"] == ["Telugu: 40%"] and extras["activities"] == []
+
+    setting = ReportCardSetting.objects.create(
+        school=school, academic_year=w.year, include_comments=False, include_overall_notes=False, include_improvement=False,
+        include_co_scholastic=False, include_attendance=False, visible_to_class_teacher=False, visible_to_subject_teacher=False)
+    second = card()
+    extras = second["cards"]["Unit Test"]
+    assert second["rows"][0]["remarks"] == "" and extras["notes"] is None and extras["improvement"] is None and extras["activities"] is None
+
+    mine = lambda: signed_in(w.teacher).get(f"/api/v1/teacher/students/{w.asha.pk}/report-card/")
+    assert mine().status_code == 403
+    setting.visible_to_subject_teacher = True
+    setting.save()
+    assert mine().status_code == 200 and mine().data["rows"]
+    assert signed_in(w.teacher).get(f"/api/v1/teacher/students/{w.ben.pk}/report-card/").status_code == 403  # not a class they teach
+
+
+PUBLISH = "/api/v1/exams/exam-result-publish/"
+
+
+def test_an_odd_mark_waits_for_a_decision_and_a_given_back_one_for_the_teacher(world):
+    world.office({world.asha: ("70", "20"), world.ravi: ("70", "20")})
+    world.term = ExamType.objects.create(school=world.school, title="Half Yearly", academic_year=world.year)
+    world.theory, world.oral = (world.setup(world.a, title, mark) for title, mark in (("Theory", 80), ("Oral", 20)))
+    head, where = signed_in(world.admin), {"exam_id": world.term.pk, "class_id": world.grade.pk, "section_id": world.a.pk}
+    seen = lambda: head.post(f"{PUBLISH}search/", {"exam": world.term.pk, "class_id": world.grade.pk, "section": world.a.pk}, format="json").data
+    world.office({world.asha: ("20", "10"), world.ravi: ("65", "20"), world.noor: ("0", "0")})
+    flags = {flag.student_id: flag for flag in ExamResultModerationFlag.objects.all()}
+    assert set(flags) == {world.asha.pk, world.noor.pk} and "30% now, 90% in Unit Test" in flags[world.asha.pk].detail
+    assert seen()["pending_moderation_count"] == 2
+    assert "2 flagged" in head.post(f"{PUBLISH}store/", where, format="json").data["message"]
+
+    decide = lambda child, what: head.post(f"/api/v1/exams/result-publish-moderation-flags/{flags[child.pk].pk}/{what}/")
+    assert decide(world.noor, "approve").status_code == 200
+    assert decide(world.asha, "reject").status_code == 200
+    assert (seen()["pending_moderation_count"], seen()["given_back"]) == (0, ["Asha Rao (Telugu)"])
+    assert "Asha Rao" in head.post(f"{PUBLISH}store/", where, format="json").data["message"]
+
+    world.office({world.asha: ("68", "20"), world.noor: ("0", "0")})  # corrected; the approved zero is not asked about again
+    assert (seen()["pending_moderation_count"], seen()["given_back"]) == (0, [])
+
+
+def test_flags_follow_the_schools_choice(world):
+    setting = ReportCardSetting.objects.create(school=world.school, academic_year=world.year, moderation_workflow="custom")
+    world.office({world.asha: ("0", "0")})
+    look = lambda: signed_in(world.admin).post(f"{PUBLISH}search/", {"exam": world.term.pk, "class_id": world.grade.pk, "section": None}, format="json").data["pending_moderation_count"]
+    assert look() == 0
+    ReportCardSetting.objects.filter(pk=setting.pk).update(moderation_workflow="bulk")
+    assert look() == 1
+    world.office({world.asha: ("40", "10")})
+    assert look() == 0
+
+
+def test_a_teacher_opens_the_students_they_teach(world):
+    """No permission has to be ticked: teaching the class is enough, and only for what that teacher teaches."""
+    maths = Subject.objects.create(school=world.school, name="Maths", code="MAT")
+    ExamSetup.objects.create(school=world.school, exam_term=world.term, school_class=world.grade, section=world.a, subject=maths, exam_title="Theory", exam_mark=50)
+    world.office({world.asha: ("70", "20")})
+    ExamMarkRegister.objects.create(school=world.school, academic_year=world.year, exam_term=world.term, school_class=world.grade, section=world.a,
+                                    subject=maths, student=world.asha, total_marks=25)
+    teacher = signed_in(world.teacher)
+    page = lambda child: teacher.get(f"/api/v1/teacher/students/{child.pk}/")
+    row = lambda: next(s for s in teacher.get("/api/v1/teacher/students/", {"class_id": world.grade.pk, "section_id": world.a.pk}).json() if s["id"] == world.asha.pk)
+
+    seen = page(world.asha).json()
+    assert seen["sections_available"] == ["overview", "academic", "attendance", "homework", "communication", "notes"]
+    assert [m["subject"] for m in seen["academic"]["marks"]] == ["Telugu"] and row()["avg_score"] == 90.0
+    assert "address" not in str(seen).lower()
+    assert page(world.ben).status_code == 403  # section B is not theirs
+    assert teacher.get(f"/api/v1/teacher/students/{world.asha.pk}/credentials/").status_code == 403
+    assert teacher.post(f"/api/v1/teacher/students/{world.asha.pk}/reset-password/", {"target": "parent"}, format="json").status_code == 403
+
+    ClassTeacherAssignment.objects.create(school=world.school, academic_year=world.year, school_class=world.grade, section=world.a, teacher=world.teacher)
+    assert {m["subject"] for m in page(world.asha).json()["academic"]["marks"]} == {"Maths", "Telugu"} and row()["avg_score"] == 70.0

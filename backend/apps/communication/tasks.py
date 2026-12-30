@@ -39,3 +39,11 @@ def send_due_broadcasts() -> None:
     due = BroadcastMessage.objects.filter(status=BroadcastMessage.STATUS_SCHEDULED, scheduled_at__lte=timezone.now())
     for broadcast_id in due.values_list("pk", flat=True):
         dispatch_broadcast_task(broadcast_id)
+
+
+@shared_task(name="communication.remind_about_events")
+def remind_about_events_task() -> int:
+    """Calendar entries whose reminder day has come."""
+    from .broadcast import remind_about_events
+
+    return remind_about_events()

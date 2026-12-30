@@ -108,6 +108,16 @@ def test_what_the_teacher_marked_is_kept(world):
     assert register(world) == [(world["today"], "P")]
 
 
+def test_the_teacher_is_warned_when_the_register_says_present(world):
+    def seen():
+        return signed_in(world["teacher"]).get("/api/v1/teacher/absences/").data["results"][0]["marked_present"]
+
+    report(world, days=2)
+    assert seen() is False
+    StudentAttendance.objects.update(attendance_type="P")
+    assert seen() is True
+
+
 def test_teacher_sees_it_in_the_list_and_in_the_register(world):
     report(world)
     client = signed_in(world["teacher"])

@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { CALENDAR_API, type CalendarEntry } from "@/lib/api/calendar";
+import { EventEditor } from "@/components/calendar/EventEditor";
 import type { AcademicYear, Toast } from "../types";
 
 interface Props {
@@ -10,31 +12,11 @@ interface Props {
   showToast: (msg: string, tone?: Toast["tone"]) => void;
 }
 
-interface Holiday {
-  id: number;
-  academic_year: number | null;
-  name: string;
-  date: string;
-  end_date: string | null;
-  holiday_type: string;
-  type_label?: string;
-  description: string;
-  active_status: boolean;
-  duration_days?: number;
-}
+type Holiday = CalendarEntry & { type_label?: string; duration_days?: number };
 
 interface HolidayList { results?: Holiday[]; }
-interface HolidayResponse { success?: boolean; message?: string; data?: Holiday; }
 
-const API = "/api/v1/core/holidays/";
-
-const TYPE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "public",    label: "Public Holiday" },
-  { value: "national",  label: "National" },
-  { value: "religious", label: "Religious / Festival" },
-  { value: "school",    label: "School Event" },
-  { value: "other",     label: "Other" },
-];
+const API = CALENDAR_API;
 
 const TYPE_BADGE: Record<string, { bg: string; fg: string; label: string }> = {
   national:  { bg: "#DCFCE7", fg: "#15803D", label: "National" },
@@ -99,14 +81,6 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
 
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Holiday | null>(null);
-  const [fName, setFName] = useState("");
-  const [fDate, setFDate] = useState("");
-  const [fEnd, setFEnd] = useState("");
-  const [fType, setFType] = useState("public");
-  const [fDesc, setFDesc] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
   const [showCopy, setShowCopy] = useState(false);
   const [copySourceId, setCopySourceId] = useState<number | null>(null);
   const [copyShift, setCopyShift] = useState(true);
@@ -145,68 +119,22 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
 
   function openAdd() {
     setEditing(null);
-    setFName(""); setFDate(""); setFEnd(""); setFType("public"); setFDesc("");
-    setFormError(null);
     setShowForm(true);
   }
   function openEdit(h: Holiday) {
     setEditing(h);
-    setFName(h.name); setFDate(h.date); setFEnd(h.end_date ?? "");
-    setFType(h.holiday_type); setFDesc(h.description ?? "");
-    setFormError(null);
     setShowForm(true);
   }
   function closeForm() {
-    if (saving) return;
-    setShowForm(false); setEditing(null); setFormError(null);
-  }
-
-  async function submit(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!fName.trim()) { setFormError("Holiday name is required."); return; }
-    if (!fDate) { setFormError("Date is required."); return; }
-    if (fEnd && fEnd < fDate) { setFormError("End date cannot be before start date."); return; }
-
-    const payload: Record<string, unknown> = {
-      name: fName.trim(),
-      date: fDate,
-      end_date: fEnd || null,
-      holiday_type: fType,
-      description: fDesc.trim(),
-    };
-    if (yearId) payload.academic_year = yearId;
-
-    setSaving(true); setFormError(null);
-    try {
-      if (editing) {
-        const resp = await apiRequestWithRefresh<HolidayResponse>(`${API}${editing.id}/`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        showToast(resp?.message ?? "Holiday updated.", "success");
-      } else {
-        const resp = await apiRequestWithRefresh<HolidayResponse>(API, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        showToast(resp?.message ?? "Holiday added.", "success");
-      }
-      setShowForm(false); setEditing(null);
-      void fetchItems();
-    } catch (err) {
-      setFormError(readError(err));
-    } finally {
-      setSaving(false);
-    }
+    setShowForm(false);
+    setEditing(null);
   }
 
   async function remove(h: Holiday) {
-    if (!confirm(`Delete holiday "${h.name}" on ${fmtDate(h.date)}?`)) return;
+    if (!confirm(`Delete "${h.name}" on ${fmtDate(h.date)}?`)) return;
     try {
       await apiRequestWithRefresh(`${API}${h.id}/`, { method: "DELETE" });
-      showToast("Holiday deleted.", "success");
+      showToast("Deleted.", "success");
       void fetchItems();
     } catch (err) {
       showToast(readError(err), "error");
@@ -266,7 +194,7 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
       {/* Header */}
       <div className="flex items-center justify-between gap-2 mb-3.5 flex-wrap">
         <div className="flex items-center gap-2">
-          <div className="text-[14px] font-bold text-[#1A1D1F]">Holiday Calendar</div>
+          <div className="text-[14px] font-bold text-[#1A1D1F]">Holidays and Events</div>
           {selectedYear && (
             <span className="text-[11px] text-[#9FA6AD]">{selectedYear.name}</span>
           )}
@@ -302,11 +230,11 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
             type="button"
             onClick={openAdd}
             disabled={!yearId}
-            title="Add holiday"
+            title="Add a holiday or an event"
             className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#5B4FCF] hover:bg-[#4A3FBF] text-white text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <span className="text-[14px] leading-none">+</span>
-            <span>Add Holiday</span>
+            <span>Add</span>
           </button>
         </div>
       </div>
@@ -332,14 +260,14 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
             {!loading && items.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-3 py-8 text-center">
-                  <div className="text-[12px] text-[#6F767E]">No holidays yet.</div>
+                  <div className="text-[12px] text-[#6F767E]">Nothing in the calendar yet.</div>
                   <button
                     type="button"
                     onClick={openAdd}
                     disabled={!yearId}
                     className="mt-2 text-[12px] font-semibold text-[#5B4FCF] hover:underline disabled:opacity-40"
                   >
-                    + Add your first holiday
+                    + Add the first one
                   </button>
                 </td>
               </tr>
@@ -353,7 +281,7 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
                     {fmtDateRange(h.date, h.end_date)}
                   </td>
                   <td className="px-3 py-2 border-b border-[#E8ECEF] last:border-0">
-                    <div className="text-[#1A1D1F]">{h.name}</div>
+                    <div className="text-[#1A1D1F]">{h.name}{!h.is_day_off && <span className="ml-1.5 text-[11px] text-[#15803D]">School open</span>}</div>
                     {h.description && (
                       <div className="text-[11px] text-[#9FA6AD] mt-0.5 truncate max-w-[260px]">{h.description}</div>
                     )}
@@ -399,117 +327,11 @@ export default function HolidayCalendarCard({ years, currentYear, showToast }: P
         </table>
       </div>
 
-      {/* Add/Edit modal */}
       {showForm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={closeForm}
-        >
-          <form
-            onSubmit={submit}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white rounded-xl shadow-2xl"
-          >
-            <div className="px-5 py-4 border-b border-[#E8ECEF]">
-              <h3 className="text-[15px] font-bold text-[#1A1D1F]">
-                {editing ? "Edit Holiday" : "Add Holiday"}
-              </h3>
-              {selectedYear && (
-                <p className="text-[11px] text-[#6F767E] mt-0.5">
-                  For Academic Year {selectedYear.name}
-                </p>
-              )}
-            </div>
-
-            <div className="px-5 py-4 space-y-3">
-              {formError && (
-                <div className="px-3 py-2 rounded-md bg-[#FEE2E2] text-[#991B1B] text-[12px]">
-                  {formError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[#6F767E] mb-1">
-                  Holiday Name <span className="text-[#EF4444]">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={fName}
-                  onChange={(e) => setFName(e.target.value)}
-                  placeholder="e.g., Diwali"
-                  className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-1.5 text-[13px] text-[#1A1D1F] outline-none focus:border-[#5B4FCF] focus:bg-white"
-                  autoFocus
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#6F767E] mb-1">
-                    Date <span className="text-[#EF4444]">*</span>
-                  </label>
-                  <input
-                    type="date"
-                    value={fDate}
-                    onChange={(e) => setFDate(e.target.value)}
-                    className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-1.5 text-[13px] outline-none focus:border-[#5B4FCF] focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#6F767E] mb-1">End Date</label>
-                  <input
-                    type="date"
-                    value={fEnd}
-                    onChange={(e) => setFEnd(e.target.value)}
-                    min={fDate || undefined}
-                    className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-1.5 text-[13px] outline-none focus:border-[#5B4FCF] focus:bg-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[#6F767E] mb-1">Type</label>
-                <select
-                  value={fType}
-                  onChange={(e) => setFType(e.target.value)}
-                  className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-1.5 text-[13px] outline-none focus:border-[#5B4FCF] focus:bg-white"
-                >
-                  {TYPE_OPTIONS.map((t) => (
-                    <option key={t.value} value={t.value}>{t.label}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[#6F767E] mb-1">Description</label>
-                <textarea
-                  value={fDesc}
-                  onChange={(e) => setFDesc(e.target.value)}
-                  rows={2}
-                  placeholder="Optional"
-                  className="w-full bg-[#F0F2F5] border-[1.5px] border-[#E8ECEF] rounded-[10px] px-2.5 py-1.5 text-[13px] outline-none focus:border-[#5B4FCF] focus:bg-white resize-none"
-                />
-              </div>
-            </div>
-
-            <div className="px-5 py-4 border-t border-[#E8ECEF] flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeForm}
-                disabled={saving}
-                className="px-3.5 py-[7px] rounded-[10px] border border-[#E8ECEF] text-[13px] text-[#6F767E] hover:bg-[#F0F2F5] disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-3.5 py-[7px] rounded-[10px] bg-[#5B4FCF] text-white text-[13px] font-semibold hover:bg-[#4A3FBF] disabled:opacity-50"
-              >
-                {saving ? "Saving…" : editing ? "Update Holiday" : "Add Holiday"}
-              </button>
-            </div>
-          </form>
-        </div>
+        <EventEditor
+          entry={editing} yearId={yearId} dayOff onClose={closeForm}
+          onSaved={(message) => { closeForm(); showToast(message, "success"); void fetchItems(); }}
+        />
       )}
 
       {/* Copy-from-year modal */}

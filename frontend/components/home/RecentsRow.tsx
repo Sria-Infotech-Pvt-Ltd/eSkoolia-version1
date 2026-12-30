@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { Clock } from 'lucide-react';
 import { MODULES, FLAT_INDEX, type ModuleRoute } from '@/lib/routes';
 import { usePermissions } from '@/hooks/usePermissions';
-import { getAccessToken } from '@/lib/auth';
 import { loadRecentsLS } from '@/lib/recentsStore';
 
 interface RecentItem {
@@ -39,20 +38,7 @@ export function RecentsRow({ flatIndex: flatIndexProp, modules: modulesProp }: P
   const activeModules   = modulesProp   ?? MODULES;
 
   useEffect(() => {
-    // Show localStorage recents immediately
-    const local = loadRecentsLS().slice(0, 8);
-    if (local.length) setRecents(local);
-
-    // Try to merge with API data
-    const token = getAccessToken();
-    fetch(`/api/user/recents/?limit=8`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then((data: RecentItem[] | null) => {
-        if (Array.isArray(data) && data.length) setRecents(data);
-      })
-      .catch(() => {}); // keep showing localStorage data on API failure
+    setRecents(loadRecentsLS().slice(0, 8));
   }, []);
 
   // Filter to only paths that exist in the active flat index

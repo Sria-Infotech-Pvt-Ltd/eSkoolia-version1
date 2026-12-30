@@ -83,7 +83,7 @@ export function MyClassPage() {
           This page shows the classes you are the class teacher of. Ask the school office if you should be assigned one.
         </EmptyBox>
       ) : (
-        <div style={{ display: "grid", gap: 16 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
           {data.classes.map((group) => (
             <section key={`${group.school_class}-${group.section}`} style={card} aria-label={`${group.class_name} ${group.section_name}`}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 4 }}>

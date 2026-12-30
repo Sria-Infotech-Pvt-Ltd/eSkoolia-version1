@@ -20,6 +20,7 @@ from .models import (
 )
 
 
+from apps.access_control.private_details import STUDENT_PRIVATE, PrivateDetailsMixin  # noqa: E402
 from apps.core.field_rules import FieldRulesMixin  # noqa: E402
 from apps.core.school_scope import SameSchoolMixin  # noqa: E402
 from .families import fill_gaps, same_parent, with_phone  # noqa: E402
@@ -189,8 +190,9 @@ class StudentGroupSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "school", "students_count", "created_at", "updated_at"]
 
 
-class GuardianSerializer(FieldRulesMixin, serializers.ModelSerializer):
+class GuardianSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelSerializer):
     mobile_fields = ("phone",)
+    private_code, private_fields = STUDENT_PRIVATE, ("address",)
 
     def validate_full_name(self, value):
         name = value.strip()
@@ -216,7 +218,10 @@ class GuardianSerializer(FieldRulesMixin, serializers.ModelSerializer):
         read_only_fields = ["id", "school", "created_at"]
 
 
-class StudentDocumentSerializer(SameSchoolMixin, serializers.ModelSerializer):
+class StudentDocumentSerializer(PrivateDetailsMixin, SameSchoolMixin, serializers.ModelSerializer):
+    # Everyone who may open the student sees which papers were handed in, not what is in them.
+    private_code, private_fields = STUDENT_PRIVATE, ("file", "file_url", "original_name")
+
     uploaded_by_name = serializers.CharField(source="uploaded_by.full_name", read_only=True)
     file_url = serializers.SerializerMethodField(read_only=True)
     
@@ -348,6 +353,7 @@ class PromotionRecordSerializer(serializers.ModelSerializer):
     student_name = serializers.SerializerMethodField()
     admission_no = serializers.CharField(source="student.admission_no", read_only=True)
     from_class_name = serializers.CharField(source="from_class.name", read_only=True)
+    from_class_order = serializers.IntegerField(source="from_class.numeric_order", read_only=True)
     from_section_name = serializers.CharField(source="from_section.name", read_only=True)
     to_class_name = serializers.CharField(source="to_class.name", read_only=True)
     to_section_name = serializers.CharField(source="to_section.name", read_only=True)
@@ -366,6 +372,7 @@ class PromotionRecordSerializer(serializers.ModelSerializer):
             "admission_no",
             "from_class",
             "from_class_name",
+            "from_class_order",
             "from_section",
             "from_section_name",
             "to_class",
@@ -644,8 +651,13 @@ class StudentSubjectAssignmentRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class StudentSerializer(FieldRulesMixin, serializers.ModelSerializer):
+class StudentSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelSerializer):
     mobile_fields = ("emergency_contact_phone", "digilocker_mobile")
+    private_code = STUDENT_PRIVATE
+    private_fields = (
+        "address_line", "landmark", "pincode", "religion", "aadhaar_no", "pen", "abc_id", "apaar_id", "digilocker_mobile",
+        "rte_certificate_no", "udid",
+    )
 
     documents = StudentDocumentSerializer(many=True, read_only=True)
     missing_documents = serializers.SerializerMethodField()
@@ -708,26 +720,8 @@ class StudentSerializer(FieldRulesMixin, serializers.ModelSerializer):
         "nationality": "Nationality is required",
     }
 
-    CLASS_AGE_RULES = {
-        1: (5, 7),
-        2: (6, 8),
-        3: (7, 9),
-        4: (8, 10),
-        5: (9, 11),
-        6: (10, 12),
-        7: (11, 13),
-        8: (12, 14),
-        9: (13, 15),
-        10: (14, 16),
-        11: (15, 17),
-        12: (16, 18),
-    }
-    # Classes before Grade 1, by name. Checked first: "PP1" and "KG 2" are not Grades 1 and 2.
-    PRE_PRIMARY_AGE_RULES = (
-        (r"\b(u\.?k\.?g|upper k|pp ?-?2|k\.?g\.? ?-?2)", (4, 7)),
-        (r"\b(l\.?k\.?g|lower k|pp ?-?1|k\.?g\.? ?-?1)", (3, 6)),
-        (r"\b(nursery|pre-?nursery|play ?(group|school)|pre-?k)", (3, 5)),
-    )
+    # By the position of the class (Class.numeric_order), whatever the school calls it. From the first year on: year + 4 to + 6.
+    PRE_PRIMARY_AGES = {0: (2, 4), 1: (3, 5), 2: (3, 6), 3: (4, 7)}
     MAX_STUDENT_AGE = 25
 
     def _validate_plain_text_name(self, value, field_label):
@@ -736,21 +730,10 @@ class StudentSerializer(FieldRulesMixin, serializers.ModelSerializer):
             raise serializers.ValidationError(f"{field_label} cannot contain HTML tags.")
         return value
 
-    def _extract_class_grade(self, selected_class):
+    def _age_limits(self, selected_class):
         if not selected_class:
             return None
-        class_name = str(getattr(selected_class, "name", "") or "")
-        match = re.search(r"\d+", class_name)
-        if not match:
-            return None
-        return int(match.group())
-
-    def _age_limits(self, selected_class):
-        class_name = str(getattr(selected_class, "name", "") or "").lower()
-        for pattern, limits in self.PRE_PRIMARY_AGE_RULES:
-            if re.search(pattern, class_name):
-                return limits
-        return self.CLASS_AGE_RULES.get(self._extract_class_grade(selected_class))
+        return (selected_class.year + 4, selected_class.year + 6) if selected_class.year else self.PRE_PRIMARY_AGES[selected_class.numeric_order]
 
     def _validate_dob_for_class(self, dob, selected_class, academic_year=None):
         if not dob:
@@ -760,10 +743,11 @@ class StudentSerializer(FieldRulesMixin, serializers.ModelSerializer):
         # A child has the right age when it fits at the start of the school year
         # or now: they do not outgrow the class they are in by having a birthday.
         ages = [(day - dob).days / 365.25 for day in (year_start, today)]
-        if max(ages) < 3:
-            return "Student must be at least 3 years old"
-
         limits = self._age_limits(selected_class)
+        youngest = min(3, limits[0]) if limits else 3
+        if max(ages) < youngest:
+            return f"Student must be at least {youngest} years old"
+
         if limits:
             min_age, max_age = limits
             if not any(min_age <= age <= max_age for age in ages):

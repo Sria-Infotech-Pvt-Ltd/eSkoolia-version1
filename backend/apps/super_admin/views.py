@@ -30,14 +30,15 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from django_tenants.utils import schema_context
 
+from apps.core.client_ip import client_ip
 from apps.access_control.permission_classes import IsSuperAdmin
 from apps.hr.models import Staff
 from apps.students.models import Student
 from apps.tenancy.audit import log_audit
+from apps.users.handoff import SECONDS, make_code
 from apps.tenancy.models import (
     Domain,
     School,
@@ -189,10 +190,7 @@ class SuperAdminBaseAPIView(APIView):
         return model.objects.using("default").all()
 
     def _client_ip(self, request):
-        forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        return request.META.get("REMOTE_ADDR", "")
+        return client_ip(request)
 
     def _paginate(self, request, queryset, serializer_class):
         paginator = SuperAdminPagination()
@@ -1131,7 +1129,7 @@ class SchoolTenantDetailView(SuperAdminBaseAPIView):
 
 
 class SchoolImpersonateView(SuperAdminBaseAPIView):
-    """Mint a short-lived impersonation JWT and return a tenant handoff URL."""
+    """Returns the link that opens a school as its admin. See apps/users/handoff.py."""
 
     def post(self, request, tenant_id: str):
         try:
@@ -1169,12 +1167,6 @@ class SchoolImpersonateView(SuperAdminBaseAPIView):
                         {"detail": "No active staff user found for this tenant."},
                         status=status.HTTP_404_NOT_FOUND,
                     )
-                refresh = RefreshToken.for_user(target)
-                refresh["impersonated_by"] = request.user.username
-                refresh["tenant_id"] = tenant.tenant_id
-                access = refresh.access_token
-                access["impersonated_by"] = request.user.username
-                access["tenant_id"] = tenant.tenant_id
         else:
             target = _find_target()
             if target is None:
@@ -1182,12 +1174,6 @@ class SchoolImpersonateView(SuperAdminBaseAPIView):
                     {"detail": "No active staff user found for this tenant."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
-            refresh = RefreshToken.for_user(target)
-            refresh["impersonated_by"] = request.user.username
-            refresh["tenant_id"] = tenant.tenant_id
-            access = refresh.access_token
-            access["impersonated_by"] = request.user.username
-            access["tenant_id"] = tenant.tenant_id
 
         scheme = "https" if request.is_secure() else "http"
         raw_host = request.get_host()
@@ -1195,8 +1181,9 @@ class SchoolImpersonateView(SuperAdminBaseAPIView):
         port_part = (":" + raw_host.split(":")[1]) if ":" in raw_host else ""
         target_subdomain = tenant.subdomain_url or ""
         target_host = f"{target_subdomain}.{host}{port_part}" if target_subdomain else f"{host}{port_part}"
-        # Tokens are passed via sessionStorage on the frontend; do NOT embed in URL.
-        handoff_url = f"{scheme}://{target_host}/login?impersonate=1"
+        # After "#" the code stays in the browser: it reaches no server log.
+        code = make_code(target, request.user)
+        handoff_url = f"{scheme}://{target_host}/login?impersonate=1#code={code}"
 
         log_audit(
             action="auth.impersonate",
@@ -1210,10 +1197,9 @@ class SchoolImpersonateView(SuperAdminBaseAPIView):
         return Response({
             "tenant_id": tenant.tenant_id,
             "username": target.username,
-            "access": str(access),
-            "refresh": str(refresh),
+            "code": code,
             "handoff_url": handoff_url,
-            "expires_in": int(access.lifetime.total_seconds()),
+            "expires_in": SECONDS,
         })
 
 

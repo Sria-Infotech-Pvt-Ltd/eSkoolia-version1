@@ -265,8 +265,7 @@ export default function ExamConfigurationPage() {
   return (
     <div className="erp-page">
       <div className="erp-frame">
-        <ErpTitle title="Exam Types" sub={<>Name your exam types, set their weight and build the grading scale. Every new exam uses them.</>}
-          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
+        <ErpTitle title="Exam Types" sub={<>Name your exam types, set their weight and build the grading scale. Every new exam uses them.</>} />
 
         {saveError && (
           <div style={{ background: T.dangerSoft, color: T.danger, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 14 }}>{saveError}</div>

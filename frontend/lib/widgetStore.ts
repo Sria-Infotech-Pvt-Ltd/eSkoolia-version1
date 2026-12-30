@@ -24,16 +24,16 @@ export const ALL_WIDGETS: WidgetDef[] = [
 
   // ── Admin-only — Left rail (Today's Pulse) ────────────────────────────────
   { id: 'attendance',    name: 'Student Attendance',   description: 'Live attendance snapshot with class-wise breakdown', rail: 'left',  icon: '📊', defaultEnabled: true,  roles: ['admin'], permission: 'student_info.student_attendance' },
-  { id: 'sickbay',       name: 'Sick Bay',              description: 'Active sick-bay cases & parent contact status',      rail: 'left',  icon: '🏥', defaultEnabled: false, roles: ['admin'], disabled: true, comingSoon: true },
+  { id: 'sickbay',       name: 'Sick Bay',              description: 'Students in care now, and telling their parents',     rail: 'left',  icon: '🏥', defaultEnabled: true,  roles: ['admin'], permission: 'student_info.sick_bay.view' },
   { id: 'busfleet',      name: 'Bus Fleet',             description: 'Live bus positions & ETA for all routes',            rail: 'left',  icon: '🚌', defaultEnabled: false, roles: ['admin'], disabled: true, comingSoon: true },
   { id: 'feestoday',     name: "Today's Fees",          description: 'Fee collections received today vs target',           rail: 'left',  icon: '💰', defaultEnabled: true,  roles: ['admin'], permission: 'fees' },
-  { id: 'staffleave',    name: 'Staff Leave',           description: 'Staff on leave today & substitute assignments',      rail: 'left',  icon: '👤', defaultEnabled: false, roles: ['admin'], disabled: true, comingSoon: true },
+  { id: 'staffleave',    name: 'Staff Leave',           description: 'Staff on leave today & substitute assignments',      rail: 'left',  icon: '👤', defaultEnabled: true,  roles: ['admin'], permission: 'human_resource.apply_leave.view' },
 
   // ── Admin-only — Right rail (Admin Cockpit) ───────────────────────────────
   { id: 'morning-brief', name: 'Morning Brief',         description: 'AI-generated start-of-day briefing',                rail: 'right', icon: '☀️', defaultEnabled: true,  roles: ['admin'], permission: 'dashboard.view' },
   { id: 'notifications', name: 'Notifications',         description: 'Recent system & activity notifications',             rail: 'right', icon: '🔔', defaultEnabled: true,  roles: ['admin'] },
   { id: 'calls-queue',   name: 'Calls Queue',           description: 'Pending parent & vendor call-backs, AI-ranked',     rail: 'right', icon: '📞', defaultEnabled: true,  roles: ['admin'] },
-  { id: 'academic-strip',name: 'Academic Calendar',     description: 'Merged into Week Ahead widget',                     rail: 'right', icon: '📅', defaultEnabled: false, roles: ['admin'], disabled: true },
+  { id: 'academic-strip',name: 'Academic Calendar',     description: 'The next events, holidays and exams of the school',  rail: 'right', icon: '📅', defaultEnabled: true,  roles: ['admin', 'teacher'] },
   { id: 'broadcast',     name: 'Quick Broadcast',       description: 'Send announcements to parents, teachers & staff',   rail: 'right', icon: '📢', defaultEnabled: true,  roles: ['admin', 'teacher'], permission: 'utilities.communication.view' },
 
   // ── Parent-only — Left rail ────────────────────────────────────────────────
@@ -42,6 +42,7 @@ export const ALL_WIDGETS: WidgetDef[] = [
 
   // ── Parent-only — Right rail ───────────────────────────────────────────────
   { id: 'parent-notices',    name: 'Notice Board',         description: 'Latest school circulars & announcements',             rail: 'right', icon: '🔔', defaultEnabled: true,  roles: ['parent'] },
+  { id: 'parent-calendar',   name: 'Coming Up',            description: 'The next events, holidays, exams and fee dates',      rail: 'right', icon: '📅', defaultEnabled: true,  roles: ['parent'] },
   { id: 'parent-fees',       name: 'Fee Status',           description: 'Outstanding fees & payment reminders',                rail: 'right', icon: '💳', defaultEnabled: true,  roles: ['parent'] },
 
   // ── Shared — Right rail (available to admin + teacher) ───────────────────
@@ -62,6 +63,9 @@ export function widgetAllowed(id: string, can: (code: string) => boolean): boole
 }
 
 const LS_KEY = 'eskoolia_widget_prefs_v2';
+/** Widgets that were "coming soon" and were saved as off. They start switched on, once. */
+const RELEASED_KEY = 'eskoolia_widgets_released';
+const RELEASED = ['sickbay', 'staffleave', 'academic-strip'];
 
 /* ─────────────────────────────────────────────────────────────────
    Module-level singleton — ONE shared state across ALL components.
@@ -88,7 +92,9 @@ function _loadOnce() {
     if (saved) {
       const parsed = JSON.parse(saved) as Record<string, boolean>;
       _store = { ..._store, ...parsed };
+      if (localStorage.getItem(RELEASED_KEY) !== RELEASED.join()) RELEASED.forEach(id => { _store[id] = true; });
     }
+    localStorage.setItem(RELEASED_KEY, RELEASED.join());
   } catch { /* ignore */ }
   // Always force disabled widgets OFF regardless of saved state
   ALL_WIDGETS.forEach(w => { if (w.disabled) _store[w.id] = false; });

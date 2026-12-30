@@ -82,6 +82,7 @@ WRITE_ACTIONS = {
         "add_student": "add edit delete",
         "delete_student_record": "add edit delete",
         "multi_class_student": "add edit delete",
+        "sick_bay": "add edit delete",
         "student_attendance": "add edit delete",
         "student_category": "add edit delete",
         "student_group": "add edit delete",
@@ -96,6 +97,9 @@ WRITE_ACTIONS = {
 
 # Used by the server but never listed in the catalogue, so nobody could be given them.
 EXTRA_PERMISSIONS = [
+    ("student_info.sick_bay.view", "Sick Bay", "student_info"),
+    ("student_info.private_details.view", "See Student Addresses, ID Numbers and Papers", "student_info"),
+    ("human_resource.private_details.view", "See Staff Addresses, ID Numbers and Bank Details", "human_resource"),
     ("utilities.communication.view", "Communication", "utilities"),
     ("admin_section.campaign.view", "Campaign", "admin_section"),
     ("admin_section.campaign.add", "Campaign Add", "admin_section"),

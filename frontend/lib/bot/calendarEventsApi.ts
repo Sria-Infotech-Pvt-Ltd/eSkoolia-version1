@@ -21,8 +21,8 @@ function authHeaders(): Record<string, string> {
 
 /** apps/assistant/models.py::PersonalCalendarEvent — the bot's planner-task
  *  intent and WeekAhead.tsx's own planner UI both read/write here. NOT the
- *  same thing as the still-unbuilt /api/calendar/week-ahead/ academic
- *  calendar feed — see the model docstring before merging the two. */
+ *  same thing as the school's own calendar (lib/api/calendar.ts), which
+ *  everyone sees. */
 export async function listCalendarEvents(weekStart: string): Promise<CalendarEvent[]> {
   const res = await fetch(`${API_BASE_URL}/api/v1/assistant/calendar-events/?weekStart=${weekStart}`, {
     headers: authHeaders(),

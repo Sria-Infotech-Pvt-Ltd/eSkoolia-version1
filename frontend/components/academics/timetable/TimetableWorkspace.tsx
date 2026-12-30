@@ -408,7 +408,7 @@ function ClassTimetableTab({
     setGenerating(true);
     try {
       const result = await autoGenerateRoutine(sectionId, academicYearId);
-      showToast(`Auto-generated ${result.created_count} slot(s).`);
+      showToast(result.message);
       void refetch(); void refetchClashes();
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Auto-generate failed", "error");

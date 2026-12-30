@@ -29,20 +29,7 @@ interface WeekEvent {
   aiGenerated?: boolean;
 }
 
-/* ─── Academic calendar (from AcademicStrip, merged) ─── */
-interface AcadEvent { title: string; type: 'exam' | 'submission' | 'comms' | 'ops'; }
-interface AcadDay   { date: string; events: AcadEvent[]; }
-const ACAD_COLORS = {
-  exam:       '#6D4AFF',
-  submission: '#22C55E',
-  comms:      '#3B82F6',
-  ops:        '#F59E0B',
-} as const;
-
-// One clearly-labeled example event — not real data (see CLAUDE.md: no mock
-// mode). Real academic-calendar events come from /api/calendar/week-ahead/
-// once that endpoint exists; until then this widget shows the user's own
-// locally-saved planner events plus this single example suggestion.
+// A first example for an empty week, clearly marked as one.
 const AI_SUGGESTIONS: (Omit<WeekEvent, 'id'> & { isExample?: boolean })[] = [
   { dayIndex: 0, time: '09:00', title: 'Example: Morning attendance review', category: 'academic', aiGenerated: false, isExample: true },
 ];
@@ -92,11 +79,8 @@ function fromRemote(e: CalendarEvent): WeekEvent {
   };
 }
 
-/** apps/assistant/models.py::PersonalCalendarEvent — replaces the previous
- *  eskoolia_week_events_v2_* localStorage-only persistence, so a staff
- *  member's planner survives a localStorage clear or a different device.
- *  NOT the same thing as the /api/calendar/week-ahead/ call below (a
- *  separate, still-unbuilt read-only academic-calendar feed). */
+/** The person's own plans (apps/assistant PersonalCalendarEvent), so they are there on every device.
+ *  School events and holidays are in components/calendar/UpcomingEvents.tsx. */
 async function loadEvents(weekKey: string): Promise<WeekEvent[]> {
   const rows = await listCalendarEvents(weekKey);
   return rows.map(fromRemote);

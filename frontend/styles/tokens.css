@@ -1,6 +1,13 @@
 /* ─── Eskoolia Design Tokens — matches claude.ai/design handoff ─── */
 :root {
   /* Brand */
+  /* Sticky notes: paper, edge and writing */
+  --note-yellow-bg: #FEF3C7; --note-yellow-line: #F59E0B; --note-yellow-text: #92400E;
+  --note-pink-bg: #FCE7F3; --note-pink-line: #DB2777; --note-pink-text: #831843;
+  --note-green-bg: #D1FAE5; --note-green-line: #059669; --note-green-text: #065F46;
+  --note-blue-bg: #DBEAFE; --note-blue-line: #3B82F6; --note-blue-text: #1E3A5F;
+  --note-purple-bg: #EDE9FE; --note-purple-line: #7C3AED; --note-purple-text: #3B0764;
+
   --pu:      #6D4AFF;
   --pu-soft: #EEEAFF;
   --pu-deep: #4F35CC;
@@ -72,6 +79,8 @@
   /* Typography */
   --font-dm-sans: 'DM Sans', Arial, sans-serif;
   --font-playfair: 'Playfair Display', Georgia, serif;
+  --font-playfair-display: 'Playfair Display', Georgia, serif;
+  --font-manrope: 'Manrope', 'DM Sans', Arial, sans-serif;
   --font-instrument: 'Instrument Sans', Arial, sans-serif;
   --font-instrument-serif: 'Instrument Serif', Georgia, serif;
   --font-fraunces: 'Fraunces', Georgia, serif;

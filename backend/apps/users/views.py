@@ -3,7 +3,8 @@ from rest_framework import permissions, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
+from apps.core.client_ip import client_ip
+from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication, login_allowed
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from django.contrib.auth import get_user_model
@@ -13,6 +14,7 @@ from django.conf import settings
 import hashlib
 import logging
 import secrets
+from .handoff import use_code
 from .models import UserLoginLog
 from .passwords import check_new_password
 from .serializers import LoginTokenObtainPairSerializer, SessionRefreshSerializer, UserSerializer
@@ -30,15 +32,16 @@ class LoginView(TokenObtainPairView):
     serializer_class = LoginTokenObtainPairSerializer
 
     def post(self, request, *args, **kwargs):
-        ip_address = request.META.get("HTTP_X_FORWARDED_FOR")
-        if ip_address:
-            ip_address = ip_address.split(",")[0].strip()
-        else:
-            ip_address = request.META.get("REMOTE_ADDR")
+        ip_address = client_ip(request) or None
         user_agent = request.META.get("HTTP_USER_AGENT", "")[:1000]
         login_value = (request.data.get("username") or "").strip()
-        attempt = hashlib.sha256(f"{login_value.lower()}|{ip_address}".encode()).hexdigest()
-        if cache.get(f"login-miss:{attempt}", 0) >= 10:
+        # Wrong passwords for one login from one place, for one login from anywhere, and from one place for any
+        # login (a school shares one address, so that last limit is wide).
+        limits = [
+            (f"login-miss:{hashlib.sha256(who.encode()).hexdigest()}", most)
+            for who, most in ((f"{login_value.lower()}|{ip_address}", 10), (f"{login_value.lower()}|", 40), (f"|{ip_address}", 300))
+        ]
+        if any(cache.get(key, 0) >= most for key, most in limits):
             return Response({"detail": "Too many attempts. Please try again in 15 minutes."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         try:
@@ -60,11 +63,12 @@ class LoginView(TokenObtainPairView):
                 logging.getLogger(__name__).exception("Failed to log successful login")
             return response
         except Exception as e:
-            cache.add(f"login-miss:{attempt}", 0, timeout=900)
-            try:
-                cache.incr(f"login-miss:{attempt}")
-            except ValueError:
-                pass
+            for key, _most in limits:
+                cache.add(key, 0, timeout=900)
+                try:
+                    cache.incr(key)
+                except ValueError:
+                    pass
             try:
                 UserLoginLog.objects.create(
                     user=None,
@@ -75,10 +79,25 @@ class LoginView(TokenObtainPairView):
                     ip_address=ip_address,
                     user_agent=user_agent
                 )
-            except Exception as inner_e:
-                import logging
+            except Exception:
                 logging.getLogger(__name__).exception("Failed to log failed login")
             raise e
+
+
+class HandoffView(APIView):
+    """Swaps the platform console's one-minute code for a session in the school."""
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        content = use_code(str(request.data.get("code") or ""))
+        user = content and get_user_model().objects.filter(pk=content["user"]).first()
+        if not user or not login_allowed(user):
+            return Response({"detail": "This link has expired. Please open the school again from the platform console."}, status=status.HTTP_400_BAD_REQUEST)
+        refresh = RefreshToken.for_user(user)
+        refresh["impersonated_by"] = content["by"]
+        return Response({"access": str(refresh.access_token), "refresh": str(refresh)})
+
 
 class RefreshView(TokenRefreshView):
     serializer_class = SessionRefreshSerializer
@@ -197,12 +216,12 @@ class ChangePasswordView(APIView):
 
     def post(self, request):
         user = request.user
-        old_password = (request.data.get("old_password") or "").strip()
-        new_password = (request.data.get("new_password") or "").strip()
+        old_password = str(request.data.get("old_password") or "")
+        new_password = str(request.data.get("new_password") or "")
 
         if not old_password:
             return Response({"detail": "old_password is required."}, status=status.HTTP_400_BAD_REQUEST)
-        if not new_password:
+        if not new_password.strip():
             return Response({"detail": "new_password is required."}, status=status.HTTP_400_BAD_REQUEST)
         if not user.check_password(old_password):
             return Response({"detail": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
@@ -377,7 +396,7 @@ class ResetPasswordView(APIView):
     def post(self, request):
         email = (request.data.get("email") or "").strip().lower()
         code = (request.data.get("code") or "").strip()
-        new_password = (request.data.get("new_password") or "").strip()
+        new_password = str(request.data.get("new_password") or "")
 
         if not email or not code or not new_password:
             return Response(

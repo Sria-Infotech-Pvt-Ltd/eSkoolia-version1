@@ -4,12 +4,9 @@ import { LiveNumber } from "@/components/common/LiveNumber";
 import Link from "next/link";
 import type { HubEvent } from "@/components/competitions/inspireHubStore";
 import { useSearchParams } from "next/navigation";
-import { Manrope, Playfair_Display } from "next/font/google";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceHistory, type AttendanceRow } from "@/components/shared/AttendanceHistory";
 import { AuthImage } from "@/components/shared/AuthImage";
-import { Spinner } from "@/components/common/Spinner";
-import { PaginationControls } from "@/components/common/PaginationControls";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
@@ -22,18 +19,6 @@ import { StudentPapers } from "@/components/students/StudentPapers";
 import { LeavingSteps } from "./leaving/LeavingSteps";
 import { usePermissions } from "@/hooks/usePermissions";
 import { pluralize } from "@/lib/utils/pluralize";
-
-const playfairDisplay = Playfair_Display({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-playfair-display",
-});
-
-const manrope = Manrope({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-manrope",
-});
 
 type StudentRow = {
   created_at?: string;
@@ -69,6 +54,7 @@ type StudentRow = {
 type StudentDetail = StudentRow & {
   email?: string;
   address_line?: string;
+  private_hidden?: boolean;
   city?: string;
   district?: string;
   state?: string;
@@ -1325,7 +1311,7 @@ export function StudentListPanel() {
   }, [viewDrawerOpen]);
 
   return (
-    <div className={`${manrope.variable} ${playfairDisplay.variable} student-list-panel`}>
+    <div className="student-list-panel">
       <main className="page">
         <div className="page-head">
           <div>
@@ -2131,7 +2117,7 @@ export function StudentListPanel() {
                     ))}
                     <div className="drawer-row"><span>Student phone</span><strong>{viewStudent.phone || "-"}</strong></div>
                     <div className="drawer-row"><span>Email</span><strong>{viewStudent?.email || "-"}</strong></div>
-                    <div className="drawer-row"><span>Address</span><strong>{[viewStudent?.address_line, viewStudent?.city, viewStudent?.district, viewStudent?.state, viewStudent?.pincode].filter(Boolean).join(", ") || "-"}</strong></div>
+                    <div className="drawer-row"><span>Address</span><strong>{viewStudent.private_hidden ? "Hidden for your role" : [viewStudent?.address_line, viewStudent?.city, viewStudent?.district, viewStudent?.state, viewStudent?.pincode].filter(Boolean).join(", ") || "-"}</strong></div>
                   </div>
                   {!!overview?.siblings.length && (
                     <div className="drawer-section">

@@ -4,6 +4,7 @@ One plan per year lists every student who is studying in it. Staff decide who mo
 repeats the class, then confirm once: everyone decided on gets the new year, class, section and a
 roll number nobody else has there, and the move is written to the student's history.
 """
+import re
 from collections import Counter
 
 from django.db import transaction
@@ -26,11 +27,25 @@ class _Ladder:
     """Which class comes next, and which of its sections a student goes to."""
 
     def __init__(self, school_id):
-        order = list(Class.objects.filter(school_id=school_id, is_active=True).order_by("numeric_order", "id").values_list("id", flat=True))
-        self.above = dict(zip(order, order[1:]))
+        years = {}
+        for grade in Class.objects.filter(school_id=school_id, is_active=True).order_by("numeric_order", "id"):
+            years.setdefault(grade.numeric_order, []).append(grade)
+        steps = list(years.values())
+        self.above = {grade.id: self._next(grade, up) for here, up in zip(steps, steps[1:]) for grade in here}
         self.sections = {}
         for section in Section.objects.filter(school_class__school_id=school_id).order_by("name", "id"):
             self.sections.setdefault(section.school_class_id, []).append(section)
+
+    @staticmethod
+    def _next(grade, up):
+        """The one class of the next year. Of several ("Class 12 Science", "Class 12 Arts"), the one that goes on
+        from this class; otherwise staff choose."""
+        def branch(name):
+            return re.sub(r"\b(\d+|[ivx]+)\b", "", name.lower()).split()
+
+        same = [other for other in up if branch(other.name) == branch(grade.name)]
+        found = up if len(up) == 1 else same
+        return found[0].id if len(found) == 1 else None
 
     def section(self, class_id, name):
         """The section with the same name, or the only one there is; otherwise staff choose."""

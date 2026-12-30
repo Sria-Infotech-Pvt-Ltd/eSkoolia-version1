@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@/lib/api";
+import { ApiError } from "@/lib/api-error";
 import { clearAuthTokens, getAccessToken, getRefreshToken, setAuthTokens } from "@/lib/auth";
 
 const GENERIC_ERROR_MESSAGES = new Set([
@@ -210,13 +211,7 @@ async function requestWithRefreshResponse(path: string, options?: RequestOptions
       clearAuthTokens();
       redirectToLogin();
     }
-    const apiError = new Error(extractApiErrorMessage(body, response.status)) as Error & {
-      details?: unknown;
-      status?: number;
-    };
-    apiError.details = body;
-    apiError.status = response.status;
-    throw apiError;
+    throw ApiError.from(extractApiErrorMessage(body, response.status), response.status, body);
   }
 
   return response;

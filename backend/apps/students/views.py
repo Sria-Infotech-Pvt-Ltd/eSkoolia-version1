@@ -1,9 +1,11 @@
 import copy
+from apps.core.client_ip import client_ip
 from apps.core.deletion import KeepsRecords
 from apps.core.name_search import full_name_q
 from apps.access_control.default_roles import portal_role
 from apps.access_control.models import UserRole
 from apps.access_control.permission_classes import user_may
+from apps.access_control.private_details import STUDENT_PRIVATE, without_private
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 import logging
@@ -16,6 +18,7 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.core.cache import cache
 from django.core.files.storage import default_storage
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.db.models.deletion import ProtectedError
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, When
@@ -1670,6 +1673,7 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
                 owed=", ".join(item["label"] if isinstance(item, dict) else str(item) for item in owed),
             )
             rows.append(row)
+        without_private(request.user, STUDENT_PRIVATE, rows, StudentSerializer.private_fields)
         columns = [(column.label, column.key) for column in self.import_columns] + [("Status", "status"), ("Documents Pending", "owed"), ("Photo", "has_photo"), ("Imported On", "imported_at")]
         kind = "csv" if request.query_params.get("type") == "csv" else "excel"
         return build_export_response(kind, rows, columns, f"students-{timezone.localdate():%Y%m%d}", "Students")
@@ -1931,7 +1935,7 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
         if ext not in {".jpg", ".jpeg", ".png"}:
             ext = ".jpg" if image.content_type == "image/jpeg" else ".png"
 
-        relative_path = f"student_photos/{uuid4().hex}{ext}"
+        relative_path = f"student_photos/{request.user.school_id}/{uuid4().hex}{ext}"
         saved_path = default_storage.save(relative_path, image)
         normalized = str(saved_path).replace("\\", "/")
         media_prefix = settings.MEDIA_URL if settings.MEDIA_URL.endswith("/") else f"{settings.MEDIA_URL}/"
@@ -2407,6 +2411,22 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
             if key in grouped:
                 grouped[key].append(entry.name)
 
+        # What classmates chose, so the page can offer a ready combination: the most chosen of each kind.
+        chosen = (
+            StudentSubjectAssignment.objects.filter(
+                student__school_id=user.school_id, student__is_deleted=False, school_class_id=class_id,
+                academic_year__is_current=True, is_optional=True,
+            )
+            .values("category", "subject__name")
+            .annotate(n=Count("student_id", distinct=True))
+            .order_by("category", "-n", "subject__name")
+        )
+        popular: dict = {}
+        for row in chosen:
+            if row["subject__name"] in grouped.get(row["category"], ()):
+                popular.setdefault(row["category"], []).append({"name": row["subject__name"], "count": row["n"]})
+        grouped["popular"] = popular
+
         return Response(grouped, status=status.HTTP_200_OK)
 
     _TICKER_CATEGORY_TYPES = ("sport", "club", "co_curricular", "optional")
@@ -2788,10 +2808,7 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
         batch.save(update_fields=["total_students", "promoted_count", "retained_count"])
 
     def _get_client_ip(self, request):
-        forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        return request.META.get("REMOTE_ADDR", "")
+        return client_ip(request)
 
     @action(detail=False, methods=["post"], url_path="create-or-get")
     def create_or_get(self, request):
@@ -2840,6 +2857,17 @@ class PromotionBatchViewSet(TenantScopedModelViewSet):
             return Response({"error": "No promotion batch for this year"}, status=status.HTTP_404_NOT_FOUND)
 
         return Response(self.get_serializer(batch).data)
+
+    @action(detail=True, methods=["get"], url_path="subjects")
+    def subjects(self, request, pk=None):
+        """The names of the subjects one student on the list studies."""
+        from .subjects import subjects_of
+
+        record = get_object_or_404(
+            PromotionRecord.objects.select_related("student"), batch_id=pk, batch__school_id=request.user.school_id,
+            pk=request.query_params.get("record_id") if str(request.query_params.get("record_id", "")).isdigit() else 0,
+        )
+        return Response([subject["name"] for subject in subjects_of(record.student)])
 
     @action(detail=True, methods=["post"], url_path="update-record")
     def update_record(self, request, pk=None):

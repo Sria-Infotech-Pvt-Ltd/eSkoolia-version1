@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import styles from "@/components/layout/Sidebar.module.css";
@@ -150,8 +151,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: { mobileOpen?: bo
       <aside className={`${styles.aside}${mobileOpen ? ` ${styles.asideMobileOpen}` : ''}`}>
       <a href="/dashboard" className={styles.brandLink}>
         <div className={styles.brand}>
-          <img src="/image1.png" alt="Eskoolia" className={styles.brandLogo} />
-          <span className={styles.brandText}>Eskoolia</span>
+          <BrandLogo height={48} />
         </div>
       </a>
       <div className={styles.nav}>

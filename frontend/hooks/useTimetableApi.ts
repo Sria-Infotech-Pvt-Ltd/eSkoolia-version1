@@ -3,6 +3,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { ApiError } from "@/lib/api-error";
 import type {
   ClashEntry,
   ClassPeriod,
@@ -13,17 +14,9 @@ import type {
   Teacher,
 } from "@/types/academics";
 
-export class TimetableApiError extends Error {
-  errors?: Record<string, unknown>;
-  constructor(message: string, errors?: Record<string, unknown>) {
-    super(message);
-    this.errors = errors;
-  }
-}
-
 async function throwApiError(res: Response): Promise<never> {
   const body = await res.json().catch(() => ({})) as { message?: string; errors?: Record<string, unknown> };
-  throw new TimetableApiError(body.message ?? "Request failed", body.errors);
+  throw new ApiError(body.message ?? "Request failed", body.errors);
 }
 
 function useFetch<T>(url: string, deps: unknown[] = []) {
@@ -142,7 +135,7 @@ export async function clearSlot(id: number): Promise<void> {
   if (!res.ok && res.status !== 204) return throwApiError(res);
 }
 
-export async function autoGenerateRoutine(sectionId: number, academicYearId?: number | null): Promise<{ created_count: number }> {
+export async function autoGenerateRoutine(sectionId: number, academicYearId?: number | null): Promise<{ created_count: number; message: string }> {
   const res = await apiRequestWithRefreshResponse("/api/v1/academics/class-routines/auto-generate/", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -150,7 +143,7 @@ export async function autoGenerateRoutine(sectionId: number, academicYearId?: nu
   });
   if (!res.ok) return throwApiError(res);
   const json = await res.json();
-  return json.data as { created_count: number };
+  return json.data as { created_count: number; message: string };
 }
 
 export function useClashes() {

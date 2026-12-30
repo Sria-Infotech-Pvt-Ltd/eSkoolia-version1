@@ -15,6 +15,8 @@ interface Report {
   note: string;
   reported_by: string;
   is_today: boolean;
+  /** The register says the child is here today, against the parent's report. */
+  marked_present: boolean;
 }
 
 const day = (iso: string) => iso.split("-").reverse().join("/");
@@ -41,6 +43,11 @@ export function AbsenceReports({ url }: { url: "/api/v1/teacher/absences/" | "/a
               <span style={{ display: "block", fontSize: 12, color: "var(--ink-3)", overflowWrap: "anywhere" }}>
                 {r.reason}{r.note ? `: ${r.note}` : ""}{r.reported_by ? ` · from ${r.reported_by}` : ""}
               </span>
+              {r.marked_present && (
+                <span role="alert" style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--danger)" }}>
+                  Marked present in the register today. Please check with the class, and correct it if the child is not here.
+                </span>
+              )}
             </span>
             <span style={{ fontSize: 12.5, color: r.is_today ? "var(--danger)" : "var(--ink-2)", fontWeight: r.is_today ? 700 : 400 }}>
               {r.is_today ? "Today" : day(r.from_date)}{r.to_date !== r.from_date ? ` to ${day(r.to_date)}` : ""}

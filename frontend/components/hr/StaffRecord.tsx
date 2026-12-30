@@ -30,6 +30,11 @@ export function StaffRecord({ person }: { person: Row }) {
 
   return (
     <>
+      {Boolean(person.private_hidden) && (
+        <Card title="Some details are hidden">
+          <p style={quiet}>Addresses, identity numbers, bank and pay details are not shown to your role. An admin can allow them on Roles &amp; Permissions.</p>
+        </Card>
+      )}
       <Section icon={User} title="Personal Info">
         <Field label="First Name" value={person.first_name} />
         <Field label="Last Name" value={person.last_name} />

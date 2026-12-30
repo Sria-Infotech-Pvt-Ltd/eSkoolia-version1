@@ -18,18 +18,19 @@ DEFAULT_ROLES = {
     "Vice Principal": {
         "dashboard": VIEW, "academics": FULL, "examination": FULL, "student_info": EDIT, "behaviour": FULL,
         "admin_section": EDIT, "human_resource": VIEW, "human_resource.payroll": None, "human_resource.apply_leave": EDIT,
+        "human_resource.private_details": None,
         "library": VIEW, "transport": VIEW, "utilities": EDIT, "settings.holidays": VIEW,
     },
     "Office Administrator": {
         "admin_section": EDIT, "student_info": EDIT, "academics": VIEW, "utilities": EDIT, "settings.holidays": VIEW,
     },
-    "Receptionist": {"admin_section": EDIT, "student_info.student_list": VIEW},
+    "Receptionist": {"admin_section": EDIT, "student_info.student_list": VIEW, "student_info.sick_bay": EDIT},
     "Librarian": {"library": FULL},
     "HR Executive": {
         "human_resource": FULL, "settings.holidays": EDIT, "settings.leave_policy": EDIT,
         "settings.attendance_rules": EDIT, "settings.staff_profile": VIEW,
     },
-    "School Nurse": {"student_info.student_list": VIEW, "student_info.student_attendance": VIEW},
+    "School Nurse": {"student_info.student_list": VIEW, "student_info.student_attendance": VIEW, "student_info.sick_bay": FULL},
     "Lab Assistant": {"inventory": EDIT},
     "Accountant": {"fees": FULL, "accounts": FULL, "human_resource.payroll": VIEW},
     "Fee Cashier": {"fees": VIEW, "fees.fees_collection": EDIT, "fees.fees_due": EDIT},

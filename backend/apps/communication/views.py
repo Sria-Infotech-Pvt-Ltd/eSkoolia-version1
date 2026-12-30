@@ -305,7 +305,7 @@ class HolidayCalendarViewSet(BaseCommunicationViewSet):
     serializer_class = HolidayCalendarSerializer
 
     def get_queryset(self):
-        queryset = Holiday.objects.select_related("school", "academic_year")
+        queryset = Holiday.objects.select_related("school", "academic_year").filter(is_day_off=True)
         return queryset.filter(Q(school=self.request.user.school) | Q(school__isnull=True))
 
     def perform_create(self, serializer):

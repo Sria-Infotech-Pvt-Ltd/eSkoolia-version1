@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 from django.db.models import F, Q
 from django.utils import timezone
 
+from .answers import Assistant
 from .models import FAQEntry, MessageTemplate, PersonalCalendarEvent, planner_week
 from .serializers import (
     BotQueryLogWriteSerializer,
@@ -25,6 +26,17 @@ def _school_override_or_default(model, school_id, topic_key):
         if override:
             return override
     return model.objects.filter(school_id__isnull=True, topic_key=topic_key, is_active=True).first()
+
+
+class AskView(APIView):
+    """POST {"q": "who is absent today"} - an answer from the school's records, or an empty reply when it is not known."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        question = str(request.data.get("q") or "").strip()[:200]
+        found = Assistant(request.user, question).answer() if question else None
+        return Response(found.data() if found else {"reply": "", "pages": [], "student_id": None})
 
 
 class FAQListView(APIView):

@@ -150,18 +150,3 @@ export function StaffDocuments({ documents, requests, own, mayDecide, onDone }: 
     </>
   );
 }
-
-/** On the staff list: papers of the whole school that wait for HR. */
-export function PapersToCheck({ mayDecide }: { mayDecide: boolean }) {
-  const [rows, setRows] = useState<PaperRequest[]>([]);
-  const load = useCallback(() => {
-    apiRequestWithRefresh<{ results: PaperRequest[] }>(URL_, { cache: "no-store", silent401: true }).then((r) => setRows(r.results)).catch(() => setRows([]));
-  }, []);
-  useEffect(load, [load]);
-  if (!rows.length) return null;
-  return (
-    <Card title={`Staff documents to check (${rows.length})`}>
-      {rows.map((r) => <RequestRow key={r.id} row={r} own={false} mayDecide={mayDecide} onDone={load} />)}
-    </Card>
-  );
-}

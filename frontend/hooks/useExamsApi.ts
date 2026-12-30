@@ -2,14 +2,22 @@
  * Examination module API hooks — uses the project's existing apiRequestWithRefresh
  * pattern (see hooks/useHrApi.ts for the template this mirrors).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { ApiError } from "@/lib/api-error";
 import type {
   AdmitCardSetting,
   ClassOption,
   CommandCenterSummary,
   ExamAttendanceCriteria,
   ExamAttendanceStudentRow,
+  ExamDays,
+  ExamDraft,
+  ExamDraftStart,
+  ExamDraftWishes,
+  ExamPaperDay,
+  ExamSectionOverview,
+  ExamSectionSheet,
   ExamGradeScaleGroup,
   ExamGradeScale,
   ExamMarkRegisterRow,
@@ -20,6 +28,7 @@ import type {
   ExamReportStudentOption,
   ExamResultPublish,
   ExamResultPublishSearchResponse,
+  ExamRoomSeats,
   ExamRoutineRow,
   ExamScheduleCriteria,
   ExamSetupCriteria,
@@ -39,6 +48,8 @@ import type {
   SubjectOption,
 } from "@/types/exams";
 
+import type { ExamPlan, PlanBlock } from "@/lib/exam-plan";
+
 const BASE = "/api/v1/exams";
 
 // ─── Generic fetch hook (same shape as useHrApi.ts::useFetch) ────────────────
@@ -47,7 +58,10 @@ function useFetch<T>(url: string, deps: unknown[] = [], fetchOptions?: { silent4
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const asked = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const turn = ++asked.current; // an older, slower answer never replaces a newer one
     if (!url) {
       setData(null);
       setLoading(false);
@@ -57,11 +71,11 @@ function useFetch<T>(url: string, deps: unknown[] = [], fetchOptions?: { silent4
     setError(null);
     try {
       const result = await apiRequestWithRefresh<T>(url, { method: "GET", silent401: fetchOptions?.silent401 });
-      setData(result);
+      if (turn === asked.current) setData(result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      if (turn === asked.current) setError(e instanceof Error ? e.message : "Request failed");
     } finally {
-      setLoading(false);
+      if (turn === asked.current) setLoading(false);
     }
   }, [url, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -69,14 +83,7 @@ function useFetch<T>(url: string, deps: unknown[] = [], fetchOptions?: { silent4
   return { data, loading, error, refetch: fetchData };
 }
 
-export class ExamsApiError extends Error {
-  errors?: Record<string, unknown>;
-  constructor(message: string, errors?: Record<string, unknown>) {
-    super(message);
-    this.name = "ExamsApiError";
-    this.errors = errors;
-  }
-}
+export { ApiError as ExamsApiError };
 
 async function throwExamsApiError(res: Response): Promise<never> {
   const text = await res.text();
@@ -101,7 +108,7 @@ async function throwExamsApiError(res: Response): Promise<never> {
   } catch {
     // Response wasn't JSON — fall back to the raw text as the message.
   }
-  throw new ExamsApiError(message, errors);
+  throw new ApiError(message, errors);
 }
 
 async function postJson<T>(path: string, body: unknown, method: "POST" | "PUT" | "PATCH" = "POST"): Promise<T> {
@@ -224,6 +231,15 @@ export function useExamSetupAnalytics() {
   return useFetch<ExamSetupAnalyticsRow[]>(`${BASE}/exam-setup/analytics/`);
 }
 
+/** The whole setup of an exam, and a suggestion for every class taken from `like` (0: start afresh). */
+export function fetchExamPlan(examId: number, like?: number) {
+  return apiRequestWithRefresh<ExamPlan>(`${BASE}/exam-setup/plan/?exam=${examId}${like === undefined ? "" : `&like=${like}`}`, { method: "GET" });
+}
+
+export function saveExamPlan(examId: number, token: string, classes: PlanBlock[]) {
+  return postJson<ExamPlan>("/exam-setup/plan/", { exam: examId, token, classes });
+}
+
 export interface ConfiguredExamRow {
   id: number;
   exam_name: string;
@@ -307,7 +323,7 @@ export function useAdmitCardIndex() {
 }
 
 export async function searchAdmitCard(payload: { exam: number; class_id: number; section: number }) {
-  return postJson<{ exam_id: number; class_id: number; section_id: number; records: ExamPlanStudentRecord[]; old_admit_ids: number[] }>(
+  return postJson<{ exam_id: number; class_id: number; section_id: number; records: ExamPlanStudentRecord[]; papers: ExamPaperDay[]; old_admit_ids: number[] }>(
     "/exam-plan/admit-card/search/",
     payload,
   );
@@ -415,6 +431,52 @@ export function useExamMarksProgress(examId: number | null, classId?: number, se
   return useFetch<ExamMarksProgressSummary>(examId ? `${BASE}/exam-marks/progress-summary/?${q.toString()}` : "", [examId, classId, sectionId]);
 }
 
+/** Every class of an exam: roll call, marks, checks and how far its result is. */
+export function useExamOverview(examId: number | null) {
+  return useFetch<{ sections: ExamSectionOverview[] }>(examId ? `${BASE}/exam-marks/overview/?exam=${examId}` : "", [examId]);
+}
+
+/** The same for one class, with every student's marks. */
+export function useExamSectionSheet(examId: number | null, classId: number | null, sectionId: number | null) {
+  return useFetch<ExamSectionSheet>(
+    examId && classId && sectionId ? `${BASE}/exam-marks/overview/?exam=${examId}&class_id=${classId}&section=${sectionId}` : "",
+    [examId, classId, sectionId],
+  );
+}
+
+export async function remindMissingMarks(payload: { exam: number; class_id?: number; section?: number | null; subject?: number }) {
+  return postJson<{ reminded: string[]; without_teacher: string[]; closed: boolean }>("/exam-marks/overview/", payload);
+}
+
+/** What a timetable draft starts from: classes, subjects and the hours the school usually has. */
+export function useDraftStart(examId: number | null) {
+  return useFetch<ExamDraftStart>(examId ? `${BASE}/exam-schedule/draft/?exam=${examId}` : "");
+}
+
+/** A whole timetable worked out by the server. Nothing is stored. */
+export const draftExamTimetable = (wishes: ExamDraftWishes) => postJson<ExamDraft>("/exam-schedule/draft/", wishes);
+
+/** Stores the draft that was shown; `token` says which one that was. */
+export const saveExamTimetable = (wishes: ExamDraftWishes, token: string) =>
+  postJson<{ saved: number; moved: number }>("/exam-schedule/draft/", { ...wishes, save: true, token });
+
+export function useExamSeating(examId: number, day: string) {
+  return useFetch<ExamRoomSeats[]>(day ? `${BASE}/exam-schedule/seating/?exam=${examId}&date=${day}` : "");
+}
+
+/** Admit cards for every class of the exam at once. */
+export const makeAllAdmitCards = (examId: number) =>
+  postJson<{ made: number; already: number; held_back: number; without_days: number }>("/exam-plan/admit-card/make-all/", { exam: examId });
+
+/** The days of an exam, and what is in each other's way from today on. `exam` says whose days they are. */
+export function useExamDays(examId: number | null) {
+  return useFetch<ExamDays>(examId ? `${BASE}/exam-schedule/clashes/?exam=${examId}` : "", [examId]);
+}
+
+export async function settleExamClashes(payload: { id: string; agreed: string } | { all: true; exam: number }) {
+  return postJson<{ done: string[] }>("/exam-schedule/clashes/", payload);
+}
+
 export async function searchExamMarksReport(payload: { exam: number; subject: number; class_id: number; section?: number }) {
   return postJson<{ marks_registers: ExamMarkRegisterRow[]; marks_entry_form: { id: number; exam_title: string; exam_mark: string }[]; search_info: Record<string, string> }>(
     "/exam-marks/report-search/",
@@ -442,6 +504,13 @@ export async function storeExamMarks(payload: {
   exam_id: number; class_id: number; section_id?: number | null; subject_id: number; markStore: Record<string, ExamMarksStoreRow>;
 }) {
   return postJson<{ message: string; saved: number; not_entered: number; partly_entered: number }>("/exam-marks/store/", payload);
+}
+
+/** Ready remarks for the marks sheet on the screen; nothing is saved. */
+export async function suggestExamRemarks(payload: {
+  exam: number; subject: number; class_id: number; section?: number; students: { student: number; marks: Record<string, string>; absent: boolean }[];
+}) {
+  return postJson<{ remarks: Record<string, string[]> }>("/exam-marks/remarks/", payload);
 }
 
 /** Lets the teacher change a handed-in marks sheet again. */
@@ -527,6 +596,6 @@ export async function searchExamStudentReport(payload: { exam: number; class_id:
 }
 
 // ─── Command Center ───────────────────────────────────────────────────────────
-export function useExamCommandCenterSummary() {
-  return useFetch<CommandCenterSummary>(`${BASE}/exam-command-center/summary/`);
+export function useExamCommandCenterSummary(examId: number | null, ready = true, fresh?: unknown) {
+  return useFetch<CommandCenterSummary>(ready ? `${BASE}/exam-command-center/summary/${examId ? `?exam=${examId}` : ""}` : "", [fresh]);
 }

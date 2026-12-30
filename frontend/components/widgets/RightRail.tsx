@@ -8,6 +8,7 @@ import { WeekAhead } from './cockpit/WeekAhead';
 import { NotificationsInbox } from './cockpit/NotificationsInbox';
 import { CallsQueue } from './cockpit/CallsQueue';
 import { QuickBroadcast } from './cockpit/QuickBroadcast';
+import { UpcomingEvents } from '@/components/calendar/UpcomingEvents';
 import { PinnedNotes } from './cockpit/PinnedNotes';
 
 export function RightRail({ className }: { className?: string }) {
@@ -19,6 +20,7 @@ export function RightRail({ className }: { className?: string }) {
       {FEATURES.aiMorningBrief && isEnabled('morning-brief') && <MorningBrief />}
       {isEnabled('smart-todo')     && <SmartTodoList />}
       {isEnabled('week-ahead')     && <WeekAhead />}
+      {isEnabled('academic-strip') && <UpcomingEvents href="/academics/calendar" />}
       {isEnabled('notifications')  && <NotificationsInbox />}
       {isEnabled('calls-queue')    && <CallsQueue />}
       {isEnabled('broadcast')      && <QuickBroadcast />}

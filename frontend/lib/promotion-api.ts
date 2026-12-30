@@ -9,6 +9,7 @@ export type PromotionRecord = {
   admission_no: string;
   from_class: number | null;
   from_class_name?: string;
+  from_class_order?: number;
   from_section: number | null;
   from_section_name?: string;
   to_class: number | null;
@@ -58,6 +59,10 @@ export const promotionApi = {
 
   getBatchByYear: (yearName: string) =>
     apiRequestWithRefresh<PromotionBatch>(`/api/v1/students/promotion-batches/by-year/${encodeURIComponent(yearName)}/`),
+
+  /** What this student really studies, for naming the subjects of concern. */
+  subjects: (batchId: number, recordId: number) =>
+    apiRequestWithRefresh<string[]>(`/api/v1/students/promotion-batches/${batchId}/subjects/?record_id=${recordId}`),
 
   updateRecord: (
     batchId: number,
