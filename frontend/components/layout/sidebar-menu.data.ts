@@ -212,7 +212,6 @@ export const sidebarMenu: SidebarItem[] = [
     icon: "/icons/sidebar/settings-section.svg",
     children: [
       { id: "general-settings", name: "General Settings", route: "/setup" },
-      { id: "schools", name: "Schools", route: "/setup/schools" },
       { id: "class-periods", name: "Class Periods", route: "/setup/class-periods" },
     ],
   },

@@ -135,7 +135,7 @@ export default function ExamSetupPage() {
         {good && <p className={s.good} role="status">{good.text}{good.next && <Link href="/exams/schedule" className="erp-btn">Make the timetable <ArrowRight size={13} /></Link>}</p>}
 
         {examTypeId && !plan && !bad && <p className={s.hint} style={{ padding: 20 }}>Opening the exam…</p>}
-        {plan && !plan.classes.length && <div className="erp-empty"><strong>No classes yet</strong>Add your classes and sections first. <Link href="/academics/foundation">Open Academics</Link></div>}
+        {plan && !plan.classes.length && <div className="erp-empty"><strong>No classes yet</strong>Add your classes and sections first. <Link href="/academics/core-setup">Open Foundation</Link></div>}
 
         {plan && plan.classes.length > 0 && (
           <>

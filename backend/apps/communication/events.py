@@ -275,7 +275,7 @@ def document_decided(row):
         notify_user(row.school, row.staff.user, f"Document {row.status}",
                     f"Your document \"{row.title or row.get_document_type_display()}\" was {row.status}."
                     + (f" {row.decision_note}" if row.decision_note else ""),
-                    event="document_decided", link_url="/teacher/profile" if row.staff.user.resolve_portal_type() == "teacher" else "/settings")
+                    event="document_decided", link_url="/teacher/profile" if row.staff.user.resolve_portal_type() == "teacher" else _inbox_of(row.staff.user))
 
 
 @_never_break
