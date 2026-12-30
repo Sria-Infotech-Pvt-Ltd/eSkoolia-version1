@@ -10,6 +10,7 @@ function statusToAttendanceType(status: string): string {
   if (status === 'present') return 'P';
   if (status === 'absent') return 'A';
   if (status === 'late') return 'L';
+  if (status === 'half_day') return 'F';
   return 'P';
 }
 
@@ -59,6 +60,7 @@ function mapSummaryToKpis(data: {
   late: number;
   unmarked: number;
   rte_at_risk?: number;
+  present_pct?: number;
 }) {
   const total = data.total_students || 0;
   const present = data.present || 0;
@@ -71,14 +73,13 @@ function mapSummaryToKpis(data: {
     late_today: late,
     classes_marked: 0,
     total_classes: 0,
-    present_pct: total > 0 ? Math.round((present / total) * 100) : 0,
-    weekly_avg_pct: total > 0 ? Math.round((present / total) * 100) : 0,
+    present_pct: data.present_pct ?? 0,
+    weekly_avg_pct: data.present_pct ?? 0,
     chronic_absentees: 0,
     rte_at_risk: data.rte_at_risk ?? 0,
     absent_with_reason: data.absent_with_reason ?? 0,
     late_student_name: null,
     late_minutes: null,
-    delta_pct: 0,
   };
 }
 

@@ -26,7 +26,7 @@ const TABS: Array<{ key: ProfileTab; label: string; icon: React.ReactNode }> = [
 // ─── Raw API shapes ────────────────────────────────────────────────────────────
 interface AttRec { id: number; attendance_date: string; attendance_type: 'P' | 'A' | 'L' | 'F' | 'H'; notes?: string; }
 interface FeeAsgn { id: number; fees_type?: string | { id: number; name: string }; due_date: string; amount: number; net_amount: number; paid_amount: number; due_amount: number; status: string; }
-interface FeePay { id: number; amount_paid: number; method: string; paid_at: string; transaction_reference?: string; assignment?: number; }
+interface FeePay { id: number; paid_for?: string; status?: string; amount_paid: number; method: string; paid_at: string; transaction_reference?: string; assignment?: number; }
 interface ExMark { subject: string; exam_name: string; obtained: number; full_marks: number; absent: boolean; }
 interface BehAsgn { id: number; incident_title: string; point: number; created_at: string; assigned_by?: string; }
 interface RawDoc { id: number; document_type?: string; title: string; is_verified: boolean; uploaded_at: string; file_url?: string; }
@@ -507,10 +507,15 @@ function FeesTab({ profile: p, feeAssignments, feePayments }: { profile: Profile
         <div style={{ fontSize: 12.5, color: 'var(--ink-3)', padding: '8px 0' }}>No payments recorded yet.</div>
       ) : sortedPayments.slice(0, 10).map((r, i) => (
         <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 9, marginBottom: 5 }}>
-          <span style={{ flex: 1, fontSize: 12.5, color: 'var(--ink-1)' }}>{fmtDate(r.paid_at)}{r.transaction_reference ? ` · Ref: ${r.transaction_reference}` : ''}</span>
+          <span style={{ flex: 1, fontSize: 12.5, color: 'var(--ink-1)' }}>
+            {r.paid_for || 'School fee'}
+            <span style={{ display: 'block', fontSize: 11, color: 'var(--ink-3)' }}>{fmtDate(r.paid_at)} · PMT-{r.id}{r.transaction_reference ? ` · Ref: ${r.transaction_reference}` : ''}</span>
+          </span>
           <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{r.method || '—'}</span>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-1)' }}>{fmtAmt(r.amount_paid)}</span>
-          <span style={{ fontSize: 10, fontWeight: 700, color: '#059669', background: '#D1FAE5', padding: '2px 7px', borderRadius: 20 }}>paid</span>
+          {r.status && r.status !== 'posted'
+            ? <span style={{ fontSize: 10, fontWeight: 700, color: '#E0463A', background: '#FEE2E2', padding: '2px 7px', borderRadius: 20 }}>{r.status.startsWith('pending') ? 'to confirm' : r.status}</span>
+            : <span style={{ fontSize: 10, fontWeight: 700, color: '#059669', background: '#D1FAE5', padding: '2px 7px', borderRadius: 20 }}>paid</span>}
         </div>
       ))}
     </div>

@@ -23,6 +23,7 @@ from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from apps.core.refusals import refuse
+from apps.students.roll_order import by_roll
 from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.attendance.holiday_utils import get_calendar_holiday
@@ -401,6 +402,7 @@ class TeacherAttendanceFetchView(APIView):
 
         school_id = request.user.school_id
         from apps.attendance.absence import mark_reported_absences
+        from apps.attendance.rates import low_attendance_count, this_year
         mark_reported_absences(school_id)
         from django.db.models import Q
         students = list(
@@ -412,7 +414,7 @@ class TeacherAttendanceFetchView(APIView):
             .filter(
                 Q(current_section_id=section_id) | Q(current_section_id__isnull=True)
             )
-            .order_by("roll_no", "id")
+            .order_by(*by_roll(), "id")
             .values("id", "admission_no", "first_name", "last_name", "roll_no")
         )
 
@@ -460,6 +462,12 @@ class TeacherAttendanceFetchView(APIView):
             "can_edit": can_edit,
             "is_holiday": calendar_holiday is not None,
             "holiday_name": calendar_holiday.name if calendar_holiday else None,
+            "rte_at_risk": low_attendance_count(
+                StudentAttendance.objects.filter(
+                    student_id__in=student_ids, school_id=school_id, attendance_date__lte=attendance_date, **this_year(school_id),
+                ),
+                "student_id",
+            ),
         })
 
 
@@ -843,7 +851,7 @@ class HomeworkSubmissionsListView(APIView):
 
         submissions = HomeworkSubmission.objects.select_related('student', 'created_by').filter(
             homework=homework,
-        ).order_by('student__roll_no', 'student__first_name')
+        ).order_by(*by_roll("student__"), 'student__first_name')
         return Response(
             HomeworkSubmissionSerializer(submissions, many=True, context={'request': request}).data,
         )

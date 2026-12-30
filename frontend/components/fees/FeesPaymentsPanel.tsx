@@ -11,6 +11,7 @@ type FeedItem = {
   id: string;
   initials: string;
   name: string;
+  paidFor: string;
   amount: string;
   method: string;
   time: string;
@@ -41,6 +42,7 @@ function normalizePaymentStatus(status: string): FeedStatus {
   if (raw === "pending_clearance") return "Pending Clearance";
   if (raw === "pending_reconciliation") return "Pending Reconciliation";
   if (raw === "reversed") return "Reversed";
+  if (raw === "bounced") return "Bounced";
   return raw ? status.replace(/_/g, " ") : "Unknown";
 }
 
@@ -104,6 +106,7 @@ export default function FeesPaymentsPanel() {
           id: p.id.toString(),
           initials,
           name: name || "Unknown Student",
+          paidFor: p.paid_for || "School fee",
           amount: fmtAmt(Number(p.amount_paid)),
           method: p.method,
           time,
@@ -291,6 +294,7 @@ export default function FeesPaymentsPanel() {
                     <div style={{ fontSize: 12.5, color: "var(--ink-3, #A0A3B8)" }}>
                       Rs. {item.amount} via {item.method} · {item.time}
                     </div>
+                    <div style={{ fontSize: 12.5, color: "var(--ink-2, #5B5E72)" }}>{item.paidFor}</div>
                   </div>
                   <div style={{
                     fontSize: 12.5, fontWeight: 600, flexShrink: 0,

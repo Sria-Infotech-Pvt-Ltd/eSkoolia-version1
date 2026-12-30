@@ -46,13 +46,15 @@ function Skeleton({ h = 16, w = "100%" }: { h?: number; w?: string | number }) {
 // ── Calendar grid ─────────────────────────────────────────────────────────────
 
 function CalendarGrid({
-  year, month, days, holidays,
+  year, month, days, holidays, weeklyOffs,
 }: {
   year: number; month: number;
   days: AttendanceDay[];
   holidays: { date: string; title: string }[];
+  weeklyOffs: string[];
 }) {
   const dayMap = new Map(days.map((d) => [d.date, d.type]));
+  const offs = new Set(weeklyOffs);
   const holidayMap = new Map(holidays.map((h) => [h.date, h.title]));
 
   const firstDay = new Date(year, month - 1, 1).getDay();
@@ -89,7 +91,7 @@ function CalendarGrid({
           return (
             <div
               key={i}
-              title={holiday ?? (type ? TYPE_CONFIG[type]?.label : undefined)}
+              title={holiday ?? (type ? TYPE_CONFIG[type]?.label : offs.has(dateStr) ? "Weekly off" : undefined)}
               style={{
                 aspectRatio: "1",
                 display: "flex",
@@ -109,6 +111,9 @@ function CalendarGrid({
                 <span style={{ fontSize: 8, fontWeight: 700, color: cfg?.color, lineHeight: 1, marginTop: 1 }}>
                   {type === "F" ? "½" : type}
                 </span>
+              )}
+              {!type && !holiday && offs.has(dateStr) && (
+                <span style={{ fontSize: 8, fontWeight: 600, color: "var(--ink-3)", lineHeight: 1, marginTop: 1 }}>Off</span>
               )}
               {!type && holiday && (
                 <span style={{ fontSize: 8, fontWeight: 700, color: TYPE_CONFIG.H.color, lineHeight: 1, marginTop: 1 }}>H</span>
@@ -228,7 +233,7 @@ export default function AttendancePage() {
               </div>
             )}
             {!loading && !error && !ctxLoading && data && (
-              <CalendarGrid year={year} month={month} days={data.days} holidays={data.holidays} />
+              <CalendarGrid year={year} month={month} days={data.days} holidays={data.holidays} weeklyOffs={data.weekly_offs ?? []} />
             )}
             {noData && (
               <div style={{ padding: 20, textAlign: "center", color: "var(--ink-3)", fontSize: 13 }}>

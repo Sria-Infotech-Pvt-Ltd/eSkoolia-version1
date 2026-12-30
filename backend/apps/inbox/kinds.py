@@ -131,7 +131,7 @@ def prepare(kind, *, student, staff, for_date, changes, subject, reason, file):
         from apps.attendance.models import StudentAttendance
 
         kept["for_date"], mark = _day(for_date), _mark(changes, STUDENT_MARKS)
-        if not school_day(student.school_id, for_date):
+        if not school_day(student.school_id, for_date, student.current_class):
             raise ValidationError({"for_date": "School was closed on this day."})
         now = StudentAttendance.objects.filter(student=student, attendance_date=for_date).first()
         if now and now.attendance_type == mark:

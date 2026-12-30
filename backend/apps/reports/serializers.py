@@ -87,6 +87,7 @@ class AccountsFeeCollectionRowSerializer(serializers.Serializer):
     class_name = serializers.CharField(allow_blank=True)
     section_name = serializers.CharField(allow_blank=True)
     fees_type = serializers.CharField(allow_blank=True)
+    paid_for = serializers.CharField(allow_blank=True)
     amount_paid = serializers.DecimalField(max_digits=14, decimal_places=2)
     method = serializers.CharField(allow_blank=True)
     payment_status = serializers.CharField(allow_blank=True)

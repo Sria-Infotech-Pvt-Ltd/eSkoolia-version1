@@ -77,6 +77,8 @@ export type FeesAssignment = {
   student: number;
   fees_type: number;
   fees_type_name?: string;
+  /** The fee and its term, month or year, e.g. "Tuition Fee (Term 2)". */
+  fee_label?: string;
   due_date: string;
   amount: string;
   discount_amount: string;
@@ -90,6 +92,8 @@ export type FeesPayment = {
   assignment: number;
   student: number;
   student_name: string;
+  /** What the money was for, as it was named on the day it was paid. */
+  paid_for?: string;
   amount_paid: string;
   method: "cash" | "bank" | "online" | "wallet" | "cheque";
   transaction_reference?: string;

@@ -422,6 +422,11 @@ class Payment(models.Model):
     paid_at = models.DateTimeField()
     
     transaction_reference = models.CharField(max_length=255, blank=True, null=True)
+    # Kept with the payment, so an old receipt reads the same after a fee is renamed.
+    paid_for = models.CharField(
+        max_length=255, blank=True, default='', editable=False,
+        help_text="What the money was for, as it was named on the day it was paid.",
+    )
     note = models.TextField(blank=True)
 
     collected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='collected_payments')

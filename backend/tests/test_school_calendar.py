@@ -126,6 +126,6 @@ def test_fees_due_are_on_the_parents_calendar_until_they_are_paid(people, school
     tuition = FeesType.objects.create(academic_year=people["year"], fees_group=group, gl_code="4001-TUITION", name="Tuition", amount=5000, created_by=admin)
     fee = FeeAssignment.objects.create(academic_year=people["year"], student=child, fees_type=tuition, amount=Decimal("5000"), due_date=date(2026, 12, 10), created_by=admin)
     due = feed(people["parents"][0], child)
-    assert [(i["kind"], i["detail"]) for i in due] == [("fee", "Tuition: \u20b95,000.00")]
+    assert [(i["kind"], i["detail"]) for i in due] == [("fee", "Tuition (December 2026): \u20b95,000.00")]
     Payment.objects.create(assignment=fee, student=child, amount_paid=Decimal("5000"), status="posted", collected_by=admin, paid_at=timezone.now(), method="cash")
     assert feed(people["parents"][0], child) == []

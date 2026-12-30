@@ -581,6 +581,10 @@ tr.date-alert:hover {
   flex-wrap: wrap;
 }
 
+.report-field {
+  margin-bottom: 14px;
+}
+
 .report-field label {
   display: block;
   font-size: 13px;

@@ -29,6 +29,6 @@ class AbsenceReportSerializer(serializers.ModelSerializer):
             student=student, cancelled_at__isnull=True, from_date__lte=end, to_date__gte=start,
         ).exists():
             raise serializers.ValidationError({"from_date": "You have already reported an absence for these days."})
-        if not any(school_day(student.school_id, day) for day in days_of(AbsenceReport(from_date=start, to_date=end))):
+        if not any(school_day(student.school_id, day, student.current_class) for day in days_of(AbsenceReport(from_date=start, to_date=end))):
             raise serializers.ValidationError({"from_date": "The school is closed then, so there is nothing to report."})
         return attrs

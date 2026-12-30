@@ -208,7 +208,7 @@ export default function FeesCollectionPanel() {
       uniqueAsgns.forEach((a, i) => {
         const amt      = parseFloat(a.amount || "0");
         const off      = parseFloat(a.discount_amount || "0") + parseFloat(a.concession_amount || "0");
-        const feeLabel = a.fees_type_name || `Fee Assignment ${i + 1}`;
+        const feeLabel = a.fee_label || a.fees_type_name || `Fee Assignment ${i + 1}`;
         totalDue = paise(totalDue + amt - off);
 
         // Payments still being cleared also reduce what's owed (a bounced or reversed one does not),
@@ -249,9 +249,9 @@ export default function FeesCollectionPanel() {
         const sLabel = PAYMENT_STATUS[p.status] || p.status || "";
         ledger.push({
           date: (p.paid_at || "").split("T")[0] || "2025-01-01",
-          title: `${settled ? "Payment received" : "Payment"} — ${mLabel}`,
+          title: `${settled ? "Payment received" : "Payment"}: ${p.paid_for || "School fee"}`,
           // Only settled money changes the balance; the rest is listed as a note.
-          note: [`PMT-${p.id}`, p.transaction_reference, sLabel, settled ? "" : `${fmtRs(pAmt)} not counted in the balance`].filter(Boolean).join(" · "),
+          note: [`PMT-${p.id}`, mLabel, p.transaction_reference, sLabel, p.note, settled ? "" : `${fmtRs(pAmt)} not counted in the balance`].filter(Boolean).join(" · "),
           amount: settled ? pAmt : null,
           type: settled ? "credit" : "note",
         });
@@ -292,7 +292,7 @@ export default function FeesCollectionPanel() {
     const recordOf = new Map(studentsData.map((s: any) => [String(s.id), s]));
     const feeOf = new Map(assignments.map((a: any) => [String(a.id), a]));
     return [...paymentsList]
-      .sort((a, b) => (b.id || 0) - (a.id || 0))  // newest first
+      .sort((a, b) => String(b.paid_at || "").localeCompare(String(a.paid_at || "")) || (b.id || 0) - (a.id || 0))  // newest first
       .map((p) => {
         const stuRecord = studentOf.get(String(p.student));
         const stuData   = recordOf.get(String(p.student));
@@ -306,7 +306,7 @@ export default function FeesCollectionPanel() {
           student: name,
           admNo:   stuData?.admission_no || stuRecord?.admNo || `STU-${p.student}`,
           cls:     stuRecord?.cls || stuData?.current_class_name || "—",
-          feeName: asgn?.fees_type_name || "",
+          feeName: p.paid_for || asgn?.fee_label || "School fee",
           amount:  parseFloat(p.amount_paid || "0"),
           method:  p.method || "cash",
           status:  p.status || "posted",
@@ -337,7 +337,7 @@ export default function FeesCollectionPanel() {
   const { me, can } = usePermissions();
   const canCorrect = can("fees.fees_collection.edit");
   // Confirming a cheque / transfer, or taking a payment back.
-  const [change, setChange] = useState<{ id: number; student: string; amount: number; to: "posted" | "bounced" | "reversed" } | null>(null);
+  const [change, setChange] = useState<{ id: number; student: string; feeName: string; amount: number; to: "posted" | "bounced" | "reversed" } | null>(null);
   const [changeReason, setChangeReason] = useState("");
   const [changing, setChanging] = useState(false);
   // payments is derived from INIT_PAYMENTS (reactive memo) — no separate state needed
@@ -349,7 +349,7 @@ export default function FeesCollectionPanel() {
     const words = paymentSearch.trim().toLowerCase();
     return INIT_PAYMENTS.filter((p) =>
       (!paymentStatus || (paymentStatus === "pending" ? p.status.startsWith("pending_") : p.status === paymentStatus))
-      && (!words || [p.student, p.admNo, p.rcpt, p.txRef].some((text) => String(text ?? "").toLowerCase().includes(words))));
+      && (!words || [p.student, p.admNo, p.rcpt, p.txRef, p.feeName, p.noteText].some((text) => String(text ?? "").toLowerCase().includes(words))));
   }, [INIT_PAYMENTS, paymentSearch, paymentStatus]);
   const paymentPages = Math.max(1, Math.ceil(shownPayments.length / paymentsPerPage));
   const paymentsFrom = (Math.min(paymentPage, paymentPages) - 1) * paymentsPerPage;
@@ -447,7 +447,7 @@ export default function FeesCollectionPanel() {
           transaction_reference: REFERENCE_LABEL[method] ? reference.trim() : "",
           note: [note.trim(), `Received by ${receivedBy}, ${counter}`].filter(Boolean).join(" · "),
         } as any);
-        paid.push({ id: saved.id, feeName: due.label, amount: dueAmt, status: saved.status || "posted" });
+        paid.push({ id: saved.id, feeName: saved.paid_for || due.label, amount: dueAmt, status: saved.status || "posted" });
       }
       setShowConfirm(false);
       toast_(`Receipt ${paid.map(p => `PMT-${p.id}`).join(", ")} saved for ${selected.name}.`);
@@ -504,6 +504,9 @@ export default function FeesCollectionPanel() {
   // When a single due is selected the user may enter a partial amount.
   const total = selDues.length === 1 ? (parseFloat(amtPaid)||0) : paise(selDues.reduce((s,d)=>s+d.amount,0));
 
+  // The same words the saved payment and its receipt will carry.
+  const payingFor = (due: Due) => selDues.length === 1 && total > 0 && total < due.amount ? `${due.label}, part payment` : due.label;
+
   // One receipt for one or more payments taken together from the same student.
   const printReceipt = async (
     lines: Pick<typeof INIT_PAYMENTS[0], "id" | "feeName" | "amount" | "status">[],
@@ -546,7 +549,7 @@ ${pair("Class", info.cls)}${pair("Paid by", METHOD_LABEL[info.method] || info.me
 ${pair("Academic Year", branding.academicYear)}${pair("Status", statuses)}
 ${pair("Reference", info.txRef)}${pair("Received by", info.receivedBy)}
 </div>
-<table><thead><tr><th>Fee</th><th>Amount</th></tr></thead>
+<table><thead><tr><th>Paid for</th><th>Amount</th></tr></thead>
 <tbody>${lines.map(l => `<tr><td>${escapeHtml(l.feeName || "School fee")}</td><td>${rs(l.amount)}</td></tr>`).join("")}</tbody>
 <tfoot><tr><td>Total paid</td><td>${rs(sum)}</td></tr></tfoot></table>
 ${info.noteText ? `<p><b>Note:</b> ${escapeHtml(info.noteText)}</p>` : ""}
@@ -641,7 +644,11 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
     // ── TABLE ROWS ───────────────────────────────────────────────
     selected.fullLedger.forEach((e, i) => {
       const hasNote = !!e.note;
-      const rowH = hasNote ? 14 : 10;
+      // A long remark goes on to a second line instead of running off the page.
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      const noteLines: string[] = hasNote ? doc.splitTextToSize(e.note, CW - 64) : [];
+      const rowH = hasNote ? 11 + 3 * noteLines.length : 10;
       checkPage(rowH);
 
       if (i % 2 === 0) {
@@ -673,7 +680,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
         doc.setFont("helvetica", "normal");
         doc.setFontSize(7);
         doc.setTextColor(160, 163, 184);
-        doc.text(e.note, M + 32, y + 11);
+        doc.text(noteLines, M + 32, y + 11);
       }
 
       // Amount
@@ -854,7 +861,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
                     <input type="checkbox" checked={checked.has(due.id)} onChange={()=>toggle(due.id)} style={{accentColor:"#6D4AFF",width:16,height:16,flexShrink:0} as React.CSSProperties}/>
                     <div style={{flex:1}}>
                       <div style={{fontSize:13.5,fontWeight:600,color:"#181B2A"}}>{due.label}</div>
-                      <div style={{fontSize:12,color:"#A0A3B8",marginTop:2}}>Due {due.due}</div>
+                      <div style={{fontSize:12,color:"#A0A3B8",marginTop:2}}>Due {fmtDate(due.due)}</div>
                     </div>
                     <div style={{fontSize:13.5,fontWeight:600,color:"#181B2A"}}>{fmtRs(due.amount)}</div>
                   </label>
@@ -906,7 +913,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
               {/* Note */}
               <div style={{marginBottom:20}}>
                 <div style={{fontSize:10.5,fontWeight:700,letterSpacing:"0.07em",color:"#A0A3B8",marginBottom:7}}>NOTE</div>
-                <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Add a note (optional)"
+                <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Anything to remember about this payment, e.g. the rest will be paid on 5 January (optional)"
                   style={{width:"100%",minHeight:76,border:"1px solid #E8E8EE",borderRadius:9,padding:"10px 12px",fontSize:13.5,resize:"vertical",boxSizing:"border-box",fontFamily:"inherit"}}/>
               </div>
 
@@ -942,7 +949,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
                 {[
                   {l:"Student",       v:selected.name},
                   {l:"Class / Adm No",v:`${selected.cls} / ${selected.admNo}`},
-                  ...selDues.map(d=>({l:d.label,v:fmtRs(d.amount)})),
+                  ...selDues.map(d=>({l:payingFor(d),v:fmtRs(selDues.length===1?total:d.amount)})),
                   {l:"Payment Method",v:method},
                 ].map((r,i)=>(
                   <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"5px 0",borderBottom:"1px solid #F8F8F8"}}>
@@ -1173,7 +1180,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
               </div>
             </div>
             <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-              <input type="search" value={paymentSearch} onChange={e=>{setPaymentSearch(e.target.value);setPaymentPage(1);}} aria-label="Search payments" placeholder="Student, admission no., receipt or reference"
+              <input type="search" value={paymentSearch} onChange={e=>{setPaymentSearch(e.target.value);setPaymentPage(1);}} aria-label="Search payments" placeholder="Student, fee, receipt or reference"
                 style={{height:34,width:290,border:"1px solid #E8E8EE",borderRadius:9,padding:"0 12px",fontSize:13}}/>
               <select value={paymentStatus} onChange={e=>{setPaymentStatus(e.target.value);setPaymentPage(1);}} aria-label="Payment status" style={{height:34,border:"1px solid #E8E8EE",borderRadius:9,padding:"0 10px",fontSize:13}}>
                 <option value="">Every status</option><option value="pending">To be confirmed</option><option value="posted">Posted</option><option value="reversed">Reversed</option><option value="bounced">Bounced</option>
@@ -1189,7 +1196,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
               <table style={{width:"100%",borderCollapse:"collapse"}}>
                 <thead>
                   <tr style={{background:"#F8F8FB"}}>
-                    {["#","DATE","STUDENT","AMOUNT","METHOD","STATUS","ACTIONS"].map(h=>(
+                    {["#","DATE","STUDENT","PAID FOR","AMOUNT","METHOD","STATUS","ACTIONS"].map(h=>(
                       <th key={h} style={TH}>{h}</th>
                     ))}
                   </tr>
@@ -1210,8 +1217,9 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
                       <tr key={p.id} className="fc-row" style={{borderBottom:i<paymentRows.length-1?"1px solid #E8E8EE":"none"}}>
                         <td style={{...TD,fontWeight:600,fontSize:12,color:"#6D4AFF"}}>{p.rcpt}</td>
                         <td style={{...TD,fontSize:12,color:"#A0A3B8",whiteSpace:"nowrap"}}>{p.date||"—"}</td>
-                        <td style={{...TD,fontWeight:600}}>{p.student}</td>
-                        <td style={{...TD,fontWeight:700,color:"#181B2A"}}>{fmtRs(p.amount)}</td>
+                        <td style={{...TD,fontWeight:600}}>{p.student}<div style={{fontSize:12,fontWeight:400,color:"#A0A3B8"}}>{p.cls}</div></td>
+                        <td style={{...TD,color:"#181B2A"}}>{p.feeName}{p.noteText&&<div style={{fontSize:12,color:"#A0A3B8"}}>{p.noteText}</div>}</td>
+                        <td style={{...TD,fontWeight:700,color:"#181B2A",whiteSpace:"nowrap"}}>{fmtRs(p.amount)}</td>
                         <td style={{...TD,fontSize:12}}>{METHOD_LABEL[p.method]||p.method}{p.txRef&&<div style={{color:"#A0A3B8"}}>{p.txRef}</div>}</td>
                         <td style={TD}>
                           <span style={{fontSize:11.5,fontWeight:600,padding:"3px 10px",borderRadius:20,background:cfg.bg,color:cfg.color,border:`1px solid ${cfg.border}`,whiteSpace:"nowrap"}}>
@@ -1221,10 +1229,10 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
                         <td style={TD}>
                           <button style={oBtn(true)} onClick={()=>void printReceipt([p], p, window.open("", "_blank", "width=960,height=800"))}>Receipt</button>
                           {canCorrect&&p.status.startsWith("pending_")&&(
-                            <button style={{...pBtn(true),marginLeft:6}} onClick={()=>setChange({id:p.id,student:p.student,amount:p.amount,to:"posted"})}>Confirm received</button>
+                            <button style={{...pBtn(true),marginLeft:6}} onClick={()=>setChange({id:p.id,student:p.student,feeName:p.feeName,amount:p.amount,to:"posted"})}>Confirm received</button>
                           )}
                           {canCorrect&&!TAKEN_BACK.includes(p.status)&&(
-                            <button style={{...oBtn(true),marginLeft:6,color:"#dc2626"}} onClick={()=>setChange({id:p.id,student:p.student,amount:p.amount,to:p.status==="pending_clearance"?"bounced":"reversed"})}>
+                            <button style={{...oBtn(true),marginLeft:6,color:"#dc2626"}} onClick={()=>setChange({id:p.id,student:p.student,feeName:p.feeName,amount:p.amount,to:p.status==="pending_clearance"?"bounced":"reversed"})}>
                               {p.status==="pending_clearance"?"Bounced":"Reverse"}
                             </button>
                           )}
@@ -1233,7 +1241,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
                     );
                   })}
                   {shownPayments.length===0&&(
-                    <tr><td colSpan={7} style={{...TD,textAlign:"center",color:"#A0A3B8",padding:"48px 0"}}>{INIT_PAYMENTS.length===0?"No payments have been posted yet.":"No payment matches. Try another name or status."}</td></tr>
+                    <tr><td colSpan={8} style={{...TD,textAlign:"center",color:"#A0A3B8",padding:"48px 0"}}>{INIT_PAYMENTS.length===0?"No payments have been posted yet.":"No payment matches. Try another name or status."}</td></tr>
                   )}
                 </tbody>
               </table>
@@ -1254,7 +1262,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
               {change.to==="posted"?"Has this money arrived?":change.to==="bounced"?"Mark this cheque as bounced?":"Reverse this payment?"}
             </div>
             <div style={{fontSize:13.5,color:"#5B5E72",marginBottom:16}}>
-              PMT-{change.id} · {change.student} · {fmtRs(change.amount)}. {change.to==="posted"?"It will be counted as collected.":"The amount becomes due again. The payment stays in the records with your reason."}
+              PMT-{change.id} · {change.student} · {change.feeName} · {fmtRs(change.amount)}. {change.to==="posted"?"It will be counted as collected.":"The amount becomes due again. The payment stays in the records with your reason."}
             </div>
             {change.to!=="posted"&&(
               <textarea value={changeReason} onChange={e=>setChangeReason(e.target.value)} aria-label="Reason" placeholder="Reason (needed)"
@@ -1301,7 +1309,7 @@ ${declarationHtml(branding, "fee_receipt", { studentName: info.student })}
               <div style={{border:"1px solid #E8E8EE",borderRadius:10,overflow:"hidden",marginBottom:20}}>
                 {selDues.map((d,i)=>(
                   <div key={d.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 16px",borderBottom:"1px solid #F0F0F0",background:"#FAFAFF"}}>
-                    <span style={{fontSize:12.5,color:"#5B5E72"}}>{d.label}</span>
+                    <span style={{fontSize:12.5,color:"#5B5E72"}}>{payingFor(d)}</span>
                     <span style={{fontSize:12.5,fontWeight:600,color:"#181B2A"}}>{fmtRs(selDues.length===1?total:d.amount)}</span>
                   </div>
                 ))}

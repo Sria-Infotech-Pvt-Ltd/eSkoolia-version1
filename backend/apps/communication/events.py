@@ -74,7 +74,7 @@ def fee_received(payment):
     }.get(payment.status, "has been recorded and will be confirmed after checking")
     title = "Fee payment not received" if payment.status in ("bounced", "reversed") else "Fee payment received"
     notify_user(student.school, parent, title,
-                f"The payment of Rs. {payment.amount_paid} for {student.first_name} {state}. Receipt no. {payment.pk}.",
+                f"The payment of Rs. {payment.amount_paid} for {student.first_name}, {payment.paid_for}, {state}. Receipt no. PMT-{payment.pk}.",
                 event="fee_received", link_url="/parent/fees", dedupe_key=f"fee:{payment.pk}:{payment.status}")
 
 

@@ -49,6 +49,7 @@ class ReportQueryService:
             "amount_paid",
             "method",
             "transaction_reference",
+            "paid_for",
             "student__admission_no",
             "student__first_name",
             "student__last_name",
@@ -76,6 +77,7 @@ class ReportQueryService:
                 Q(student__admission_no__icontains=keyword)
                 | _by_name("student__first_name", "student__last_name", keyword)
                 | Q(transaction_reference__icontains=keyword)
+                | Q(paid_for__icontains=keyword)
             )
 
         return queryset.order_by("-paid_at", "-id")

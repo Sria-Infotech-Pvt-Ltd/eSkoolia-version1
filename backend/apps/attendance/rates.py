@@ -24,3 +24,23 @@ def attended_percent(present=0, late=0, half_day=0, absent=0, *, digits=1, **_ig
         return None
     percent = (present + late + half_day / 2) * 100 / marked
     return round(percent, digits) if digits else round(percent)
+
+
+LOW_ATTENDANCE = 75  # percent
+
+
+def this_year(school_id):
+    """Filter that keeps attendance to the school's current academic year; everything when none is set."""
+    from apps.core.models import AcademicYear
+
+    year = AcademicYear.objects.filter(school_id=school_id, is_current=True).first()
+    return {"attendance_date__gte": year.start_date} if year and year.start_date else {}
+
+
+def low_attendance_count(rows, person):
+    """How many people in these attendance rows came on fewer than 75% of the days they were marked.
+
+    `person` is the field that names them: "student_id" or "staff_id".
+    """
+    percents = (attended_percent(**counts) for counts in rows.order_by().values(person).annotate(**count_types()).values(*count_types()))
+    return sum(percent is not None and percent < LOW_ATTENDANCE for percent in percents)

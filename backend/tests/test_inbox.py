@@ -30,7 +30,7 @@ PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
 def world(school, monkeypatch, settings, tmp_path):
     settings.MEDIA_ROOT = tmp_path
     one = World(school)
-    monkeypatch.setattr(absence, "school_day", lambda school_id, day: True)
+    monkeypatch.setattr(absence, "school_day", lambda *day: True)
     ClassTeacherAssignment.objects.create(school=school, academic_year=one.year, school_class=one.grade, section=one.a, teacher=one.teacher)
     one.staff = Staff.objects.get(user=one.teacher)
     one.day = timezone.localdate() - timedelta(days=1)

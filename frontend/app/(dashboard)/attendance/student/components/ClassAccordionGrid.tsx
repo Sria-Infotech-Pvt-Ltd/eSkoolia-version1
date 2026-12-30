@@ -6,6 +6,9 @@ import SectionTabs from './SectionTabs';
 import AttendanceTable from './AttendanceTable';
 import BulkActionBar from './BulkActionBar';
 import AttendanceRing from './AttendanceRing';
+import { DayOffTag } from "@/components/attendance/DayOff";
+import type { DayOff } from "@/hooks/useDaysOff";
+import { attendedPercent } from '../utils/attendanceHelpers';
 
 interface SectionInnerBarProps {
   present: number;
@@ -42,6 +45,7 @@ interface SectionFooterProps {
   present: number;
   absent: number;
   late: number;
+  halfDay: number;
   total: number;
   signedInCount: number;
   onMarkAllPresent: () => void;
@@ -49,10 +53,10 @@ interface SectionFooterProps {
   onReset: () => void;
   onSave: () => void;
 }
-function SectionFooter({ present, absent, late, total, signedInCount, onMarkAllPresent, onSignOutAll, onReset, onSave }: SectionFooterProps) {
+function SectionFooter({ present, absent, late, halfDay, total, signedInCount, onMarkAllPresent, onSignOutAll, onReset, onSave }: SectionFooterProps) {
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   // Issue #4: disable "All Present" once every student has been marked.
-  const allMarked = total > 0 && (present + absent + late) >= total;
+  const allMarked = total > 0 && (present + absent + late + halfDay) >= total;
   return (
     <>
       <div className="px-5 py-2.5 border-t border-[#F1F1F5] bg-[#FAFAFD] flex items-center justify-between flex-wrap gap-2">
@@ -60,6 +64,7 @@ function SectionFooter({ present, absent, late, total, signedInCount, onMarkAllP
           <span className="flex items-center gap-1 text-[11px] font-medium text-[#3A3A4A]"><span className="w-1.5 h-1.5 rounded-full bg-[#0A8C5A] inline-block" />{present} present</span>
           <span className="flex items-center gap-1 text-[11px] font-medium text-[#3A3A4A]"><span className="w-1.5 h-1.5 rounded-full bg-[#C2264E] inline-block" />{absent} absent</span>
           <span className="flex items-center gap-1 text-[11px] font-medium text-[#3A3A4A]"><span className="w-1.5 h-1.5 rounded-full bg-[#B4721B] inline-block" />{late} late</span>
+          {halfDay > 0 && <span className="flex items-center gap-1 text-[11px] font-medium text-[#3A3A4A]"><span className="w-1.5 h-1.5 rounded-full bg-[#7B61FF] inline-block" />{halfDay} half day</span>}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -136,9 +141,8 @@ function SectionBody({ classId, sectionId, sectionSummary, students, loading, se
   const present = students.filter((s) => s.status === 'present').length;
   const absent = students.filter((s) => s.status === 'absent').length;
   const late = students.filter((s) => s.status === 'late').length;
-  const pct = students.length > 0
-    ? Math.max(0, Math.min(100, Math.round(((present + late) / students.length) * 100)))
-    : 0;
+  const halfDay = students.filter((s) => s.status === 'half_day').length;
+  const pct = attendedPercent(students);
   const handleSignOutAll = () => {
     if (readOnly) return;
     students
@@ -161,7 +165,7 @@ function SectionBody({ classId, sectionId, sectionSummary, students, loading, se
           <span className="text-[10px] text-[#9CA0AE] italic">Read-only</span>
         </div>
       ) : (
-        <SectionFooter present={present} absent={absent} late={late} total={students.length} signedInCount={signedInCount} onMarkAllPresent={() => onBulkMark(classId, sectionId, 'present')} onSignOutAll={handleSignOutAll} onReset={() => onReset(classId, sectionId)} onSave={() => onSave(classId, sectionId)} />
+        <SectionFooter present={present} absent={absent} late={late} halfDay={halfDay} total={students.length} signedInCount={signedInCount} onMarkAllPresent={() => onBulkMark(classId, sectionId, 'present')} onSignOutAll={handleSignOutAll} onReset={() => onReset(classId, sectionId)} onSave={() => onSave(classId, sectionId)} />
       )}
     </div>
   );
@@ -192,11 +196,12 @@ interface ClassCardProps {
   onOpenNote: (classId: number, sectionId: number, student: Student, mode?: 'add' | 'view') => void;
   readOnly?: boolean;
   dateMode?: 'today' | 'past' | 'future';
+  dayOff?: DayOff | null;
   onMarkAllPresentForClass?: (classId: number) => void;
   onMarkAllAbsentForClass?: (classId: number) => void;
 }
 
-function ClassCard({ cls, isOpen, onToggle, activeSectionId, onSectionChange, students, loadingStudents, selectedRows, searchQuery, statusFilter, sectionFilter, onSelectionChange, onToggleAbsent, onEditStatusPrompt, onToggleLunch, onSignIn, onSignOut, onBulkMark, onBulkSignIn, onSave, onReset, onOpenNote, readOnly = false, dateMode, onMarkAllPresentForClass, onMarkAllAbsentForClass }: ClassCardProps) {
+function ClassCard({ cls, isOpen, onToggle, activeSectionId, onSectionChange, students, loadingStudents, selectedRows, searchQuery, statusFilter, sectionFilter, onSelectionChange, onToggleAbsent, onEditStatusPrompt, onToggleLunch, onSignIn, onSignOut, onBulkMark, onBulkSignIn, onSave, onReset, onOpenNote, readOnly = false, dateMode, dayOff = null, onMarkAllPresentForClass, onMarkAllAbsentForClass }: ClassCardProps) {
   const [showMarkAll, setShowMarkAll] = useState(false);
   const [markAllCooldown, setMarkAllCooldown] = useState(false);
   const filteredSections = sectionFilter === 'all' ? cls.sections : cls.sections.filter((sec) => { const name = (sec.name || '').trim().toUpperCase(); const target = sectionFilter.toUpperCase(); return name === target || name.endsWith(` ${target}`) || name.replace(/^SECTION\s+/i, '') === target; });
@@ -222,17 +227,20 @@ function ClassCard({ cls, isOpen, onToggle, activeSectionId, onSectionChange, st
   const localPresentMarked = allLoaded.filter((s) => s.status === 'present').length;
   const localAbsent = allLoaded.filter((s) => s.status === 'absent').length;
   const localLate = allLoaded.filter((s) => s.status === 'late').length;
+  const localHalfDay = allLoaded.filter((s) => s.status === 'half_day').length;
 
   const totalPresent = allSectionsLoaded ? localPresentMarked : (cls.total_present ?? 0);
   const totalAbsent = allSectionsLoaded ? localAbsent : (cls.total_absent ?? 0);
   const totalLate = allSectionsLoaded ? localLate : (cls.total_late ?? 0);
-  const totalForPct = cls.total_students;
+  const totalHalfDay = allSectionsLoaded ? localHalfDay : (cls.total_half_day ?? 0);
+  const accountedFor = totalPresent + totalLate + totalHalfDay + totalAbsent;
 
   // Issue #9: percentage and status must derive from the SAME counts shown in
   // the badges, otherwise users see "3 present" alongside "0% / Attendance
   // Needed". Use totalPresent (the value rendered) as the numerator.
-  const rawPct = totalForPct > 0
-    ? Math.round(((totalPresent + totalLate) / totalForPct) * 100)
+  // Late came and a half day counts as half, out of those marked: the rule every page uses.
+  const rawPct = accountedFor > 0
+    ? Math.round(((totalPresent + totalLate + totalHalfDay / 2) / accountedFor) * 100)
     : 0;
   // Issue #6: never display impossible values.
   const attendancePct = Math.max(0, Math.min(100, rawPct));
@@ -240,7 +248,6 @@ function ClassCard({ cls, isOpen, onToggle, activeSectionId, onSectionChange, st
   // Attendance status badge logic — derive from the same numbers shown in the
   // badges so the UI is internally consistent.
   const totalLoaded = cls.total_students;
-  const accountedFor = totalPresent + totalLate + totalAbsent;
   const attendanceStatus: 'needed' | 'in_progress' | 'complete' | 'none' =
     totalLoaded === 0 ? 'none' :
     accountedFor === 0 ? 'needed' :
@@ -265,11 +272,13 @@ function ClassCard({ cls, isOpen, onToggle, activeSectionId, onSectionChange, st
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E4F6ED] text-[#0A8C5A] whitespace-nowrap">{totalPresent} present</span>
           {totalAbsent > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE8EE] text-[#C2264E] whitespace-nowrap">{totalAbsent} absent</span>}
           {totalLate > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FDF1DC] text-[#B4721B] whitespace-nowrap">{totalLate} late</span>}
+          {totalHalfDay > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F5F3FF] text-[#7C3AED] whitespace-nowrap">{totalHalfDay} half day</span>}
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F1F1F5] text-[#6B6B7B] whitespace-nowrap">{filteredSections.length} {filteredSections.length === 1 ? 'section' : 'sections'}</span>
-          {dateMode !== 'future' && attendanceStatus === 'needed' && (
+          <DayOffTag off={dayOff} />
+          {!dayOff && dateMode !== 'future' && attendanceStatus === 'needed' && (
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE8EE] text-[#C2264E] whitespace-nowrap">Attendance Needed</span>
           )}
-          {dateMode !== 'future' && attendanceStatus === 'in_progress' && (
+          {!dayOff && dateMode !== 'future' && attendanceStatus === 'in_progress' && (
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FDF1DC] text-[#B4721B] whitespace-nowrap">In Progress</span>
           )}
           {dateMode !== 'future' && attendanceStatus === 'complete' && (
@@ -361,14 +370,16 @@ export interface ClassAccordionGridProps {
   dateMode?: 'today' | 'past' | 'future';
   selectedDate?: string;
   onRequestUnlock?: () => void;
-  isSundayLocked?: boolean;
+  weeklyOffLocked?: boolean;
+  /** The holiday or weekly off a class has on the selected date. */
+  dayOffOf?: (classId: number) => DayOff | null;
   onMarkAllPresentForClass?: (classId: number) => void;
   onMarkAllAbsentForClass?: (classId: number) => void;
   isEditUnlocked?: boolean;
   onLogoutPastEdit?: () => void;
 }
 
-export default function ClassAccordionGrid({ classes, levelFilter, searchQuery, statusFilter, sectionFilter, openClasses, onToggleClass, activeSections, onSectionChange, students, loadingStudents, selectedRows, onSelectionChange, onToggleAbsent, onEditStatusPrompt, onToggleLunch, onSignIn, onSignOut, onBulkMark, onBulkSignIn, onSave, onReset, onOpenNote, readOnly = false, dateMode = 'today', selectedDate, onRequestUnlock, isSundayLocked = false, onMarkAllPresentForClass, onMarkAllAbsentForClass, isEditUnlocked = false, onLogoutPastEdit }: ClassAccordionGridProps) {
+export default function ClassAccordionGrid({ classes, levelFilter, searchQuery, statusFilter, sectionFilter, openClasses, onToggleClass, activeSections, onSectionChange, students, loadingStudents, selectedRows, onSelectionChange, onToggleAbsent, onEditStatusPrompt, onToggleLunch, onSignIn, onSignOut, onBulkMark, onBulkSignIn, onSave, onReset, onOpenNote, readOnly = false, dateMode = 'today', selectedDate, onRequestUnlock, weeklyOffLocked = false, dayOffOf, onMarkAllPresentForClass, onMarkAllAbsentForClass, isEditUnlocked = false, onLogoutPastEdit }: ClassAccordionGridProps) {
   const q = searchQuery.trim().toLowerCase();
   const visible = classes.filter((cls) => {
     if (levelFilter !== 'all' && cls.level !== levelFilter) return false;
@@ -456,7 +467,7 @@ export default function ClassAccordionGrid({ classes, levelFilter, searchQuery, 
           </div>
         </div>
       )}
-      {isSundayLocked && (
+      {weeklyOffLocked && (
         <div className="flex items-center justify-between gap-3 mb-3 px-4 py-3 rounded-xl border border-[#C5BEFF] bg-[#F5F3FF]">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-7 h-7 flex-shrink-0 rounded-lg bg-[#EDE9FE] flex items-center justify-center">
@@ -465,8 +476,8 @@ export default function ClassAccordionGrid({ classes, levelFilter, searchQuery, 
               </svg>
             </span>
             <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-[#4C1D95] leading-tight">Today is Sunday — attendance is read-only</p>
-              <p className="text-[11px] text-[#6D28D9] leading-tight mt-0.5">Sunday attendance is locked by default. Login to edit if needed.</p>
+              <p className="text-[12px] font-semibold text-[#4C1D95] leading-tight">Today is a weekly off — attendance is read-only</p>
+              <p className="text-[11px] text-[#6D28D9] leading-tight mt-0.5">Attendance is not needed. Login to edit if the school is open for a special working day.</p>
             </div>
           </div>
           {onRequestUnlock && (
@@ -480,7 +491,7 @@ export default function ClassAccordionGrid({ classes, levelFilter, searchQuery, 
         </div>
       )}
       {visible.map((cls) => (
-        <ClassCard key={cls.id} cls={cls} isOpen={openClasses.has(cls.id)} onToggle={onToggleClass} activeSectionId={activeSections[cls.id]} onSectionChange={onSectionChange} students={students} loadingStudents={loadingStudents} selectedRows={selectedRows} searchQuery={searchQuery} statusFilter={statusFilter} sectionFilter={sectionFilter} onSelectionChange={onSelectionChange} onToggleAbsent={onToggleAbsent} onEditStatusPrompt={onEditStatusPrompt} onToggleLunch={onToggleLunch} onSignIn={onSignIn} onSignOut={onSignOut} onBulkMark={onBulkMark} onBulkSignIn={onBulkSignIn} onSave={onSave} onReset={onReset} onOpenNote={onOpenNote} readOnly={readOnly} dateMode={dateMode} onMarkAllPresentForClass={onMarkAllPresentForClass} onMarkAllAbsentForClass={onMarkAllAbsentForClass} />
+        <ClassCard key={cls.id} cls={cls} dayOff={dayOffOf?.(cls.id) ?? null} isOpen={openClasses.has(cls.id)} onToggle={onToggleClass} activeSectionId={activeSections[cls.id]} onSectionChange={onSectionChange} students={students} loadingStudents={loadingStudents} selectedRows={selectedRows} searchQuery={searchQuery} statusFilter={statusFilter} sectionFilter={sectionFilter} onSelectionChange={onSelectionChange} onToggleAbsent={onToggleAbsent} onEditStatusPrompt={onEditStatusPrompt} onToggleLunch={onToggleLunch} onSignIn={onSignIn} onSignOut={onSignOut} onBulkMark={onBulkMark} onBulkSignIn={onBulkSignIn} onSave={onSave} onReset={onReset} onOpenNote={onOpenNote} readOnly={readOnly} dateMode={dateMode} onMarkAllPresentForClass={onMarkAllPresentForClass} onMarkAllAbsentForClass={onMarkAllAbsentForClass} />
       ))}
     </div>
   );

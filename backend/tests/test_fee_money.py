@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from apps.access_control.models import Permission, Role, UserRole
 from apps.core.models import AcademicYear
-from apps.fees.models import AuditEvent, FeeAssignment, FeeSchedule, FeesGroup, FeesType, LedgerEntry, Payment
+from apps.fees.models import AuditEvent, FeeAssignment, FeeSchedule, FeesGroup, FeesType, LedgerEntry, Payment, TermSettings
 from apps.fees.services import FeeService, paid_between, schedule_total
 from apps.students.models import Guardian, Student
 from apps.tenancy.models import School
@@ -283,3 +283,50 @@ def test_a_fee_group_or_year_in_use_is_kept_with_a_plain_reason(money):
     year = money["client"].delete(f"/api/v1/core/academic-years/{money['year'].pk}/")
     assert year.status_code == 400 and "cannot be deleted because it is in use" in str(year.data)
     assert Payment.objects.count() == 1 and FeesType.objects.filter(pk=money["kind"].pk).exists()
+
+
+def test_a_payment_says_what_it_was_for(money):
+    """The fee and its term are saved with the payment, shown everywhere, and stay as they were when the fee is renamed."""
+    kind, year, client = money["kind"], money["year"], money["client"]
+    kind.default_structure = "term_wise"
+    kind.save()
+    due = year.start_date + timedelta(days=20)
+    TermSettings.objects.create(
+        academic_year=year, term_number=1, term_name="Term 1", start_date=year.start_date,
+        end_date=year.start_date + timedelta(days=100), default_due_date=due, created_by=money["admin"],
+    )
+    fee = assign(money, amount="1000.00", concession_amount="0.00", due_date=due.isoformat()).data["id"]
+    label = f"{kind.name} (Term 1)"
+    assert client.get("/api/v1/fees/assignments/").data["results"][0]["fee_label"] == label
+
+    first = pay(money, fee, "400.00", note="Rest on Monday", paid_for="Something else").data
+    rest = pay(money, fee, "600.00").data
+    assert (first["paid_for"], first["note"]) == (f"{label}, part payment", "Rest on Monday")
+    assert rest["paid_for"] == f"{label}, balance payment"
+    assert label in LedgerEntry.objects.get(payment_id=rest["id"]).notes
+
+    kind.name = "Renamed Fee"
+    kind.save()
+    assert {p["paid_for"] for p in client.get("/api/v1/fees/payments/").data["results"]} == {first["paid_for"], rest["paid_for"]}
+
+    parent = APIClient()
+    parent.force_authenticate(money["parent"])
+    seen = parent.get(f"/api/v1/parent/fees/?child_id={money['student'].pk}").data["payments"]
+    assert [(p["paid_for"], p["amount"], "note" in p) for p in seen] == [(rest["paid_for"], 600.0, False), (first["paid_for"], 400.0, False)]
+
+    back = move(money, rest["id"], "reversed", "Paid twice").data
+    assert back["note"] == "Reversed: Paid twice" and back["paid_for"] == rest["paid_for"]
+
+
+@pytest.mark.parametrize("name, structure, expected", [
+    ("Bus Fee", "monthly", "Bus Fee (December 2026)"),
+    ("Annual Fee", "yearly", "Annual Fee (2026-27)"),
+    ("Tuition Fee", "term_wise", "Tuition Fee (December 2026)"),
+    ("Term 2 Tuition", "term_wise", "Term 2 Tuition"),
+    ("Bus Fee December 2026", "monthly", "Bus Fee December 2026"),
+    ("Picnic", "custom", "Picnic (due 14 December 2026)"),
+])
+def test_a_fee_is_named_with_its_month_term_or_year(name, structure, expected):
+    from apps.fees.naming import fee_period, with_period
+
+    assert with_period(name, fee_period(structure, date(2026, 12, 14), "2026-27", [])) == expected

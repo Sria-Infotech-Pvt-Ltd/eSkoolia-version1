@@ -8,6 +8,7 @@ from django.contrib.auth.models import AbstractBaseUser
 from django.utils import timezone
 
 from .models import FeeAssignment, FeeSchedule, Payment, LedgerEntry, AuditEvent, FeesType, FeesGroup
+from .naming import FeeNamer
 from apps.students.models import Student
 
 User = get_user_model()
@@ -344,6 +345,12 @@ class FeeService:
         if repeated:
             raise FeeServiceError(f"This payment was already saved a moment ago as PMT-{repeated.pk}.")
 
+        paid_for = FeeNamer()(assignment)
+        if amount_paid < due:
+            paid_for += ", part payment"
+        elif FeeService._taken(assignment):
+            paid_for += ", balance payment"
+
         payment = Payment.objects.create(
             assignment=assignment,
             student=assignment.student,
@@ -352,6 +359,7 @@ class FeeService:
             status=initial_status,
             paid_at=paid_at,
             transaction_reference=transaction_reference,
+            paid_for=paid_for,
             note=note,
             collected_by=collected_by,
         )
@@ -366,14 +374,14 @@ class FeeService:
                 entry_type='payment',
                 amount=-amount_paid,
                 created_by=collected_by,
-                notes=f"Payment received via {method}."
+                notes=f"Payment received via {method} for {paid_for}."
             )
 
         FeeService._create_audit_event(
             user=collected_by,
             event_type="payment.posted",
             instance=payment,
-            reason=f"Payment of {rupees(amount_paid)} for {assignment.fees_type.name} from {assignment.student} "
+            reason=f"Payment of {rupees(amount_paid)} for {paid_for} from {assignment.student} "
                    f"recorded via {method}{f', reference {transaction_reference}' if transaction_reference else ''}.",
         )
         
@@ -415,7 +423,10 @@ class FeeService:
             raise FeeServiceError("Enter the reason for taking this payment back.")
 
         payment.status = to_status
-        payment.save(update_fields=["status"])
+        if is_reversing:
+            # Kept with the payment, so the list and the receipt say why the money went back.
+            payment.note = " · ".join(filter(None, [payment.note.strip(), f"{to_status.capitalize()}: {reason.strip()}"]))
+        payment.save(update_fields=["status", "note"])
 
         # If a payment is settling now, create the negative 'payment' ledger entry.
         if is_settling:

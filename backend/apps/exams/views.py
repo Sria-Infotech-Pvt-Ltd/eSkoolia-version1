@@ -21,6 +21,7 @@ from apps.attendance.holiday_utils import holidays_for
 from apps.core.models import AcademicYear, Class, ClassRoom, Section, Subject
 from apps.hr.models import Staff
 from apps.students.models import Student
+from apps.students.roll_order import by_roll
 
 from . import admit_cards, clashes, drafting, journey, marks, moderation, overview, remarks, report_card, roll_call, seating
 from .forms import ExamTypeModelForm
@@ -1427,7 +1428,7 @@ class ExamMarksRegisterReportSearchAPIView(ExamTenantMixin, APIView):
 
         return Response(
             {
-                "marks_registers": ExamMarkRegisterSerializer(registers.order_by("student__roll_no", "student_id"), many=True).data,
+                "marks_registers": ExamMarkRegisterSerializer(registers.order_by(*by_roll("student__"), "student_id"), many=True).data,
                 "marks_entry_form": [
                     {"id": row.id, "exam_title": row.exam_title, "exam_mark": str(row.exam_mark)} for row in setup_qs
                 ],
@@ -1703,7 +1704,7 @@ class ExamReportIndexAPIView(ExamTenantMixin, APIView):
         exams = ExamType.objects.filter(**self.school_filter(request), active_status=True).order_by("id")
         classes = Class.objects.filter(**self.school_filter(request)).order_by("numeric_order", "name")
         sections = Section.objects.filter(school_class_id__in=classes.values_list("id", flat=True)).order_by("name")
-        students = Student.objects.filter(is_active=True, **self.school_filter(request)).order_by("roll_no", "id")
+        students = Student.objects.filter(is_active=True, **self.school_filter(request)).order_by(*by_roll(), "id")
 
         return Response(
             {
@@ -2472,7 +2473,7 @@ class OnlineExamMarksRegisterAPIView(ExamTenantMixin, APIView):
             current_section_id=exam.section_id,
             is_active=True,
             **self.school_filter(request),
-        ).order_by("roll_no", "id")
+        ).order_by(*by_roll(), "id")
         takes = OnlineExamTake.objects.filter(online_exam_id=exam.id, student_id__in=students.values_list("id", flat=True))
         present_students = list(takes.values_list("student_id", flat=True))
 
@@ -2502,7 +2503,7 @@ class OnlineExamResultAPIView(ExamTenantMixin, APIView):
         if not exam:
             return Response({"detail": "Online exam not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        takes = OnlineExamTake.objects.filter(online_exam_id=exam.id).select_related("student").order_by("student__roll_no", "student_id")
+        takes = OnlineExamTake.objects.filter(online_exam_id=exam.id).select_related("student").order_by(*by_roll("student__"), "student_id")
         present_students = list(takes.values_list("student_id", flat=True))
 
         return Response(
@@ -2605,7 +2606,7 @@ class ExamPlanAdmitCardSearchAPIView(ExamTenantMixin, APIView):
             current_section_id=data["section"],
             is_active=True,
             **self.school_filter(request),
-        ).order_by("roll_no", "id")
+        ).order_by(*by_roll(), "id")
         current_year = self.get_current_academic_year(self.get_school(request).id)
         old_ids = list(
             AdmitCard.objects.filter(
@@ -2792,7 +2793,7 @@ class ExamPlanSeatPlanSearchAPIView(ExamTenantMixin, APIView):
             current_section_id=data["section"],
             is_active=True,
             **self.school_filter(request),
-        ).order_by("roll_no", "id")
+        ).order_by(*by_roll(), "id")
         current_year = self.get_current_academic_year(self.get_school(request).id)
         old_ids = list(
             SeatPlan.objects.filter(

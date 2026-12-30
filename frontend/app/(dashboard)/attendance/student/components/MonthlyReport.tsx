@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { API_BASE_URL } from '@/lib/api';
 import { getToken } from '../utils/attendanceHelpers';
 import type { ClassInfo } from '../types';
+import { percentOf, percentOfTypes } from '../utils/attendanceHelpers';
 
 interface DailyRecord {
   id: number;
@@ -21,6 +22,7 @@ interface StudentTotal {
   present?: number;
   absent?: number;
   late?: number;
+  half_day?: number;
 }
 
 interface ReasonInsight {
@@ -364,12 +366,15 @@ export default function MonthlyReport({ selectedDate, classes }: MonthlyReportPr
   // ── Derived display data ────────────────────────────────────────
   const weekRanges = useMemo(() => getWeekRanges(active.month, active.year), [active.month, active.year]);
 
+  // Holidays are not school days, so they stay out of every count and percentage here.
+  const schoolRecords = useMemo(() => dailyRecords.filter((r) => r.attendance_type !== 'H'), [dailyRecords]);
+
   const weekCards: WeekCard[] = useMemo(() => {
     // Always compute from raw dailyRecords using the frontend's own Sun-Sat week ranges.
     // The backend `insights.weekly` uses a different week numbering (7-day blocks from day 1),
     // so using it here would show data from the wrong date ranges in each week card.
     return weekRanges.map(({ week, label, dateRange, start, end }) => {
-      const weekRecs = dailyRecords.filter((r) => {
+      const weekRecs = schoolRecords.filter((r) => {
         const day = new Date(`${r.attendance_date}T00:00:00`).getDate();
         return day >= start && day <= end;
       });
@@ -377,22 +382,21 @@ export default function MonthlyReport({ selectedDate, classes }: MonthlyReportPr
       const absent = weekRecs.filter((r) => r.attendance_type === 'A').length;
       const total = weekRecs.length;
       const schoolDays = new Set(weekRecs.map((r) => r.attendance_date)).size;
-      return { week, label, dateRange, present, absent, total, presentPct: total > 0 ? Math.round((present / total) * 100) : 0, schoolDays };
+      return { week, label, dateRange, present, absent, total, presentPct: percentOfTypes(weekRecs.map((r) => r.attendance_type)), schoolDays };
     });
-  }, [dailyRecords, weekRanges]);
+  }, [schoolRecords, weekRanges]);
 
   const weeksWithData = weekCards.filter((w) => w.total > 0);
-  const overallPresent = dailyRecords.filter((r) => r.attendance_type === 'P' || r.attendance_type === 'L').length;
-  const overallTotal = dailyRecords.length;
-  const overallPresentPct = overallTotal > 0 ? Math.round((overallPresent / overallTotal) * 100) : 0;
+  const overallPresent = schoolRecords.filter((r) => r.attendance_type === 'P' || r.attendance_type === 'L').length;
+  const overallPresentPct = percentOfTypes(schoolRecords.map((r) => r.attendance_type));
   const avgPresentPct = weeksWithData.length > 0
     ? Math.round(weeksWithData.reduce((s, w) => s + w.presentPct, 0) / weeksWithData.length) : 0;
 
   const reportPresentTotal = reportRows.reduce((s, r) => s + (r.present ?? 0), 0);
   const reportAbsentTotal = reportRows.reduce((s, r) => s + (r.absent ?? 0), 0);
   const reportLateTotal = reportRows.reduce((s, r) => s + (r.late ?? 0), 0);
-  const reportTotal = reportPresentTotal + reportAbsentTotal + reportLateTotal;
-  const reportPct = reportTotal > 0 ? Math.round((reportPresentTotal / reportTotal) * 100) : 0;
+  const reportHalfTotal = reportRows.reduce((s, r) => s + (r.half_day ?? 0), 0);
+  const reportPct = percentOf(reportPresentTotal, reportLateTotal, reportHalfTotal, reportAbsentTotal);
 
   const activeClass = classes.find((c) => c.id === active.classId);
   const activeSections = activeClass?.sections ?? [];
@@ -554,9 +558,9 @@ export default function MonthlyReport({ selectedDate, classes }: MonthlyReportPr
                   <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-[#EDE9FE] text-[#4729F4]">Avg</span>
                 </div>
                 <p className="text-[9px] text-[#9CA0AE] -mt-1.5">
-                  {weeksWithData.length} wk{weeksWithData.length !== 1 ? 's' : ''} · {new Set(dailyRecords.map(r => r.attendance_date)).size} school {new Set(dailyRecords.map(r => r.attendance_date)).size === 1 ? 'day' : 'days'}
+                  {weeksWithData.length} wk{weeksWithData.length !== 1 ? 's' : ''} · {new Set(schoolRecords.map(r => r.attendance_date)).size} school {new Set(schoolRecords.map(r => r.attendance_date)).size === 1 ? 'day' : 'days'}
                 </p>
-                {overallTotal > 0 ? (
+                {schoolRecords.length > 0 ? (
                   <>
                     {/* Bug 8: donut centre and legend MUST share one source of truth (weighted average). */}
                     <div className="flex justify-center"><DonutRing pct={overallPresentPct} size={60} /></div>
@@ -653,8 +657,7 @@ export default function MonthlyReport({ selectedDate, classes }: MonthlyReportPr
                     </thead>
                     <tbody>
                       {reportRows.map((row, idx) => {
-                        const t = (row.present ?? 0) + (row.absent ?? 0) + (row.late ?? 0);
-                        const pct = t > 0 ? Math.round(((row.present ?? 0) / t) * 100) : 0;
+                        const pct = percentOf(row.present, row.late, row.half_day, row.absent);
                         return (
                           <tr key={row.student_id ?? idx} className="border-t border-[#F0F0F6] hover:bg-[#FAFAFD] transition-colors">
                             <td className="px-4 py-2.5">
@@ -688,7 +691,7 @@ export default function MonthlyReport({ selectedDate, classes }: MonthlyReportPr
             )}
 
             {/* No data state */}
-            {overallTotal === 0 && !loading && (
+            {schoolRecords.length === 0 && !loading && (
               <div className="flex flex-col items-center justify-center py-8 text-center">
                 <div className="w-10 h-10 rounded-2xl bg-[#F8F6FF] flex items-center justify-center mb-3">
                   <svg className="w-5 h-5 text-[#9CA0AE]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

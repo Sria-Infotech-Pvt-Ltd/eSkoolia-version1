@@ -900,14 +900,16 @@ def _calendar_entry(h):
 def _calendar_fees_due(student, start, end):
     """What is still to be paid for this child, on the day it is due."""
     from apps.fees.models import FeeAssignment
+    from apps.fees.naming import FeeNamer
 
+    name_fee = FeeNamer()
     paid = Coalesce(Sum("payments__amount_paid", filter=Q(payments__status="posted")), Decimal("0"), output_field=DecimalField(max_digits=12, decimal_places=2))
     due = (FeeAssignment.objects.filter(student=student, due_date__range=(start, end)).annotate(paid=paid)
-           .annotate(left=F("amount") - F("discount_amount") - F("concession_amount") - F("paid")).filter(left__gt=0).select_related("fees_type"))
+           .annotate(left=F("amount") - F("discount_amount") - F("concession_amount") - F("paid")).filter(left__gt=0).select_related("fees_type", "academic_year"))
     days = {}
     for fee in due:
         names, total = days.setdefault(fee.due_date, ([], []))
-        names.append(fee.fees_type.name)
+        names.append(name_fee(fee))
         total.append(fee.left)
     return [{"date": day, "end_date": day, "title": "Fee due", "kind": "fee", "detail": f"{', '.join(names)}: \u20b9{sum(total):,.2f}"}
             for day, (names, total) in days.items()]

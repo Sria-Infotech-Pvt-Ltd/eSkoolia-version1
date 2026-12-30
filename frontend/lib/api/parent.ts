@@ -166,6 +166,7 @@ export interface AttendanceCalendar {
   child_name: string;
   days: AttendanceDay[];
   holidays: HolidayDay[];
+  weekly_offs?: string[];
   summary: AttendanceCalendarSummary;
 }
 
@@ -195,6 +196,18 @@ export interface FeeGroup {
   items: FeeItem[];
 }
 
+export interface FeePaid {
+  id: number;
+  receipt_no: string;
+  paid_on: string;
+  /** The fee and its term, month or year. */
+  paid_for: string;
+  amount: number;
+  method: string;
+  status: string;
+  status_label: string;
+}
+
 export interface FeesSummary {
   total_billed: number;
   total_paid: number;
@@ -206,6 +219,7 @@ export interface ChildFees {
   child_name: string;
   summary: FeesSummary;
   groups: FeeGroup[];
+  payments: FeePaid[];
 }
 
 /**

@@ -169,6 +169,36 @@ export default function FeesPage() {
           No fee records found for this child.
         </div>
       )}
+
+      {/* Payments already made, so a parent can see what each one was for */}
+      {!loading && !ctxLoading && (data?.payments?.length ?? 0) > 0 && (
+        <div style={{ border: "1px solid var(--bd)", borderRadius: 14, overflowX: "auto", marginTop: 20 }}>
+          <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--bd)", background: "var(--bg-2)", fontSize: 13, fontWeight: 700, color: "var(--ink-1)" }}>Payments made</div>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr>
+                {["Paid For", "Date", "Receipt No.", "Paid By", "Status", "Amount"].map((h) => (
+                  <th key={h} style={{ padding: "9px 16px", textAlign: h === "Amount" ? "right" : "left", fontWeight: 600, color: "var(--ink-3)", borderBottom: "1px solid var(--bd)", fontSize: 11.5 }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data?.payments.map((p, idx) => (
+                <tr key={p.id} style={{ borderTop: idx ? "1px solid var(--bd)" : "none" }}>
+                  <td style={{ padding: "11px 16px", color: "var(--ink-1)", fontWeight: 500 }}>{p.paid_for}</td>
+                  <td style={{ padding: "11px 16px", color: "var(--ink-3)", fontSize: 12, whiteSpace: "nowrap" }}>
+                    {new Date(p.paid_on + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  </td>
+                  <td style={{ padding: "11px 16px", color: "var(--ink-2)" }}>{p.receipt_no}</td>
+                  <td style={{ padding: "11px 16px", color: "var(--ink-2)" }}>{p.method}</td>
+                  <td style={{ padding: "11px 16px", color: p.status === "posted" ? "var(--ok)" : "var(--ink-2)" }}>{p.status === "posted" ? "Received" : p.status_label}</td>
+                  <td style={{ padding: "11px 16px", textAlign: "right", color: "var(--ink-1)", fontWeight: 500 }}>{fmtCurrency(p.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

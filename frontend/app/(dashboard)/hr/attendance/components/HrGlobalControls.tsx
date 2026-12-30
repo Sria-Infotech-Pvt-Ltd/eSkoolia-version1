@@ -1,5 +1,7 @@
 "use client";
 import React, { useState, useRef, useEffect } from "react";
+import { dayLabel, dayOffChip } from "@/components/attendance/DayOff";
+import type { DayOff } from "@/hooks/useDaysOff";
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -15,6 +17,8 @@ interface Props {
   deptNames: string[];
   onMarkAllVisible: (status: "P" | "A" | "L") => void;
   allVisibleMarked?: boolean;
+  /** Holidays and weekly offs, by date. */
+  daysOff?: Record<string, DayOff>;
 }
 
 function getWeekDates(centerDate: string): Date[] {
@@ -98,6 +102,7 @@ export default function HrGlobalControls({
   deptNames,
   onMarkAllVisible,
   allVisibleMarked = false,
+  daysOff = {},
 }: Props) {
   const dateStrip = getWeekDates(selectedDate);
   const today = fmt(new Date());
@@ -205,7 +210,7 @@ export default function HrGlobalControls({
           const state = chipState(d);
           const isSelected = ds === selectedDate;
           const isToday = d.getDate() === todayDate.getDate() && d.getMonth() === todayDate.getMonth() && d.getFullYear() === todayDate.getFullYear();
-          const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+          const off = daysOff[ds];
           return (
             <button
               key={ds}
@@ -216,14 +221,11 @@ export default function HrGlobalControls({
                   onDateChange(ds);
                 }
               }}
-              title={isWeekend ? "Weekend" : undefined}
-              className={`flex-shrink-0 flex flex-col items-center justify-center min-w-[46px] h-[38px] px-3 rounded-lg text-[11px] font-medium cursor-pointer border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${chipClass(state, isSelected, isToday)} ${isWeekend && !isSelected ? "opacity-50" : ""}`}
+              title={off?.name}
+              className={`flex-shrink-0 flex flex-col items-center justify-center min-w-[46px] h-[38px] px-3 rounded-lg text-[11px] font-medium cursor-pointer border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${chipClass(state, isSelected, isToday)} ${dayOffChip(off, isSelected)}`}
             >
-              <span className={`text-[9px] block mb-0.5 leading-none ${isToday ? "opacity-95 font-semibold" : "opacity-60"}`}>{DAY_NAMES[(d.getDay() + 6) % 7]}</span>
+              <span className={`text-[9px] block mb-0.5 leading-none ${isToday ? "opacity-95 font-semibold" : "opacity-60"}`}>{dayLabel(DAY_NAMES[(d.getDay() + 6) % 7], isToday, off)}</span>
               <span className="text-[13px] font-semibold leading-none">{d.getDate()}</span>
-              {isToday && (
-                <span className={`text-[8px] font-bold tracking-wider uppercase block leading-none rounded px-1 py-px mt-1 ${isSelected ? "text-white bg-white/20" : "text-[#0A8C5A] bg-[#DDF5EA]"}`}>Today</span>
-              )}
             </button>
           );
         })}

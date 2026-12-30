@@ -5,7 +5,7 @@ from io import BytesIO, StringIO
 
 from apps.core.refusals import refuse
 from apps.access_control.permission_classes import user_may
-from apps.attendance.rates import attended_percent, count_types
+from apps.attendance.rates import attended_percent, count_types, low_attendance_count, this_year
 from django.utils import timezone
 from django.http import HttpResponse
 from django.db import IntegrityError, models, transaction
@@ -21,8 +21,10 @@ from config.pagination import ApiPageNumberPagination
 
 from apps.core.models import AcademicYear, Class, Section
 from apps.students.models import Student
+from apps.students.roll_order import by_roll
 
 from .absence import mark_reported_absences, reports_for
+from .days_off import asked_range, class_week_offs, days_off, student_week_offs
 from .holiday_utils import get_calendar_holiday
 from .models import ATTENDANCE_TYPE_CHOICES, StudentAttendance
 from .serializers import (
@@ -346,7 +348,7 @@ class StudentSearchAPIView(AttendanceTenantMixin, APIView):
             **self.school_filter(request),
             )
             .filter(section_filter)
-            .order_by("id")
+            .order_by(*by_roll(), "id")
             .values("id", "admission_no", "first_name", "last_name", "roll_no")
         )
 
@@ -440,6 +442,30 @@ class StudentSearchAPIView(AttendanceTenantMixin, APIView):
             )
 
         return Response(response_data)
+
+class StudentDaysOffAPIView(APIView):
+    """Holidays and weekly offs for students. With class_id: for that class. Any signed-in user of the school may read it."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        first, last = asked_range(request)
+        school_id = request.user.school_id
+        classes = Class.objects.filter(school_id=school_id)
+        class_id = request.query_params.get("class_id")
+        if class_id:
+            if not class_id.isdigit():
+                return Response({"detail": "class_id must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+            offs = student_week_offs(school_id, get_object_or_404(classes, pk=class_id))
+        else:
+            offs = student_week_offs(school_id)
+        levels, usual = class_week_offs(school_id)
+        return Response({
+            "days": {str(day): off for day, off in days_off(school_id, first, last, offs).items()},
+            # Monday = 0, as levels may work on different days.
+            "week_offs": {str(c.pk): sorted(levels.get(c.level, usual)) for c in classes},
+        })
+
 
 class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
     """Parity with PHP studentAttendanceStore() with enhanced validation."""
@@ -1402,6 +1428,14 @@ class StudentAttendanceDailySummaryAPIView(AttendanceTenantMixin, APIView):
             "late": late,
             "half_day": half_day,
             "unmarked": unmarked,
+            "present_pct": attended_percent(present, late, half_day, absent, digits=0) or 0,
+            # Since the year began, up to the day being looked at.
+            "rte_at_risk": low_attendance_count(
+                StudentAttendance.objects.filter(
+                    student__is_active=True, attendance_date__lte=parsed_date, **school_filter, **this_year(request.user.school_id),
+                ),
+                "student_id",
+            ),
         })
 
 

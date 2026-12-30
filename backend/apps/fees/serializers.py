@@ -5,6 +5,7 @@ from django.db import models
 from django.utils import timezone
 from decimal import Decimal
 from .models import FeesGroup, FeesType, FeeAssignment, Payment, TermSettings, FeeSchedule, ConcessionRule, LateFeeRule, PaymentReconciliation, DueInteraction
+from .naming import FeeNamer
 from .services import SCHOOL_TZ
 from apps.core.field_rules import FieldRulesMixin
 from apps.core.models import Class, AcademicYear
@@ -237,11 +238,12 @@ class FeeAssignmentSerializer(FieldRulesMixin, serializers.ModelSerializer):
     total_paid = serializers.SerializerMethodField()
     net_due = serializers.SerializerMethodField()
     fees_type_name = serializers.CharField(source='fees_type.name', read_only=True)
+    fee_label = serializers.SerializerMethodField(help_text="The fee and its term, month or year.")
 
     class Meta:
         model = FeeAssignment
         fields = [
-            'id', 'academic_year', 'student', 'fees_type', 'fees_type_name', 'due_date',
+            'id', 'academic_year', 'student', 'fees_type', 'fees_type_name', 'fee_label', 'due_date',
             'amount', 'discount_amount', 'concession_amount',
             'status', 'total_paid', 'net_due',
             'created_at', 'created_by'
@@ -281,6 +283,12 @@ class FeeAssignmentSerializer(FieldRulesMixin, serializers.ModelSerializer):
             raise serializers.ValidationError({'discount_amount': 'Discount and concession together cannot be more than the fee amount.'})
         return attrs
 
+    def get_fee_label(self, obj):
+        # One namer for the whole list, so each year's terms are read once.
+        if not hasattr(self, '_name_fee'):
+            self._name_fee = FeeNamer()
+        return self._name_fee(obj)
+
     def get_total_paid(self, obj):
         # Use prefetch cache when available to avoid N+1 queries
         if hasattr(obj, '_prefetched_objects_cache') and 'payments' in obj._prefetched_objects_cache:
@@ -310,14 +318,15 @@ class PaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
         fields = [
-            'id', 'assignment', 'student', 'student_name', 'amount_paid', 'method', 'status',
+            'id', 'assignment', 'student', 'student_name', 'paid_for', 'amount_paid', 'method', 'status',
             'paid_at', 'transaction_reference', 'note',
             'collected_by', 'created_at'
         ]
         # student is derived from assignment.student by the service layer.
         # status is computed from payment method by the service layer.
+        # paid_for is worked out from the fee by the service layer.
         # Never let the client override these — it would break FeeService.post_payment().
-        read_only_fields = ['student', 'status', 'collected_by', 'created_at']
+        read_only_fields = ['student', 'paid_for', 'status', 'collected_by', 'created_at']
 
     def get_student_name(self, payment):
         return f'{payment.student.first_name} {payment.student.last_name or ""}'.strip()

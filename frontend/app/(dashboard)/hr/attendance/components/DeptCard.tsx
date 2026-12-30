@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { DayOffTag } from "@/components/attendance/DayOff";
+import type { DayOff } from "@/hooks/useDaysOff";
 import type { Department, Staff } from "@/types/hr";
 import type { StaffMark } from "../hooks/useHrAttendanceData";
 import StaffAbsentNoteDialog from "./StaffAbsentNoteDialog";
@@ -23,6 +25,8 @@ interface DeptCardProps {
   search: string;
   statusFilter: string;
   isToday?: boolean;
+  /** The holiday or weekly off a staff member has on the selected date. */
+  dayOffOf?: (member: Staff) => DayOff | null;
 }
 
 function ringColor(pct: number) {
@@ -62,6 +66,7 @@ export default function DeptCard({
   search,
   statusFilter,
   isToday = true,
+  dayOffOf,
 }: DeptCardProps) {
   useEffect(() => {
     if (open) {
@@ -303,6 +308,7 @@ export default function DeptCard({
                               <span className="text-[12px] font-semibold text-[#0B0B14] truncate max-w-[140px]">
                                 {s.full_name || s.first_name}
                               </span>
+                              {dayOffOf?.(s) && <span className="mt-0.5 flex"><DayOffTag off={dayOffOf(s)} /></span>}
                               {mk.note && (
                                 <div className="text-[10px] flex items-center gap-1 flex-wrap mt-0.5">
                                   <span className="text-[9px] font-bold text-[#B4721B] bg-[#FDF1DC] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 truncate max-w-[100px]">

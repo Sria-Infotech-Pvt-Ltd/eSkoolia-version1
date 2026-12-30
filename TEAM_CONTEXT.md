@@ -30,6 +30,9 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - Admission: a fillable form that parents complete on a phone and the office uploads and checks, document checklist, QR scanning in any browser.
 - Parent login is made only when enrolment is finished; brothers and sisters share one parent. `merge_parents` joins parents entered twice.
 - Leaving School walks through fees, library, papers and access. Bulk import and export with Excel and CSV samples. Setup guide for a new school.
+- Fees: every payment saves what it was for (fee and term, month or year, part or balance payment). It shows in the payments list, ledger, receipt,
+  report, parent's fees page and message, and stays the same when a fee is renamed. A reversal keeps its reason. Code: `apps/fees/naming.py`.
+- Attendance: the percentage and the below-75% count are worked out by the server, half days are shown, and class lists follow roll numbers 1, 2, 10. Holidays and weekly offs show by name: students follow the student holidays and their class's working days in School Setup, staff follow the staff holidays and Attendance Rules.
 - Sick Bay and Staff Leave widgets, school figures for the management, calendar events of any kind on working days or days off.
 
 **Exams**
@@ -56,9 +59,9 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 |---|---|
 | access_control | 0024_seed_sick_bay, 0025_private_details |
 | admissions | 0020_admission_waitlist_documents_visit |
-| admissions | 0020_admission_waitlist_documents_visit |
 | core | 0030_calendar_events |
 | exams | 0015_report_card_comments |
+| fees | 0017_payment_paid_for (also names what every earlier payment was for) |
 | inbox (new app) | 0001_requests |
 | students | 0030_sick_bay |
 

@@ -15,9 +15,11 @@
  */
 
 import { AbsenceReports } from "@/components/attendance/AbsenceReports";
+import { DayOffBanner, DayOffTag } from "@/components/attendance/DayOff";
+import { STUDENT_DAYS_OFF, useDaysOff, type DayOff } from "@/hooks/useDaysOff";
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { Users, CalendarOff } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { refreshAccessToken } from '@/lib/api-auth';
 import { fetchTeacherMe, type TeacherMe } from '@/lib/api/teacher';
 import { getAccessToken } from '@/lib/auth';
@@ -28,6 +30,7 @@ import GlobalControls from '@/app/(dashboard)/attendance/student/components/Glob
 import AttendanceTable from '@/app/(dashboard)/attendance/student/components/AttendanceTable';
 import BulkActionBar from '@/app/(dashboard)/attendance/student/components/BulkActionBar';
 import AttendanceKPIs from '@/app/(dashboard)/attendance/student/components/AttendanceKPIs';
+import { attendedPercent } from '@/app/(dashboard)/attendance/student/utils/attendanceHelpers';
 import LateCommerDialog from '@/app/(dashboard)/attendance/student/components/LateCommerDialog';
 import AbsentNoteDialog from '@/app/(dashboard)/attendance/student/components/AbsentNoteDialog';
 import NotesModal from '@/app/(dashboard)/attendance/student/components/NotesModal';
@@ -46,6 +49,7 @@ function statusToType(s: AttendanceStatus): string {
   if (s === 'present') return 'P';
   if (s === 'absent') return 'A';
   if (s === 'late') return 'L';
+  if (s === 'half_day') return 'F';
   return 'P';
 }
 
@@ -53,6 +57,7 @@ function typeToStatus(t: string | null): AttendanceStatus {
   if (t === 'P') return 'present';
   if (t === 'A') return 'absent';
   if (t === 'L') return 'late';
+  if (t === 'F') return 'half_day';
   return 'unmarked';
 }
 
@@ -157,6 +162,7 @@ export default function TeacherAttendancePage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [holidayName, setHolidayName] = useState<string | null>(null);
+  const [atRisk, setAtRisk] = useState(0); // children below 75% this year
 
   // Selection
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -183,7 +189,7 @@ export default function TeacherAttendancePage() {
   useEffect(() => {
     if (!me || viewClass) return;
     const all = buildAllClasses(me);
-    if (all.length > 0) setViewClass(all[0]);
+    if (all.length > 0) setViewClass(all.find((c) => c.is_ct) ?? all[0]);
   }, [me]); // eslint-disable-line
 
   const ct = me?.class_teacher_for ?? null;
@@ -195,6 +201,8 @@ export default function TeacherAttendancePage() {
   // effectiveReadOnly: past dates, a calendar holiday (server auto-marks everyone "H"
   // regardless of what's clicked, so manual marking would be pointless), or backend
   // says this teacher cannot edit this class.
+  const daysOff = useDaysOff(STUDENT_DAYS_OFF, selectedDate, viewClass?.class_id);
+  const dayOff: DayOff | null = holidayName ? { name: holidayName, kind: 'holiday' } : daysOff.days[selectedDate] ?? null;
   const effectiveReadOnly = isLocked || isPastDate || !canEdit || Boolean(holidayName);
 
   // Load students for the currently selected class + date
@@ -221,6 +229,7 @@ export default function TeacherAttendancePage() {
       setStudents((data.students ?? []).map((r: RawStudent) => mapRaw(r)));
       setIsLocked(data.is_locked ?? false);
       setCanEdit(data.can_edit ?? false);
+      setAtRisk(data.rte_at_risk ?? 0);
       setHolidayName(data.is_holiday ? (data.holiday_name ?? 'Holiday') : null);
       setSelectedIds(new Set());
     } catch (e) {
@@ -453,7 +462,7 @@ export default function TeacherAttendancePage() {
     if (effectiveReadOnly) return;
     setStudents((prev) => {
       const next = prev.map((s) => {
-        if (!filteredIds.has(s.id)) return s;
+        if (!filteredIds.has(s.id) || (status === 'present' && s.status === 'half_day')) return s;
         return { ...s, status, absent_reason: status === 'absent' ? 'No intimation' : null, is_late: status === 'late' };
       });
       scheduleAutoSave(next, selectedDate);
@@ -504,23 +513,21 @@ export default function TeacherAttendancePage() {
   const presentCount = students.filter((s) => s.status === 'present').length;
   const absentCount  = students.filter((s) => s.status === 'absent').length;
   const lateCount    = students.filter((s) => s.status === 'late').length;
-  const presentPct   = students.length > 0 ? Math.round((presentCount / students.length) * 100) : 0;
+  const presentPct   = attendedPercent(students);
   const kpiData: KPIData | null = loadingStudents || students.length === 0 ? null : {
     total_students:    students.length,
     present_today:     presentCount,
     absent_today:      absentCount,
     late_today:        lateCount,
     present_pct:       presentPct,
-    delta_pct:         0,
     classes_marked:    allVisibleMarked ? 1 : 0,
     total_classes:     1,
     weekly_avg_pct:    0,
     chronic_absentees: 0,
-    rte_at_risk:       0,
+    rte_at_risk:       atRisk,
     absent_with_reason: students.filter((s) => s.status === 'absent' && s.absent_reason).length,
     late_student_name:  students.find((s) => s.status === 'late')?.full_name ?? null,
     late_minutes:       null,
-    absent_delta:       0,
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -595,25 +602,12 @@ export default function TeacherAttendancePage() {
         )}
       </div>
 
-      {/* ── Holiday banner ───────────────────────────────────────────────────── */}
-      {holidayName && (
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 10,
-          background: '#FFF7ED', border: '1px solid #FDBA74', borderRadius: 10,
-          padding: '10px 16px', marginBottom: 16, fontSize: 13, color: '#9A3412',
-        }}>
-          <CalendarOff size={16} style={{ flexShrink: 0 }} />
-          <span>
-            <strong>{selectedDate}</strong> is a school holiday (<strong>{holidayName}</strong>) — every student in
-            this class will be automatically marked Holiday. Manual marking is disabled for this date.
-          </span>
-        </div>
-      )}
+      <DayOffBanner date={selectedDate} off={dayOff} who="students" />
 
       <AbsenceReports url="/api/v1/teacher/absences/" />
 
       {/* ── KPI Cards ────────────────────────────────────────────────────────── */}
-      <AttendanceKPIs data={kpiData} selectedDate={selectedDate} today={today} />
+      <AttendanceKPIs data={kpiData} selectedDate={selectedDate} today={today} dayOff={dayOff} />
 
       {/* ── Week strip + search/filter controls ──────────────────────────────── */}
       <GlobalControls
@@ -627,6 +621,7 @@ export default function TeacherAttendancePage() {
         onSectionFilterChange={setSectionFilter}
         onMarkAllVisible={effectiveReadOnly ? () => {} : handleMarkAllVisible}
         allVisibleMarked={allVisibleMarked}
+        daysOff={daysOff.days}
       />
 
       {/* ── Bulk action bar ───────────────────────────────────────────────────── */}
@@ -674,14 +669,10 @@ export default function TeacherAttendancePage() {
             Section {viewClass.section_name}
           </span>
 
-          {holidayName && (
-            <span style={{ padding: '2px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700, background: '#FFF7ED', color: '#9A3412' }}>
-              🎉 Holiday — {holidayName}
-            </span>
-          )}
+          <DayOffTag off={dayOff} />
 
           {/* Attendance status */}
-          {!isFutureDate && !isLocked && !isPastDate && !holidayName && (
+          {!isFutureDate && !isLocked && !isPastDate && (!dayOff || allMarked) && (canEdit || allMarked) && (
             <span style={{
               padding: '2px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700,
               background: allMarked ? '#ECFDF5' : '#FFF7ED',

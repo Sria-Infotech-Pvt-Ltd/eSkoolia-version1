@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.core.models import Class, Section
+from apps.students.roll_order import by_roll
 
 from .models import PromotionBatch, PromotionRecord, Student, StudentPromotionHistory
 
@@ -134,7 +135,7 @@ def confirm(batch, by):
     batch = PromotionBatch.objects.select_for_update().get(pk=batch.pk)
     must_be_open(batch)
     refresh(batch)
-    records = list(batch.records.select_related("student", "to_class", "to_section", "from_class").order_by("student__roll_no", "student_id"))
+    records = list(batch.records.select_related("student", "to_class", "to_section", "from_class").order_by(*by_roll("student__"), "student_id"))
     kinds = Counter(record.status for record in records)
 
     # The last class has nowhere to go: those students pass out through "Leaving School".

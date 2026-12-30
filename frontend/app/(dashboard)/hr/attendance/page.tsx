@@ -6,6 +6,8 @@
  * sign-in/out, lunch, notes, edit), then Save. Persisted via
  * /api/v1/hr/staff-attendance/bulk-store/.
  */
+import { DayOffBanner } from "@/components/attendance/DayOff";
+import { STAFF_DAYS_OFF, dayOffFor, useDaysOff } from "@/hooks/useDaysOff";
 import { LiveNumber } from "@/components/common/LiveNumber";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -143,6 +145,8 @@ export default function HrStaffAttendancePage() {
   const { data: deptData } = useAllDepartments();
   const { staffByDept, marksByDept, originalMarksByDept, loadingDepts, loadDepartment, updateMark, saveBulk, kpiSummary, loadingKpis, refreshSummary } = useHrAttendanceData(date);
   const { toast } = useHrToast();
+  const daysOff = useDaysOff(STAFF_DAYS_OFF, date);
+  const dayOff = daysOff.days[date] ?? null;
 
   const [saving, setSaving] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -184,7 +188,9 @@ export default function HrStaffAttendancePage() {
           const matchesStatus = statusFilter === "all" || (currentMark.attendance_type || "P") === statusFilter;
 
           if (matchesSearch && matchesStatus) {
-            if (currentMark.attendance_type !== statusCode) {
+            // Someone whose weekly off it is stays unmarked; mark them one by one if they do come.
+            const off = dayOffFor(daysOff, date, s.role)?.kind === "weekly_off";
+            if (!off && currentMark.attendance_type !== statusCode) {
               updateMark(d.id, s.id, { attendance_type: statusCode });
               count++;
             }
@@ -195,7 +201,7 @@ export default function HrStaffAttendancePage() {
     if (count > 0) {
       toast(`Marked ${count} staff as ${statusCode}`, "success");
     } else {
-      toast("No visible staff to update. Make sure a department is open.", "info");
+      toast(dayOff?.kind === "weekly_off" ? "It is a weekly off, so nobody was marked. Mark those who came one by one." : "No visible staff to update. Make sure a department is open.", "info");
     }
   };
 
@@ -316,7 +322,11 @@ export default function HrStaffAttendancePage() {
         </div>
       </div>
 
+      <DayOffBanner date={date} off={dayOff} who="staff" />
+
       <HrAttendanceKPIs
+        date={date}
+        dayOff={dayOff}
         departments={departments}
         staffByDept={staffByDept}
         marksByDept={marksByDept}
@@ -336,6 +346,7 @@ export default function HrStaffAttendancePage() {
         onDeptFilterChange={setDeptFilter}
         deptNames={deptNames}
         onMarkAllVisible={handleMarkAllVisible}
+        daysOff={daysOff.days}
       />
 
       <div className="space-y-3">
@@ -355,6 +366,7 @@ export default function HrStaffAttendancePage() {
             search={search}
             statusFilter={statusFilter}
             isToday={date === today()}
+            dayOffOf={(member) => dayOffFor(daysOff, date, member.role)}
           />
         ))}
         {filteredDepartments.length === 0 && (

@@ -4,19 +4,16 @@ from datetime import timedelta
 from django.db.models import F, Q
 from django.utils import timezone
 
+from .days_off import student_week_offs
 from .holiday_utils import get_calendar_holiday
 from .models import AbsenceReport, StudentAttendance
 
 MAX_DAYS_AHEAD = 60
 
 
-def school_day(school_id, day):
-    """Not a holiday for students, nor a weekly off (Sunday, unless Attendance Rules say otherwise)."""
-    from apps.hr.attendance_policy import PolicyLookup, weekly_off_days
-
-    policy = PolicyLookup(school_id).for_role(None)
-    off = weekly_off_days(policy) if policy else {6}
-    return day.weekday() not in off and get_calendar_holiday(school_id, day) is None
+def school_day(school_id, day, school_class=None):
+    """Not a holiday for students, nor a weekly off of the class."""
+    return day.weekday() not in student_week_offs(school_id, school_class) and get_calendar_holiday(school_id, day) is None
 
 
 def days_of(report, last=None):
@@ -41,7 +38,7 @@ def mark_reported_absences(school_id=None):
     waiting = AbsenceReport.objects.filter(
         Q(marked_until__isnull=True) | (Q(marked_until__lt=today) & Q(marked_until__lt=F("to_date"))),
         cancelled_at__isnull=True, from_date__lte=today, student__status="active",
-    ).select_related("student")
+    ).select_related("student__current_class")
     if school_id:
         waiting = waiting.filter(school_id=school_id)
     for report in waiting:
@@ -57,7 +54,7 @@ def mark_reported_absences(school_id=None):
                 attendance_type="A", notes=report.register_note(), class_id=student.current_class_id,
                 section_id=student.current_section_id, marked_by=report.reported_by,
             )
-            for day in days if day not in marked and school_day(report.school_id, day)
+            for day in days if day not in marked and school_day(report.school_id, day, student.current_class)
         ], ignore_conflicts=True)
         AbsenceReport.objects.filter(pk=report.pk).update(marked_until=min(today, report.to_date))
 

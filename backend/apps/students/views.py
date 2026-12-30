@@ -1,5 +1,6 @@
 import copy
 from apps.admissions.services import mark_converted
+from apps.students.roll_order import by_roll
 from apps.core.client_ip import client_ip
 from apps.core.deletion import KeepsRecords
 from apps.core.name_search import full_name_q
@@ -2515,7 +2516,7 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
             current_class__isnull=False,
         ).select_related("current_class", "current_section").prefetch_related(
             "subject_assignments__subject"
-        ).order_by("roll_no", "first_name", "last_name")
+        ).order_by(*by_roll(), "first_name", "last_name")
         if school_id:
             student_qs = student_qs.filter(school_id=school_id)
 
@@ -2596,7 +2597,7 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
             current_section_id=section_id,
         ).select_related("current_class", "current_section").prefetch_related(
             "subject_assignments__subject"
-        ).order_by("roll_no", "first_name", "last_name")
+        ).order_by(*by_roll(), "first_name", "last_name")
         if school_id:
             qs = qs.filter(school_id=school_id)
 

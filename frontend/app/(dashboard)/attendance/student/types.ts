@@ -1,7 +1,7 @@
 // types.ts
 
 export type SyncStatus = 'live' | 'partial' | 'none';
-export type AttendanceStatus = 'present' | 'absent' | 'late' | 'unmarked';
+export type AttendanceStatus = 'present' | 'absent' | 'late' | 'half_day' | 'unmarked';
 export type LevelFilter = 'all' | 'primary' | 'middle' | 'secondary';
 
 export interface SectionSummary {
@@ -28,6 +28,7 @@ export interface ClassInfo {
   total_signed_in?: number;
   total_absent: number;
   total_late: number;
+  total_half_day?: number;
   overall_pct: number;
   sync_status: SyncStatus;
 }
@@ -95,8 +96,6 @@ export interface KPIData {
   absent_with_reason: number;
   late_student_name: string | null;
   late_minutes: number | null;
-  delta_pct: number;
-  absent_delta?: number;
 }
 
 export interface WeeklyBar {

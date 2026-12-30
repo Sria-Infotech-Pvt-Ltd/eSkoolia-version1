@@ -31,8 +31,8 @@ def every_day_is_a_school_day(request, monkeypatch):
     """So the tests give the same answer on a Sunday."""
     if not request.node.get_closest_marker("real_calendar"):
         # this one first: it imports the module, which must pick up the real function
-        monkeypatch.setattr("apps.parent_portal.serializers.school_day", lambda school_id, day: True)
-        monkeypatch.setattr(absence, "school_day", lambda school_id, day: True)
+        monkeypatch.setattr("apps.parent_portal.serializers.school_day", lambda *day: True)
+        monkeypatch.setattr(absence, "school_day", lambda *day: True)
 
 
 @pytest.fixture

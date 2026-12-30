@@ -191,15 +191,16 @@ export function useClasses(date: string) {
           return fetchSummary(newToken);
         }
         if (!res.ok) return;
-        const data: { date: string; classes: Array<{ class_id: number; present: number; signed_in?: number; absent: number; late: number; total: number; pct: number }> } = await res.json();
+        const data: { date: string; classes: Array<{ class_id: number; present: number; signed_in?: number; absent: number; late: number; half_day?: number; total: number; pct: number }> } = await res.json();
         if (cancelled) return;
-        const summaryMap: Record<number, { present: number; signed_in: number; absent: number; late: number; pct: number }> = {};
+        const summaryMap: Record<number, { present: number; signed_in: number; absent: number; late: number; half_day: number; pct: number }> = {};
         for (const row of data.classes ?? []) {
           summaryMap[row.class_id] = {
             present: row.present,
             signed_in: row.signed_in ?? 0,
             absent: row.absent,
             late: row.late,
+            half_day: row.half_day ?? 0,
             pct: row.pct,
           };
         }
@@ -212,6 +213,7 @@ export function useClasses(date: string) {
             total_signed_in: s.signed_in,
             total_absent: s.absent,
             total_late: s.late,
+            total_half_day: s.half_day,
             overall_pct: s.pct,
           };
         }));

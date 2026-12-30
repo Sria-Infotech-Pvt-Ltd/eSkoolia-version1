@@ -1,5 +1,7 @@
 "use client";
 
+import type { DayOff } from "@/hooks/useDaysOff";
+import { toLocalISODate } from "@/lib/local-date";
 import { LiveNumber } from "@/components/common/LiveNumber";
 import React, { useMemo } from "react";
 import type { Department, Staff } from "@/types/hr";
@@ -53,9 +55,13 @@ interface HrAttendanceKPIsProps {
   originalMarksByDept?: Record<number, Record<number, StaffMark>>;
   loading: boolean;
   kpiSummary?: any;
+  /** The date shown, YYYY-MM-DD. */
+  date?: string;
+  /** The holiday or weekly off, when the day is one. */
+  dayOff?: DayOff | null;
 }
 
-export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept, originalMarksByDept, loading, kpiSummary }: HrAttendanceKPIsProps) {
+export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept, originalMarksByDept, loading, kpiSummary, date, dayOff }: HrAttendanceKPIsProps) {
   const { totalStaff, presentCount, absentCount, absentWithReason, lateCount } = useMemo(() => {
     const baseTotal = kpiSummary?.total_staff ?? 0;
     const baseAbsent = kpiSummary?.absent ?? 0;
@@ -130,6 +136,9 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
     );
   }
 
+  const on = !date || date === toLocalISODate()
+    ? "Today"
+    : `on ${new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
   const presentPct = totalStaff > 0 ? Math.round((presentCount / totalStaff) * 100) : 0;
 
   const absentReasonSub = absentCount === 0
@@ -141,9 +150,9 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
   return (
     <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <KPICard
-        label="Present Today"
+        label={`Present ${on}`}
         value={`${presentCount}/${totalStaff}`}
-        sub={`${presentPct}% attendance today`}
+        sub={dayOff && presentPct === 0 ? dayOff.name : `${presentPct}% attendance ${on.toLowerCase()}`}
         badgeText="PR"
         badgeBg="#ECFDF5"
         badgeColor="#16A34A"
@@ -151,7 +160,7 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
       />
 
       <KPICard
-        label="Absent Today"
+        label={`Absent ${on}`}
         value={absentCount}
         sub={absentReasonSub}
         badgeText="AB"
@@ -171,7 +180,7 @@ export default function HrAttendanceKPIs({ departments, staffByDept, marksByDept
 
       <KPICard
         label="RTE Compliance Risk"
-        value={0}
+        value={kpiSummary?.low_attendance ?? 0}
         sub="Shows staff below 75% cumulative attendance. Calculated as present days / working days."
         badgeText="RT"
         badgeBg="#F5F3FF"

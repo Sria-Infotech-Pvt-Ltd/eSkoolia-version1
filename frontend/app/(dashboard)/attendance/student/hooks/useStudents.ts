@@ -12,6 +12,7 @@ function attendanceTypeToStatus(type: string | null): AttendanceStatus {
   if (type === 'P') return 'present';
   if (type === 'A') return 'absent';
   if (type === 'L') return 'late';
+  if (type === 'F') return 'half_day';
   return 'unmarked';
 }
 
@@ -68,9 +69,6 @@ export function useStudents() {
   const [students, setStudents] = useState<Record<string, Student[]>>({});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<Record<string, string>>({});
-  // Holiday is a property of the date, not the class/section, but every
-  // section's fetch reports it — keep the latest one seen per date.
-  const [holidayByDate, setHolidayByDate] = useState<Record<string, string | null>>({});
 
   const loadSection = useCallback(async (
     classId: number,
@@ -96,9 +94,8 @@ export function useStudents() {
         return fetchWithToken(newToken);
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: { students?: DjangoStudent[]; is_holiday?: boolean; holiday_name?: string | null } = await res.json();
+      const data: { students?: DjangoStudent[] } = await res.json();
       const list: DjangoStudent[] = data.students ?? [];
-      setHolidayByDate((p) => ({ ...p, [date]: data.is_holiday ? (data.holiday_name ?? 'Holiday') : null }));
       setStudents((p) => ({ ...p, [key]: list.map(mapDjangoStudentToStudent) }));
     };
 
@@ -127,5 +124,5 @@ export function useStudents() {
     setError({});
   }, []);
 
-  return { students, loading, error, holidayByDate, loadSection, updateStudent, clearStudents };
+  return { students, loading, error, loadSection, updateStudent, clearStudents };
 }

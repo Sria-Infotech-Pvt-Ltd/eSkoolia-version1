@@ -20,6 +20,8 @@ from apps.users.authentication import SchoolJWTAuthentication as JWTAuthenticati
 
 from apps.students.leaving import visible_to_parent
 
+from apps.fees.services import SCHOOL_TZ
+
 from .permissions import IsParentPortalUser
 
 WEEKDAY_ORDER = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6}
@@ -434,20 +436,11 @@ class ChildAttendanceCalendarView(APIView):
         }
 
         # ── Holidays ───────────────────────────────────────────────────────────
-        from apps.attendance.holiday_utils import holidays_for
+        from apps.attendance.days_off import days_off, student_week_offs
 
-        holiday_qs = holidays_for(guardian.school_id).filter(
-            date__lte=month_end,
-        ).filter(
-            Q(end_date__isnull=True, date__gte=month_start) | Q(end_date__gte=month_start)
-        ).values("date", "end_date", "name").order_by("date")
-
-        holidays = [
-            {"date": str(first + timedelta(days=n)), "title": h["name"]}
-            for h in holiday_qs
-            for first, last in [(max(h["date"], month_start), min(h["end_date"] or h["date"], month_end))]
-            for n in range((last - first).days + 1)
-        ]
+        offs = days_off(guardian.school_id, month_start, month_end, student_week_offs(guardian.school_id, student.current_class))
+        holidays = [{"date": str(day), "title": off["name"]} for day, off in sorted(offs.items()) if off["kind"] == "holiday"]
+        weekly_offs = [str(day) for day, off in sorted(offs.items()) if off["kind"] == "weekly_off"]
 
         return Response(
             {
@@ -457,6 +450,7 @@ class ChildAttendanceCalendarView(APIView):
                 "child_name": f"{student.first_name} {student.last_name}".strip(),
                 "days": days,
                 "holidays": holidays,
+                "weekly_offs": weekly_offs,
                 "summary": summary,
             }
         )
@@ -490,6 +484,7 @@ class ChildFeesView(APIView):
             return Response({"detail": "Not found."}, status=404)
 
         from apps.fees.models import FeeAssignment, Payment
+        from apps.fees.naming import FeeNamer
 
         # Aggregate paid per assignment in one query
         paid_sub = (
@@ -500,13 +495,14 @@ class ChildFeesView(APIView):
         )
 
         assignments = (
-            FeeAssignment.objects.select_related("fees_type", "fees_type__fees_group")
+            FeeAssignment.objects.select_related("fees_type", "fees_type__fees_group", "academic_year")
             .filter(student=student)
             .annotate(paid_total=Coalesce(Subquery(paid_sub), Value(Decimal("0.00")), output_field=DecimalField()))
             .order_by("fees_type__fees_group__name", "due_date")
         )
 
         # Build grouped structure
+        name_fee = FeeNamer()
         groups: dict[str, list] = {}
         total_billed = total_paid_sum = total_due = Decimal("0.00")
 
@@ -523,7 +519,7 @@ class ChildFeesView(APIView):
             groups.setdefault(group_name, []).append(
                 {
                     "id": a.id,
-                    "fee_name": a.fees_type.name if a.fees_type else "—",
+                    "fee_name": name_fee(a),
                     "amount": float(a.amount),
                     "discount": float(off),
                     "net_amount": float(net),
@@ -546,6 +542,19 @@ class ChildFeesView(APIView):
                 "groups": [
                     {"group_name": name, "items": items}
                     for name, items in groups.items()
+                ],
+                "payments": [
+                    {
+                        "id": p.id,
+                        "receipt_no": f"PMT-{p.id}",
+                        "paid_on": str(timezone.localtime(p.paid_at, SCHOOL_TZ).date()),
+                        "paid_for": p.paid_for,
+                        "amount": float(p.amount_paid),
+                        "method": p.get_method_display(),
+                        "status": p.status,
+                        "status_label": p.get_status_display(),
+                    }
+                    for p in Payment.objects.filter(student=student).order_by("-paid_at", "-id")
                 ],
             }
         )

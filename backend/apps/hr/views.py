@@ -2421,6 +2421,7 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
         "bulk_store": "human_resource.staff_attendance.view",
         "report": "human_resource.staff_attendance.view",
         "daily_summary": "human_resource.staff_attendance.view",
+        "days_off": "human_resource.staff_attendance.view",
         "monthly_report": "human_resource.staff_attendance.view",
     }
 
@@ -2487,6 +2488,25 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
             staff_qs = staff_qs.filter(department_id=department)
         return staff_qs
 
+    @action(detail=False, methods=["get"], url_path="days-off")
+    def days_off(self, request):
+        """Staff holidays and weekly offs, with the weekly offs of each role that has its own Attendance Rules."""
+        from apps.attendance.days_off import asked_range, days_off, staff_week_offs
+
+        from .attendance_policy import PolicyLookup, weekly_off_days
+
+        first, last = asked_range(request)
+        school_id = request.user.school_id
+        usual = staff_week_offs(school_id)
+        return Response({
+            "days": {str(day): off for day, off in days_off(school_id, first, last, usual, staff=True).items()},
+            # Monday = 0. "usual" is for every role that is not listed.
+            "week_offs": {
+                "usual": sorted(usual),
+                **{str(role): sorted(weekly_off_days(policy)) for role, policy in PolicyLookup(school_id).by_role.items()},
+            },
+        })
+
     @action(detail=False, methods=["get"], url_path="daily-summary")
     def daily_summary(self, request):
         """KPI counts for a single date: total active staff + per-status tallies."""
@@ -2511,6 +2531,8 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
         )
         present = counts.get("present", 0)
 
+        from apps.attendance.rates import low_attendance_count, this_year
+
         from .attendance_policy import PolicyLookup
 
         policies = PolicyLookup(request.user.school_id)
@@ -2530,6 +2552,13 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
             "late_arrivals": late_arrivals,
             "marked": counts.get("marked", 0),
             "present_pct": round((present / total_staff) * 100) if total_staff else 0,
+            # Approved leave ("L") is not a day missed, so it is left out of the count.
+            "low_attendance": low_attendance_count(
+                self.get_queryset().filter(
+                    staff__in=self._active_staff_qs(request, department), attendance_date__lte=date, **this_year(request.user.school_id),
+                ).exclude(attendance_type="L"),
+                "staff_id",
+            ),
         })
 
     @action(detail=False, methods=["get"], url_path="export")

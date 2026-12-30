@@ -3,7 +3,9 @@ import { AbsenceReports } from "@/components/attendance/AbsenceReports";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Student, StudentNote, LevelFilter, AttendanceStatus } from './types';
-import { formatDate } from './utils/attendanceHelpers';
+import { DayOffBanner } from "@/components/attendance/DayOff";
+import { STUDENT_DAYS_OFF, dayOffFor, useDaysOff } from "@/hooks/useDaysOff";
+import { attendedPercent, formatDate } from './utils/attendanceHelpers';
 import { useClasses } from './hooks/useClasses';
 import { useStudents } from './hooks/useStudents';
 import { useAttendance } from './hooks/useAttendance';
@@ -63,14 +65,16 @@ export default function StudentAttendancePage() {
   const [isEditUnlocked, setIsEditUnlocked] = useState(false);
   const [showUnlockDialog, setShowUnlockDialog] = useState(false);
 
-  // Sunday detection
-  const selectedDayOfWeek = new Date(`${selectedDate}T00:00:00`).getDay();
-  const isSundaySelected = selectedDayOfWeek === 0;
+  // Holidays and weekly offs of the students
+  const daysOff = useDaysOff(STUDENT_DAYS_OFF, selectedDate);
+  const dayOff = daysOff.days[selectedDate] ?? null;
+  const isWeeklyOff = dayOff?.kind === 'weekly_off';
+  const weeklyOffLocked = isWeeklyOff && !isEditUnlocked && dateMode === 'today';
 
-  // Read-only when viewing past (and not unlocked), future, or Sunday (and not unlocked)
+  // Read-only when viewing past (and not unlocked), future, or a weekly off (and not unlocked)
   const isReadOnly =
     dateMode === 'future' ||
-    (isSundaySelected && !isEditUnlocked) ||
+    (isWeeklyOff && !isEditUnlocked) ||
     (dateMode === 'past' && !isEditUnlocked);
 
   // -- Accordion state ------------------------------------------
@@ -85,8 +89,7 @@ export default function StudentAttendancePage() {
 
   // -- Data hooks -----------------------------------------------
   const { classes, loading: classesLoading, refreshClassSummary } = useClasses(selectedDate);
-  const { students, loading: studentsLoading, holidayByDate, loadSection, updateStudent, clearStudents } = useStudents();
-  const holidayName = holidayByDate[selectedDate] ?? null;
+  const { students, loading: studentsLoading, loadSection, updateStudent, clearStudents } = useStudents();
   const { kpis: backendKpis, exportAttendance, patchMark, saveBulk, downloadSampleTemplate } = useAttendance(selectedDate);
   const selectedDateRef = useRef(selectedDate);
   const studentsRef = useRef(students);
@@ -113,6 +116,7 @@ export default function StudentAttendancePage() {
     const present = allStudents.filter((s) => s.status === 'present').length;
     const absent = allStudents.filter((s) => s.status === 'absent').length;
     const late = allStudents.filter((s) => s.status === 'late').length;
+    const pct = attendedPercent(allStudents);
     const lateStudent = allStudents.find((s) => s.status === 'late') ?? null;
     return {
       total_students: dbTotal,
@@ -121,14 +125,13 @@ export default function StudentAttendancePage() {
       late_today: late,
       classes_marked: 0,
       total_classes: classes.length,
-      present_pct: dbTotal > 0 ? Math.round((present / dbTotal) * 100) : 0,
-      weekly_avg_pct: dbTotal > 0 ? Math.round((present / dbTotal) * 100) : 0,
+      present_pct: pct,
+      weekly_avg_pct: pct,
       chronic_absentees: 0,
       rte_at_risk: 0,
       absent_with_reason: 0,
       late_student_name: lateStudent?.full_name ?? null,
       late_minutes: lateStudent?.late_minutes ?? null,
-      delta_pct: 0,
     };
   }, [backendKpis, students, classes]);
 
@@ -614,7 +617,7 @@ export default function StudentAttendancePage() {
     // If no rows are selected, treat as "mark all"; otherwise mark only selected rows
     const baseTargets = ids.size > 0 ? sectionStudents.filter((s) => ids.has(s.id)) : sectionStudents;
     // For mark-all-present, preserve students already marked absent.
-    const targets = status === 'present' ? baseTargets.filter((s) => s.status !== 'absent') : baseTargets;
+    const targets = status === 'present' ? baseTargets.filter((s) => s.status !== 'absent' && (ids.size > 0 || s.status !== 'half_day')) : baseTargets;
     if (targets.length === 0) return;
 
     if (status === 'absent') {
@@ -823,7 +826,8 @@ export default function StudentAttendancePage() {
       const ids = selectedRows[key] ?? new Set<number>();
       const sectionStudents = students[key] ?? [];
       const baseTargets = ids.size > 0 ? sectionStudents.filter((s) => ids.has(s.id)) : sectionStudents;
-      const targets = status === 'present' ? baseTargets.filter((s) => s.status !== 'absent') : baseTargets;
+      // A half day somebody recorded stays; it is changed only for students picked by hand.
+      const targets = status === 'present' ? baseTargets.filter((s) => s.status !== 'absent' && (ids.size > 0 || s.status !== 'half_day')) : baseTargets;
       if (targets.length > 0) {
         requests.push({ classId, sectionId, targets });
       }
@@ -855,7 +859,7 @@ export default function StudentAttendancePage() {
       const key = `${classId}-${sec.id}`;
       const sectionStudents = students[key];
       if (!sectionStudents || sectionStudents.length === 0) return;
-      const targets = sectionStudents.filter((s) => s.status !== 'absent');
+      const targets = sectionStudents.filter((s) => s.status !== 'absent' && s.status !== 'half_day');
       targets.forEach((s) => {
         // Issue #1: marking present must auto sign-in + arrival.
         const update: Student = {
@@ -936,15 +940,7 @@ export default function StudentAttendancePage() {
         }}
       />
 
-      {holidayName && (
-        <div className="flex items-center gap-2.5 px-4 py-3 mb-4 rounded-xl bg-[#FFF7ED] border border-[#FDBA74] text-[13px] text-[#9A3412]">
-          <span>🎉</span>
-          <span>
-            <strong>{selectedDate}</strong> is a school holiday (<strong>{holidayName}</strong>) — students marked on
-            this date will be saved as Holiday regardless of the status selected.
-          </span>
-        </div>
-      )}
+      {!weeklyOffLocked && <DayOffBanner date={selectedDate} off={dayOff} who="students" />}
 
       {kpis && kpis.rte_at_risk > 0 && (
         <AttendanceAlert count={kpis.rte_at_risk} />
@@ -952,7 +948,7 @@ export default function StudentAttendancePage() {
 
       <AbsenceReports url="/api/v1/attendance/absence-reports/" />
 
-      <AttendanceKPIs data={kpis} selectedDate={selectedDate} today={currentDay} />
+      <AttendanceKPIs data={kpis} selectedDate={selectedDate} today={currentDay} dayOff={dayOff} />
 
       <AttendanceFilterBar
         levelFilter={levelFilter}
@@ -969,6 +965,7 @@ export default function StudentAttendancePage() {
         sectionFilter={sectionFilter}
         onSectionFilterChange={setSectionFilter}
         onMarkAllVisible={handleMarkAllVisible}
+        daysOff={daysOff.days}
         allVisibleMarked={(() => {
           // Issue #4: disable header bulk action when every visible (loaded) student is already marked.
           const visible = Array.from(openClasses).flatMap((classId) => {
@@ -979,7 +976,7 @@ export default function StudentAttendancePage() {
             return students[`${classId}-${sectionId}`] ?? [];
           });
           if (visible.length === 0) return false;
-          return visible.every((s) => s.status === 'present' || s.status === 'absent' || s.status === 'late');
+          return visible.every((s) => s.status !== 'unmarked');
         })()}
       />
 
@@ -1018,7 +1015,8 @@ export default function StudentAttendancePage() {
           dateMode={dateMode}
           selectedDate={selectedDate}
           onRequestUnlock={() => setShowUnlockDialog(true)}
-          isSundayLocked={isSundaySelected && !isEditUnlocked && dateMode === 'today'}
+          weeklyOffLocked={weeklyOffLocked}
+          dayOffOf={(classId) => dayOffFor(daysOff, selectedDate, classId)}
           onMarkAllPresentForClass={handleMarkAllPresentForClass}
           onMarkAllAbsentForClass={handleMarkAllAbsentForClass}
           isEditUnlocked={isEditUnlocked}

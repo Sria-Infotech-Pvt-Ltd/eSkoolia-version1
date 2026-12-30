@@ -1,5 +1,6 @@
 'use client';
 
+import type { DayOff } from "@/hooks/useDaysOff";
 import { LiveNumber } from "@/components/common/LiveNumber";
 import React from 'react';
 import type { KPIData } from '../types';
@@ -8,6 +9,8 @@ interface AttendanceKPIsProps {
   data: KPIData | null;
   selectedDate?: string;
   today?: string;
+  /** The holiday or weekly off, when the day is one. */
+  dayOff?: DayOff | null;
   error?: string | null;
 }
 
@@ -57,7 +60,7 @@ function ratioLabel(part: number, total: number): string {
   return `${part}/${total}`;
 }
 
-export default function AttendanceKPIs({ data, selectedDate, today, error }: AttendanceKPIsProps) {
+export default function AttendanceKPIs({ data, selectedDate, today, dayOff, error }: AttendanceKPIsProps) {
   if (!data) {
     if (error) {
       // Bug 2: Render the 4 cards with a clear error placeholder rather than a blank box.
@@ -96,13 +99,6 @@ export default function AttendanceKPIs({ data, selectedDate, today, error }: Att
     : '';
   const onText = isToday ? 'Today' : `on ${dateLabel}`;
 
-  const presentTrend =
-    data.delta_pct > 0
-      ? `+${data.delta_pct}%`
-      : data.delta_pct < 0
-        ? `-${Math.abs(data.delta_pct)}%`
-        : `+${data.present_pct}%`;
-
   const absentReasonSub = data.absent_today === 0
     ? 'No absences marked.'
     : data.absent_with_reason > 0
@@ -114,43 +110,20 @@ export default function AttendanceKPIs({ data, selectedDate, today, error }: Att
       <KPICard
         label={`Present ${onText}`}
         value={ratioLabel(data.present_today, data.total_students)}
-        sub={`${data.present_pct}% attendance ${onText.toLowerCase()}`}
+        sub={dayOff && data.present_pct === 0 ? dayOff.name : `${data.present_pct}% attendance ${onText.toLowerCase()}`}
         badgeText="PR"
         badgeBg="#ECFDF5"
         badgeColor="#16A34A"
-        trend={presentTrend}
-        trendColor="#16A34A"
       />
 
-      {(() => {
-        // Bug 7: derive a meaningful trend label/colour for absences.
-        // Negative delta on absences = good (fewer absent than yesterday) → green.
-        const absentDelta = typeof data.absent_delta === 'number' ? data.absent_delta : -data.absent_today;
-        let absentTrend: string;
-        let absentTrendColor: string;
-        if (absentDelta < 0) {
-          absentTrend = `↓ ${Math.abs(absentDelta)} vs yesterday`;
-          absentTrendColor = '#16A34A';
-        } else if (absentDelta > 0) {
-          absentTrend = `↑ ${absentDelta} vs yesterday`;
-          absentTrendColor = '#E11D48';
-        } else {
-          absentTrend = 'Same as yesterday';
-          absentTrendColor = '#9CA0AE';
-        }
-        return (
-          <KPICard
-            label={`Absent ${onText}`}
-            value={data.absent_today}
-            sub={absentReasonSub}
-            badgeText="AB"
-            badgeBg="#FFF1F2"
-            badgeColor="#E11D48"
-            trend={absentTrend}
-            trendColor={absentTrendColor}
-          />
-        );
-      })()}
+      <KPICard
+        label={`Absent ${onText}`}
+        value={data.absent_today}
+        sub={absentReasonSub}
+        badgeText="AB"
+        badgeBg="#FFF1F2"
+        badgeColor="#E11D48"
+      />
 
       <KPICard
         label="Late Arrivals"
@@ -162,7 +135,7 @@ export default function AttendanceKPIs({ data, selectedDate, today, error }: Att
             return `${data.late_student_name}${data.late_minutes ? ` - ${data.late_minutes} min late` : ''}`;
           }
           const n = data.late_today;
-          return `${n} student${n === 1 ? '' : 's'} arrived late today`;
+          return `${n} student${n === 1 ? '' : 's'} arrived late ${onText.toLowerCase()}`;
         })()}
         badgeText="LT"
         badgeBg="#FFFBEB"

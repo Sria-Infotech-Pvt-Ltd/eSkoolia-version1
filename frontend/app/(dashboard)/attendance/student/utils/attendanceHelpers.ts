@@ -48,3 +48,20 @@ export function getRefreshToken(): string {
   if (typeof window === 'undefined') return '';
   return localStorage.getItem('school_erp_refresh_token') ?? '';
 }
+
+/** The same rule as the server: late came, a half day counts as half, holidays and unmarked students are left out. */
+export function percentOf(present = 0, late = 0, halfDay = 0, absent = 0): number {
+  const marked = present + late + halfDay + absent;
+  return marked ? Math.round(((present + late + halfDay / 2) / marked) * 100) : 0;
+}
+
+/** For lists of register codes: P, L, F (half day), A, H. */
+export function percentOfTypes(types: string[]): number {
+  const count = (code: string) => types.filter((t) => t === code).length;
+  return percentOf(count('P'), count('L'), count('F'), count('A'));
+}
+
+export function attendedPercent(students: { status: string }[]): number {
+  const count = (status: string) => students.filter((s) => s.status === status).length;
+  return percentOf(count('present'), count('late'), count('half_day'), count('absent'));
+}

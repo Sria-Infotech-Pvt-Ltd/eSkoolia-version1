@@ -110,9 +110,11 @@ export default function StaffMonthlyReport({ departments }: { departments: Depar
     void load(pendingMonth, pendingYear, pendingDept);
   };
 
+  // Holidays are not working days, so they stay out of every count and percentage here.
+  const workRecords = useMemo(() => records.filter((r) => r.attendance_type !== "H"), [records]);
   const weekRanges = useMemo(() => getWeekRanges(month, year), [month, year]);
   const weekCards = useMemo(() => weekRanges.map(({ week, label, dateRange, start, end }) => {
-    const wr = records.filter((r) => {
+    const wr = workRecords.filter((r) => {
       const day = new Date(`${r.attendance_date}T00:00:00`).getDate();
       return day >= start && day <= end;
     });
@@ -121,12 +123,12 @@ export default function StaffMonthlyReport({ departments }: { departments: Depar
     const total = wr.length;
     const days = new Set(wr.map((r) => r.attendance_date)).size;
     return { week, label, dateRange, present, absent, total, days, presentPct: total > 0 ? Math.round((present / total) * 100) : 0 };
-  }), [records, weekRanges]);
+  }), [workRecords, weekRanges]);
 
-  const overallPresent = records.filter((r) => r.attendance_type === "P").length;
-  const overallTotal = records.length;
+  const overallPresent = workRecords.filter((r) => r.attendance_type === "P").length;
+  const overallTotal = workRecords.length;
   const overallPct = overallTotal > 0 ? Math.round((overallPresent / overallTotal) * 100) : 0;
-  const schoolDays = new Set(records.map((r) => r.attendance_date)).size;
+  const schoolDays = new Set(workRecords.map((r) => r.attendance_date)).size;
   const weeksWithData = weekCards.filter((w) => w.total > 0);
 
   const totals = rows.reduce(

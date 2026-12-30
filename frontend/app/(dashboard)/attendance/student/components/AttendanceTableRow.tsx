@@ -104,6 +104,9 @@ export default function AttendanceTableRow({
                   {student.absent_reason.replace(/^School approved:\s*/i, '') || 'Approved late'}
                 </span>
               )}
+                {student.status === 'half_day' && (
+                  <span className="text-[9px] font-bold text-[#7C3AED] bg-[#F5F3FF] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0">Half day</span>
+                )}
                 {showLateStatus && (
                   <span className="text-[9px] font-bold text-[#B4721B] bg-[#FDF1DC] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 flex items-center gap-0.5">
                     <svg className="w-2 h-2 shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from apps.academics.models import ClassSubjectAssignment
 from apps.core.models import Class, Section, Subject
 from apps.students.models import Student
+from apps.students.roll_order import by_roll
 
 from .holiday_utils import get_calendar_holiday
 from .models import SubjectAttendance
@@ -134,7 +135,7 @@ class SubjectAttendanceSearchAPIView(SubjectAttendanceTenantMixin, APIView):
             current_section_id=section_id,
             is_active=True,
             **self.school_filter(request),
-        ).order_by("roll_no", "id")
+        ).order_by(*by_roll(), "id")
 
         if not students:
             return Response({"detail": "No Result Found"}, status=status.HTTP_404_NOT_FOUND)
@@ -387,7 +388,7 @@ class SubjectAttendanceReportSearchAPIView(SubjectAttendanceTenantMixin, APIView
             current_section_id=section_id,
             is_active=True,
             **self.school_filter(request),
-        ).order_by("roll_no", "id")
+        ).order_by(*by_roll(), "id")
 
         attendances = []
         for student in students:

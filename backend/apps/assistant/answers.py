@@ -209,7 +209,7 @@ class Assistant:
             parts.append(f"Next: {rupees(sum(c[2] for c in coming if c[0] == day))} due {day_name(day, self.today)} ({', '.join(c[1] for c in coming if c[0] == day)}).")
         last = Payment.objects.filter(student=student, status="posted").order_by("-paid_at").first()
         if last:
-            parts.append(f"Last payment: {rupees(last.amount_paid)} on {timezone.localtime(last.paid_at):%d %B %Y}.")
+            parts.append(f"Last payment: {rupees(last.amount_paid)} on {timezone.localtime(last.paid_at):%d %B %Y} for {last.paid_for}.")
         return " ".join(parts)
 
     def marks_line(self, student):

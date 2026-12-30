@@ -16,6 +16,7 @@ from .views import (
 	StudentAttendanceMonthlyReportAPIView,
 	StudentAttendanceReportInsightsAPIView,
 	StudentAttendanceRetrieveUpdateDeleteAPIView,
+	StudentDaysOffAPIView,
 	StudentAttendanceStoreAPIView,
 	StudentSearchAPIView,
 )
@@ -49,6 +50,7 @@ urlpatterns = [
 	path("student-attendance/report/", StudentAttendanceMonthlyReportAPIView.as_view(), name="student-attendance-report"),
 	path("student-attendance/report-insights/", StudentAttendanceReportInsightsAPIView.as_view(), name="student-attendance-report-insights"),
 	path("student-attendance/export/", StudentAttendanceExportAPIView.as_view(), name="student-attendance-export"),
+	path("days-off/", StudentDaysOffAPIView.as_view(), name="student-days-off"),
 	path("student-attendance/daily-summary/", StudentAttendanceDailySummaryAPIView.as_view(), name="student-attendance-daily-summary"),
 	path("dashboard/today/", StudentAttendanceDashboardAPIView.as_view(), name="student-attendance-dashboard"),
 	path("student-attendance/class-summary/", ClassAttendanceSummaryAPIView.as_view(), name="student-attendance-class-summary"),
