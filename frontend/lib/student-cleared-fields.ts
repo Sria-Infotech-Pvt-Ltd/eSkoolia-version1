@@ -20,3 +20,11 @@ export function withClearedFields<T extends object>(payload: T): T {
   const sent = Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined));
   return { ...EMPTY_VALUES, ...sent } as T;
 }
+
+/** Medical information, which only a school admin may change on an enrolled student (backend apps/students/health.py). */
+const MEDICAL = ["allergies", "medical_conditions", "current_medications", "treating_doctor", "medical_notes", "vaccinations", "vision", "height_cm", "weight_kg"];
+
+/** An edit by someone else leaves these fields out, so an open form can never write an old value over the admin's. */
+export function withoutMedical<T extends object>(payload: T, locked: boolean): T {
+  return locked ? (Object.fromEntries(Object.entries(payload).filter(([name]) => !MEDICAL.includes(name))) as T) : payload;
+}

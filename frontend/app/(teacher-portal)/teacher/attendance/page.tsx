@@ -75,6 +75,7 @@ async function fetchWithRefresh(url: string, opts: RequestInit): Promise<Respons
 
 interface RawStudent {
   id: number;
+  health?: Student['health'];
   admission_no: string;
   roll_no: string;
   first_name: string;
@@ -97,6 +98,7 @@ function mapRaw(raw: RawStudent): Student {
     admission_no: raw.admission_no ?? '',
     roll_no: raw.roll_no ?? '',
     full_name,
+    health: raw.health,
     initials,
     avatar_color: AVATAR_COLORS[raw.id % AVATAR_COLORS.length],
     group: '',

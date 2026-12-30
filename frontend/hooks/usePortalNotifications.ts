@@ -24,6 +24,9 @@ export interface PortalMessageNotification {
   created_at: string;
 }
 
+/** The other person has read what this user wrote. */
+export interface PortalReadNotification { kind: 'message_read'; reader_id: number; read_at: string }
+
 /**
  * A library event (backend apps/library/services/notifications.py). `id` is the
  * CommunicationNotification row id, so a page can refetch and find it in the bell list.
@@ -38,7 +41,7 @@ export interface PortalLibraryNotification {
   created_at: string;
 }
 
-export type PortalNotification = PortalMessageNotification | PortalLibraryNotification;
+export type PortalNotification = PortalMessageNotification | PortalReadNotification | PortalLibraryNotification;
 
 export function isLibraryNotification(n: PortalNotification): n is PortalLibraryNotification {
   return n.kind === 'library';

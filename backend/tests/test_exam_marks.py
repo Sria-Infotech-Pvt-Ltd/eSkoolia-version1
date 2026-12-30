@@ -265,7 +265,7 @@ def test_a_teacher_opens_the_students_they_teach(world):
     row = lambda: next(s for s in teacher.get("/api/v1/teacher/students/", {"class_id": world.grade.pk, "section_id": world.a.pk}).json() if s["id"] == world.asha.pk)
 
     seen = page(world.asha).json()
-    assert seen["sections_available"] == ["overview", "academic", "attendance", "homework", "communication", "notes"]
+    assert seen["sections_available"] == ["overview", "medical", "academic", "attendance", "homework", "communication", "notes"]
     assert [m["subject"] for m in seen["academic"]["marks"]] == ["Telugu"] and row()["avg_score"] == 90.0
     assert "address" not in str(seen).lower()
     assert page(world.ben).status_code == 403  # section B is not theirs

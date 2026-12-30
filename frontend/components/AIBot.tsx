@@ -492,6 +492,7 @@ export function AIBot() {
       {/* Launcher */}
       <button
         onClick={handleOpen}
+        className="ai-launcher"
         aria-label="Open AI assistant"
         style={{
           // --page-footer-height is set by pages that have their own fixed footer.

@@ -1,7 +1,9 @@
 import { DOCUMENTS_STUDIO_ENABLED } from "@/lib/administration/features";
 import { TRANSPORT_LIVE_TRACKING_ENABLED } from "@/lib/transport/features";
 import {
+  HeartPulse,
   LayoutGrid,
+  Thermometer,
   Users,
   GraduationCap,
   UserCheck,
@@ -177,6 +179,7 @@ export const MODULES: ModuleRoute[] = [
       { label: 'Student Enroll & List', path: '/students/list', icon: Users, permission: 'student_info.student_list.view' },
       { label: 'Multi Subject Assignment', path: '/students/multi-class', icon: GraduationCap, permission: 'student_info.multi_class_student.view' },
       { label: 'Student Group', path: '/student-groups', icon: UserCheck, permission: 'student_info.student_group.view' },
+      { label: 'Sick Bay', path: '/students/sick-bay', icon: Thermometer, permission: 'student_info.sick_bay.view' },
       { label: 'Student Promote', path: '/students/promote', icon: Star, permission: 'student_info.student_promote.view' },
       { label: 'Leaving School', path: '/students/leaving', icon: LogOut, permission: 'student_info.student_list.view' },
     ],
@@ -240,14 +243,15 @@ export const MODULES: ModuleRoute[] = [
     ic: '#BE123C',
     sub: [
       { label: 'Student List', path: '/reports/students/list', icon: Users, permission: 'student_info.student_list' },
+      { label: 'Medical Information', path: '/reports/students/medical', icon: HeartPulse, permission: 'student_info.student_list' },
       { label: 'Student Attendance', path: '/reports/students/attendance', icon: UserCheck, permission: 'student_info.student_attendance' },
       { label: 'Exam Result', path: '/reports/examination/marks', icon: ClipboardList, permission: 'examination.marks_register' },
       { label: 'Staff List', path: '/hr/directory', icon: UserCog, permission: 'human_resource.staff' },
       { label: 'Staff Attendance', path: '/reports/hr/staff-attendance', icon: UserCheck, permission: 'human_resource.staff_attendance' },
       { label: 'Fees Collection', path: '/reports/accounts/fee-collection', icon: HandCoins, permission: ['fees.fees_collection', 'accounts.ledger_entries'] },
-      { label: 'Fees Due', path: '/fees/dues-reminders', icon: AlertCircle, permission: 'fees' },
+      { label: 'Fees Due', path: '/reports/accounts/fees-due', icon: AlertCircle, permission: 'fees.fees_due' },
       { label: 'Library Issue', path: '/reports/library/issue-return', icon: BookmarkCheck, permission: 'library.reports' },
-      { label: 'Transport', path: '/reports/transport/student', icon: Bus, permission: ['transport.student_report', 'transport.report'] },
+      { label: 'Student Transport', path: '/reports/transport/student', icon: Bus, permission: ['transport.student_report', 'transport.report'] },
       { label: 'Inventory Stock', path: '/reports/inventory/stock', icon: Package, permission: 'inventory.item' },
       { label: 'Student Export', path: '/students/export', icon: FileBarChart, permission: 'student_info.student_export' },
     ],

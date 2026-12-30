@@ -15,12 +15,12 @@ from django.utils import timezone
 from apps.core.refusals import refuse
 from .models import FeesGroup, FeesType, FeeAssignment, Payment, TermSettings, FeeSchedule, ConcessionRule, LateFeeRule, PaymentReconciliation, DueInteraction, AuditEvent
 from .serializers import FeesGroupSerializer, FeesTypeSerializer, FeeAssignmentSerializer, PaymentSerializer, TermSettingsSerializer, FeeScheduleSerializer, ConcessionRuleSerializer, LateFeeRuleSerializer, PaymentReconciliationSerializer, DueInteractionSerializer
-from .services import FeeService, FeeServiceError, PENDING_PAYMENT_STATUSES, SCHOOL_TZ, paid_between, schedule_total, school_today, split_amount
+from .services import FeeService, FeeServiceError, PENDING_PAYMENT_STATUSES, SCHOOL_TZ, overdue_fees, paid_between, schedule_total, school_today, split_amount
 from config.pagination import ApiPageNumberPagination
 from apps.core.name_search import full_name_q
 from apps.students.models import Student
 from apps.core.models import AcademicYear, Class
-from apps.access_control.permission_classes import CodeByMethod
+from apps.access_control.permission_classes import CodeByMethod, user_may
 
 # --- Base Views for Reusability ---
 
@@ -383,7 +383,7 @@ class FeesHomeAPIView(BaseFeeAPIView):
     def _build_tasks(self, school):
         tasks = []
 
-        count = _due_assignments_qs(school).values("student_id").distinct().count()
+        count = overdue_fees(school.pk).values("student_id").distinct().count()
         if count:
             tasks.append({
                 "id": "overdue-dues",
@@ -1152,37 +1152,11 @@ class PaymentReconciliationDetailAPIView(BaseFeeAPIView):
 
 # ─── Dues & Reminders views ───────────────────────────────────────────────────
 
-def _due_assignments_qs(school):
-    """Return FeeAssignments that have an outstanding balance for the given school."""
-    today = school_today()
-    posted_sum = Subquery(
-        Payment.objects.filter(
-            assignment=OuterRef('pk'),
-            status='posted',
-        ).values('assignment').annotate(s=Sum('amount_paid')).values('s')
-    )
-    return (
-        FeeAssignment.objects
-        .filter(student__school=school, due_date__lt=today)
-        .annotate(
-            total_posted=Coalesce(posted_sum, Decimal('0.00')),
-        )
-        .annotate(
-            net_due_val=ExpressionWrapper(
-                F('amount') - F('discount_amount') - F('concession_amount') - F('total_posted'),
-                output_field=DecimalField(max_digits=12, decimal_places=2),
-            )
-        )
-        .filter(net_due_val__gt=0)
-        .select_related('student', 'fees_type', 'student__current_class')
-    )
-
-
 class DuesSummaryAPIView(BaseFeeAPIView):
     def get(self, request):
         school = request.user.school
         today = school_today()
-        qs = _due_assignments_qs(school)
+        qs = overdue_fees(school.pk)
 
         total_overdue = qs.aggregate(total=Sum('net_due_val'))['total'] or Decimal('0.00')
         students_with_dues = qs.values('student_id').distinct().count()
@@ -1219,115 +1193,100 @@ class DuesSummaryAPIView(BaseFeeAPIView):
         })
 
 
+def due_tier(days):
+    """1: up to 15 days late, 2: up to 30, 3: more."""
+    return 1 if days <= 15 else 2 if days <= 30 else 3
+
+
+def late_fee_of(rule, days):
+    """What the school's late-fee rule comes to after `days`. None when the rule is not a plain amount per day."""
+    if rule is None:
+        return None
+    chargeable = max(days - rule.grace_period_days, 0)
+    per_day = None if "%" in rule.penalty_rule or "day" not in rule.penalty_rule.lower() else _parse_daily_penalty(rule.penalty_rule)
+    amount = None
+    if per_day:
+        amount = per_day * chargeable if rule.cap_amount is None else min(per_day * chargeable, rule.cap_amount)
+    return {
+        "rule": rule.penalty_rule, "grace_days": rule.grace_period_days, "cap": rule.cap_amount and str(rule.cap_amount),
+        "chargeable_days": chargeable, "amount": None if amount is None else str(amount.quantize(Decimal("0.01"))),
+    }
+
+
 class DuesByClassAPIView(BaseFeeAPIView):
+    """Everyone with a fee past its due date, by class. A student stands in one tier only: that of their oldest unpaid fee."""
+
+    REMINDERS = ("reminder", "sms", "email")
+
     def get(self, request):
-        school = request.user.school
-        today = school_today()
-        tier = request.query_params.get('tier')  # '1', '2', or '3'
+        school, today = request.user.school, school_today()
+        wanted = request.query_params.get("tier")
 
-        qs = _due_assignments_qs(school)
-
-        # Apply tier filter
-        if tier == '1':
-            qs = qs.filter(due_date__gte=today - timezone.timedelta(days=15))
-        elif tier == '2':
-            qs = qs.filter(
-                due_date__lt=today - timezone.timedelta(days=15),
-                due_date__gte=today - timezone.timedelta(days=30),
-            )
-        elif tier == '3':
-            qs = qs.filter(due_date__lt=today - timezone.timedelta(days=30))
-
-        # Group by student
-        from collections import defaultdict
-        student_map = defaultdict(lambda: {'amount_due': Decimal('0.00'), 'min_due_date': None, 'asgn_ids': []})
-        for a in qs:
-            sid = a.student_id
-            student_map[sid]['amount_due'] += a.net_due_val
-            if student_map[sid]['min_due_date'] is None or a.due_date < student_map[sid]['min_due_date']:
-                student_map[sid]['min_due_date'] = a.due_date
-            student_map[sid]['obj'] = a.student
-            student_map[sid]['asgn_ids'].append(a.id)
-
-        # Fetch last interaction per student (cross-db compatible, no DISTINCT ON)
-        last_interactions = {}
-        for di in DueInteraction.objects.filter(
-            student_id__in=student_map.keys()
-        ).order_by('-created_at'):
-            if di.student_id not in last_interactions:
-                last_interactions[di.student_id] = di
-
-        result = []
-        for sid, data in student_map.items():
-            stu = data['obj']
-            days_overdue = (today - data['min_due_date']).days if data['min_due_date'] else 0
-
-            if days_overdue <= 15:
-                stu_status = 'Overdue'
-            elif days_overdue <= 30:
-                stu_status = 'Overdue'
-            elif days_overdue <= 60:
-                stu_status = 'Payment Watch'
-            elif days_overdue <= 90:
-                stu_status = 'Escalated'
-            else:
-                stu_status = 'Defaulter'
-
-            last_int = last_interactions.get(sid)
-            result.append({
-                'id': str(sid),
-                'name': stu.full_name if hasattr(stu, 'full_name') else f"{stu.first_name} {stu.last_name}".strip(),
-                'admNo': stu.admission_no or f'STU-{sid}',
-                'cls': stu.current_class.name if stu.current_class else '—',
-                'amount_due': str(data['amount_due']),
-                'days_overdue': days_overdue,
-                'last_reminder': timezone.localtime(last_int.created_at).date().isoformat() if last_int else None,
-                'status': stu_status,
-                'is_resolved': last_int.is_resolved if last_int else False,
+        owing = {}
+        fees = overdue_fees(school.pk, today).select_related("student__current_section", "student__guardian").order_by("due_date", "id")
+        for fee in fees:
+            one = owing.setdefault(fee.student_id, {"student": fee.student, "oldest": fee.due_date, "amount": Decimal("0.00"), "fees": []})
+            one["amount"] += fee.net_due_val
+            one["fees"].append({
+                "id": fee.pk, "name": fee.fees_type.name, "due_date": fee.due_date.isoformat(), "amount": f"{fee.net_due_val:.2f}",
+                "paid": f"{fee.total_posted:.2f}", "days_overdue": (today - fee.due_date).days,
             })
 
-        # Sort by days_overdue descending
-        result.sort(key=lambda x: x['days_overdue'], reverse=True)
+        reminded, contacts = {}, {}
+        for note in DueInteraction.objects.filter(student_id__in=owing).order_by("created_at", "id"):  # the latest one stays
+            contacts[note.student_id] = note
+            if note.interaction_type in self.REMINDERS:
+                reminded[note.student_id] = note
 
-        # Group by class and add class-level metadata
-        from collections import OrderedDict
-        from apps.students.models import Student as StudentModel
-        from apps.core.models import AcademicYear as AcYear
-
-        current_year = AcYear.objects.filter(school=school, is_current=True).first()
-        cls_groups = OrderedDict()
-        for item in result:
-            cls = item['cls']
-            if cls not in cls_groups:
-                cls_groups[cls] = []
-            cls_groups[cls].append(item)
-
-        grouped = []
-        for cls_name, students_list in cls_groups.items():
-            # Count total active students in this class
-            from apps.core.models import Class as ClassModel
-            cls_obj = ClassModel.objects.filter(school=school, name=cls_name).first()
-            if cls_obj:
-                total = StudentModel.objects.filter(school=school, current_class=cls_obj, status='active').count()
-                if current_year:
-                    assigned = FeeAssignment.objects.filter(
-                        student__school=school, student__current_class=cls_obj, academic_year=current_year
-                    ).values('student').distinct().count()
-                else:
-                    assigned = len(students_list)
-            else:
-                total = len(students_list)
-                assigned = len(students_list)
-
-            grouped.append({
-                'cls': cls_name,
-                'total_students': total,
-                'assigned_students': assigned,
-                'students': students_list,
+        rule = LateFeeRule.objects.filter(academic_year__school=school, status="active", is_deleted=False).order_by(
+            "-academic_year__is_current", "name").first()
+        day = lambda moment: moment.astimezone(SCHOOL_TZ).date().isoformat()
+        groups = {}
+        for student_id, one in owing.items():
+            student, days = one["student"], (today - one["oldest"]).days
+            tier = due_tier(days)
+            if wanted in ("1", "2", "3") and tier != int(wanted):
+                continue
+            place, section, guardian, last = student.current_class, student.current_section, student.guardian, contacts.get(student_id)
+            groups.setdefault(student.current_class_id, []).append({
+                "id": str(student_id),
+                "name": f"{student.first_name} {student.last_name}".strip(),
+                "admNo": student.admission_no or f"STU-{student_id}",
+                "cls": place.name if place else "No class",
+                "section": section.name if section else "",
+                "guardian": guardian.full_name if guardian else "",
+                "phone": guardian.phone if guardian else "",
+                "has_login": bool(guardian and guardian.user_id),
+                "amount_due": f"{one['amount']:.2f}",
+                "days_overdue": days,
+                "tier": tier,
+                "fees": one["fees"],
+                "late_fee": late_fee_of(rule, days),
+                "last_reminder": day(reminded[student_id].created_at) if student_id in reminded else None,
+                "last_contact": day(last.created_at) if last else None,
+                "last_note": last.note if last else "",
+                "agreed_amount": str(last.agreed_amount) if last and last.agreed_amount is not None else None,
+                "agreed_date": last.agreed_date.isoformat() if last and last.agreed_date else None,
+                "is_resolved": last.is_resolved if last else False,
             })
 
-        grouped.sort(key=lambda x: x['cls'])
-        return Response(grouped)
+        totals = dict(Student.objects.filter(school=school, current_class_id__in=[pk for pk in groups if pk], status="active", is_deleted=False)
+                      .order_by().values_list("current_class_id").annotate(n=Count("id")))
+        charged = dict(FeeAssignment.objects.filter(student__school=school, student__current_class_id__in=[pk for pk in groups if pk],
+                                                    student__status="active", student__is_deleted=False, academic_year__is_current=True)
+                       .order_by().values_list("student__current_class_id").annotate(n=Count("student_id", distinct=True)))
+        order = {pk: n for n, pk in enumerate(Class.objects.filter(school=school).order_by("numeric_order", "name").values_list("pk", flat=True))}
+        return Response([
+            {
+                "id": pk,
+                "cls": students[0]["cls"],
+                "total_students": totals.get(pk, len(students)),
+                "assigned_students": charged.get(pk, len(students)),
+                "amount_due": f"{sum(Decimal(row['amount_due']) for row in students):.2f}",
+                "students": sorted(students, key=lambda row: (-row["days_overdue"], row["name"])),
+            }
+            for pk, students in sorted(groups.items(), key=lambda item: order.get(item[0], len(order)))
+        ])
 
 
 class DueInteractionListCreateAPIView(BaseFeeAPIView):
@@ -1351,56 +1310,69 @@ class DueInteractionListCreateAPIView(BaseFeeAPIView):
 
 
 class DuesResolveAPIView(BaseFeeAPIView):
+    """Closes a student's dues. With `write_off` the money is given up on the fees themselves, which needs the right to settle dues."""
     write_code = "fees.fees_due.view"
 
+    @transaction.atomic
     def post(self, request):
         student_id = request.data.get('student_id')
-        if not student_id:
+        if not str(student_id or '').isdigit():
             return Response({'error': 'student_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-        school = request.user.school
         # Verify student belongs to school
-        from apps.students.models import Student
-        student = get_object_or_404(Student, id=student_id, school=school)
+        student = get_object_or_404(Student, id=student_id, school=request.user.school)
+        note = str(request.data.get('note') or '').strip() or 'Marked as resolved'
+        waived = None
+        if request.data.get('write_off') is True:
+            if not user_may(request, YearEndResolveAPIView.write_code):
+                return Response({'detail': 'Your role cannot write off fees. Ask the school admin.'}, status=status.HTTP_403_FORBIDDEN)
+            waived = FeeService.waive_dues(student=student, user=request.user, reason=note)
+            if not waived:
+                return Response({'detail': 'This student has no overdue fee left to write off.'}, status=status.HTTP_400_BAD_REQUEST)
         interaction = DueInteraction.objects.create(
             student=student,
             interaction_type='resolved',
-            note=request.data.get('note', 'Marked as resolved'),
+            note=note,
             is_resolved=True,
             created_by=request.user,
         )
-        return Response(DueInteractionSerializer(interaction).data, status=status.HTTP_201_CREATED)
+        return Response(
+            {**DueInteractionSerializer(interaction).data, 'waived': None if waived is None else f'{waived:.2f}'}, status=status.HTTP_201_CREATED)
 
 
 class DuesSendReminderAPIView(BaseFeeAPIView):
+    """
+    Tells the parents, by bell and e-mail. `sent` counts those a message went to. Parents without a login cannot get one:
+    they come back in `not_reached`, so the office can call them.
+    """
     write_code = "fees.fees_due.view"
 
     def post(self, request):
-        student_ids = request.data.get('student_ids', [])
-        message = request.data.get('message', '')
-        if not student_ids:
+        ids = [int(one) for one in request.data.get('student_ids') or [] if str(one).isdigit()]
+        message = str(request.data.get('message') or '').strip()
+        if not ids:
             return Response({'error': 'student_ids is required'}, status=status.HTTP_400_BAD_REQUEST)
-        school = request.user.school
-        from apps.students.models import Student
-        students = Student.objects.filter(id__in=student_ids, school=school)
         from apps.communication import events
-        created = []
-        for student in students:
+        created, not_reached = [], []
+        for student in Student.objects.filter(id__in=ids, school=request.user.school).select_related('school', 'guardian__user'):
+            parent = student.guardian.user if student.guardian_id else None
+            if parent is None or not parent.is_active:
+                not_reached.append({
+                    'id': str(student.pk), 'name': f'{student.first_name} {student.last_name}'.strip(),
+                    'phone': student.guardian.phone if student.guardian_id else '',
+                })
+                continue
             events.fee_reminder(student, message)
-            interaction = DueInteraction.objects.create(
-                student=student,
-                interaction_type='reminder',
-                note=message or 'Reminder sent',
-                created_by=request.user,
-            )
-            created.append(interaction.id)
-        return Response({'sent': len(created), 'interaction_ids': created})
+            created.append(DueInteraction.objects.create(
+                student=student, interaction_type='reminder', note=message or 'Reminder sent', created_by=request.user,
+            ).pk)
+        return Response({'sent': len(created), 'interaction_ids': created, 'not_reached': not_reached})
 
 
 class DuesExportCSVAPIView(BaseFeeAPIView):
     def get(self, request):
         school = request.user.school
         today = school_today()
-        qs = _due_assignments_qs(school)
+        qs = overdue_fees(school.pk)
 
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = 'attachment; filename="dues-report.csv"'
@@ -1500,7 +1472,7 @@ class YearEndReportCSVAPIView(BaseFeeAPIView):
 
         elif report_type == 'outstanding_dues':
             writer.writerow(['Student Name', 'Admission No', 'Class', 'Fee Type', 'Due Date', 'Days Overdue', 'Amount Due (₹)'])
-            qs = _due_assignments_qs(school)
+            qs = overdue_fees(school.pk)
             for a in qs.select_related('fees_type', 'student__current_class'):
                 stu = a.student
                 days_overdue = (today - a.due_date).days if a.due_date else 0

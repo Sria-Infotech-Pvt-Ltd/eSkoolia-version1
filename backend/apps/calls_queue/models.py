@@ -19,6 +19,8 @@ class CallQueueEntry(models.Model):
     school = models.ForeignKey('tenancy.School', on_delete=models.CASCADE, related_name='call_queue_entries')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='call_queue_entries')
     name = models.CharField(max_length=255)
+    # The student the call is about, when picked from the search; the name and phone stay as they were then.
+    student = models.ForeignKey('students.Student', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     role = models.CharField(max_length=64, blank=True, default='')
     reason = models.TextField(blank=True, default='')
     phone = models.CharField(max_length=32, blank=True, default='')

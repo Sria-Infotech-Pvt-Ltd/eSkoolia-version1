@@ -1,3 +1,5 @@
+import type { HealthBrief } from "@/components/students/MedicalInfo";
+
 // types.ts
 
 export type SyncStatus = 'live' | 'partial' | 'none';
@@ -38,6 +40,7 @@ export interface Student {
   admission_no: string;
   roll_no: string;
   full_name: string;
+  health?: HealthBrief;
   initials: string;
   avatar_color: string;
   group: string;

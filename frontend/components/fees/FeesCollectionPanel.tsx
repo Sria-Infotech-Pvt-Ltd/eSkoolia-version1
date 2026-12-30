@@ -410,6 +410,19 @@ export default function FeesCollectionPanel() {
     setNote(""); setMethod("Cash"); setReference(""); setDateTime(currentDateTimeInput());
   };
 
+  // Opened from Dues & Reminders for one student: /fees/collection?student=12
+  const asked = useRef(true);
+  useEffect(() => {
+    if (loading || !asked.current) return;
+    asked.current = false;
+    const id = new URLSearchParams(window.location.search).get("student");
+    const found = id && STUDENTS.find(s => String(s.id) === id);
+    if (found) pick(found);
+    // Once, when the students are here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, STUDENTS]);
+
+
   const toggle = (id:string)=>{
     const n=new Set(checked); n.has(id)?n.delete(id):n.add(id); setChecked(n);
     setAmtPaid(String(selected?.dues.filter(d=>n.has(d.id)).reduce((a,d)=>a+d.amount,0)??0));

@@ -23,6 +23,7 @@ interface DjangoStudent {
   roll_no: string;
   first_name: string;
   last_name: string;
+  health?: Student['health'];
   student_group?: { name: string } | null;
   attendance_type?: string | null;
   attendance_note?: string | null;
@@ -43,6 +44,7 @@ function mapDjangoStudentToStudent(raw: DjangoStudent): Student {
     admission_no: raw.admission_no ?? '',
     roll_no: raw.roll_no ?? '',
     full_name,
+    health: raw.health,
     initials,
     avatar_color: AVATAR_COLORS[color_seed],
     group: raw.student_group?.name ?? '',

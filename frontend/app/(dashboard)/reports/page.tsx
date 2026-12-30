@@ -1,144 +1,82 @@
 "use client";
-import { ErpTitle } from "@/components/common/ErpPage";
 
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import {
-  Users,
-  GraduationCap,
-  HandCoins,
-  Landmark,
-  BookOpen,
-  Bus,
-  Package,
-  AlertTriangle,
-  Briefcase,
-  BarChart2,
-  Building2,
-  ClipboardList,
-  type LucideIcon,
+  AlertCircle, AlertTriangle, BookmarkCheck, Bus, ChevronRight, ClipboardList, FileBarChart, GraduationCap, HandCoins, HeartPulse, Landmark, Package,
+  Search, Trophy, UserCheck, UserCog, Users, type LucideIcon,
 } from "lucide-react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
-import { getGroupedReportDefinitions, getReportPermission } from "@/lib/reports-config";
+import { getReportDefinition, getReportPermission } from "@/lib/reports-config";
 
-const MODULE_META: Record<string, { label: string; icon: LucideIcon; color: string }> = {
-  students: { label: "Student Reports", icon: Users, color: "#3B82F6" },
-  fees: { label: "Fees Reports", icon: HandCoins, color: "#10B981" },
-  accounts: { label: "Accounts Reports", icon: Landmark, color: "#F59E0B" },
-  academics: { label: "Academics Reports", icon: GraduationCap, color: "#8B5CF6" },
-  academic: { label: "Academic Reports", icon: GraduationCap, color: "#8B5CF6" },
-  examination: { label: "Examination Reports", icon: ClipboardList, color: "#EC4899" },
-  hr: { label: "HR Reports", icon: Briefcase, color: "#EF4444" },
-  library: { label: "Library Reports", icon: BookOpen, color: "#06B6D4" },
-  transport: { label: "Transport Reports", icon: Bus, color: "#6366F1" },
-  dormitory: { label: "Dormitory Reports", icon: Building2, color: "#0EA5E9" },
-  inventory: { label: "Inventory Reports", icon: Package, color: "#84CC16" },
-  behaviour: { label: "Behaviour Reports", icon: AlertTriangle, color: "#DC2626" },
-  other: { label: "Other lists", icon: BarChart2, color: "#6B7280" },
+type Entry = { path: string; title: string; about: string; Icon: LucideIcon };
+type Listed = [key: string, Icon: LucideIcon];
+
+/** Reports by the question they answer. A key with a leading "/" is a list on its own module's page. */
+const SECTIONS: { title: string; reports: Listed[] }[] = [
+  { title: "Students", reports: [["students/list", Users], ["students/medical", HeartPulse], ["students/attendance", UserCheck], ["behaviour/incidents", AlertTriangle], ["/students/export", FileBarChart]] },
+  { title: "Fees and accounts", reports: [["accounts/fee-collection", HandCoins], ["accounts/fees-due", AlertCircle], ["accounts/expense", Landmark]] },
+  { title: "Examination", reports: [["examination/marks", ClipboardList], ["examination/result-summary", Trophy], ["academic/class-performance", GraduationCap]] },
+  { title: "Staff", reports: [["/hr/directory", UserCog], ["hr/staff-attendance", UserCheck]] },
+  { title: "Library, transport and store", reports: [["library/issue-return", BookmarkCheck], ["transport/student", Bus], ["inventory/stock", Package]] },
+];
+const ELSEWHERE: Record<string, string> = {
+  "/hr/directory": "Everyone who works here, with their full profile.",
+  "/students/export": "Your own student list: choose the columns and save it.",
 };
-
-function moduleMeta(module: string) {
-  return (
-    MODULE_META[module] ?? {
-      label: `${module.charAt(0).toUpperCase()}${module.slice(1)} Reports`,
-      icon: BarChart2,
-      color: "#6B7280",
-    }
-  );
-}
 
 export default function ReportsHubPage() {
   const { can } = usePermissions();
-  const menu = useVisibleModules().find((module) => module.id === "reports")?.sub ?? [];
-  const groups: Record<string, { title: string; path: string }[]> = {};
-  Object.entries(getGroupedReportDefinitions()).forEach(([module, defs]) => {
-    const allowed = defs.filter((definition) => {
-      const permission = getReportPermission(definition.key);
-      return !permission || can(permission);
-    });
-    if (allowed.length) groups[module] = allowed.map((definition) => ({ title: definition.title, path: `/reports/${definition.key}` }));
-  });
-  // Lists in this menu that live on their own module's page (Staff List, Fees Due, Student Export)
-  const elsewhere = menu.filter((page) => !page.path.startsWith("/reports/"));
-  if (elsewhere.length) groups.other = elsewhere.map((page) => ({ title: page.label, path: page.path }));
-  const modules = Object.keys(groups).sort((a, b) => Number(a === "other") - Number(b === "other") || a.localeCompare(b));
-  const count = Object.values(groups).reduce((total, reports) => total + reports.length, 0);
+  const modules = useVisibleModules();
+  const [wanted, setWanted] = useState("");
 
+  const sections = useMemo(() => {
+    const menu = modules.find((module) => module.id === "reports")?.sub ?? [];
+    const words = wanted.toLowerCase().split(/\s+/).filter(Boolean);
+    return SECTIONS.map(({ title, reports }) => ({
+      title,
+      reports: reports.flatMap(([key, Icon]): Entry[] => {
+        if (key.startsWith("/")) {
+          const page = menu.find((one) => one.path === key);
+          return page ? [{ path: key, title: page.label, about: ELSEWHERE[key] ?? "", Icon }] : [];
+        }
+        const report = getReportDefinition(key);
+        const permission = getReportPermission(key);
+        return report && (!permission || can(permission)) ? [{ path: `/reports/${key}`, title: report.title, about: report.about, Icon }] : [];
+      }).filter((report) => words.every((word) => `${title} ${report.title} ${report.about}`.toLowerCase().includes(word))),
+    })).filter((section) => section.reports.length);
+  }, [can, modules, wanted]);
+
+  const count = sections.reduce((sum, section) => sum + section.reports.length, 0);
+  const none = !count && !wanted;
   return (
-    <div className="erp-frame erp-frame--solo">
-      <ErpTitle title="School Reports" sub={count ? `${count} ${count === 1 ? "report" : "reports"} you can open` : "There are no reports for your role. Ask the admin if you need one."} />
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
-          gap: 20,
-        }}
-      >
-        {modules.map((module) => {
-          const meta = moduleMeta(module);
-          const Icon = meta.icon;
-          return (
-            <div
-              key={module}
-              style={{
-                background: "var(--bg-1)",
-                border: "1px solid var(--bd)",
-                borderRadius: 14,
-                overflow: "hidden",
-                boxShadow: "var(--sh-1, none)",
-              }}
-            >
-              <div
-                style={{
-                  padding: "14px 16px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  borderBottom: "1px solid var(--bd)",
-                }}
-              >
-                <span
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    width: 32,
-                    height: 32,
-                    borderRadius: 9,
-                    background: `${meta.color}1A`,
-                    color: meta.color,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Icon size={16} />
-                </span>
-                <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 650, color: "var(--ink-1)" }}>
-                  {meta.label}
-                </h3>
-              </div>
-              <div style={{ padding: "6px 0" }}>
-                {groups[module]!.map((report) => (
-                  <Link
-                    key={report.path}
-                    href={report.path}
-                    style={{
-                      display: "block",
-                      padding: "9px 16px",
-                      textDecoration: "none",
-                      borderBottom: "1px solid var(--bd)",
-                    }}
-                  >
-                    <div style={{ fontSize: 13.5, fontWeight: 550, color: "var(--ink-1)" }}>
-                      {report.title}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    <ErpPage
+      title="School" accent="Reports"
+      sub={none ? "There are no reports for your role. Ask the admin if you need one." : "Open a report, choose a class or dates, and save it as Excel, PDF or CSV."}
+      actions={none ? undefined : (
+        <label className="erp-field__box rep-find">
+          <Search size={14} aria-hidden />
+          <input type="search" value={wanted} onChange={(event) => setWanted(event.target.value)} placeholder="Find a report" aria-label="Find a report" />
+        </label>
+      )}
+    >
+      {sections.map((section) => (
+        <section key={section.title} className="rep-section">
+          <h2>{section.title}</h2>
+          <div className="rep-grid">
+            {section.reports.map(({ path, title, about, Icon }) => (
+              <Link key={path} href={path} className="erp-panel rep-link">
+                <span className="rep-link__icon"><Icon size={18} strokeWidth={1.8} aria-hidden /></span>
+                <span className="rep-link__text"><strong>{title}</strong><small>{about}</small></span>
+                <ChevronRight size={16} aria-hidden className="rep-link__go" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      ))}
+      {!count && wanted && <div className="erp-empty"><strong>No report is called “{wanted}”</strong><span>Try another word, for example fees or attendance.</span></div>}
+    </ErpPage>
   );
 }

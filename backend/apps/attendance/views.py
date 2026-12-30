@@ -21,6 +21,7 @@ from django.shortcuts import get_object_or_404
 from config.pagination import ApiPageNumberPagination
 
 from apps.core.models import AcademicYear, Class, Section
+from apps.students.health import BRIEF, health_brief
 from apps.students.models import Student
 from apps.students.roll_order import by_roll
 
@@ -355,7 +356,7 @@ class StudentSearchAPIView(AttendanceTenantMixin, APIView):
             )
             .filter(section_filter)
             .order_by(*by_roll(), "id")
-            .values("id", "admission_no", "first_name", "last_name", "roll_no")
+            .values("id", "admission_no", "first_name", "last_name", "roll_no", *BRIEF)
         )
 
         attendance_type = ""
@@ -388,6 +389,7 @@ class StudentSearchAPIView(AttendanceTenantMixin, APIView):
                     "first_name": student["first_name"],
                     "last_name": student["last_name"],
                     "roll_no": student["roll_no"],
+                    "health": health_brief(student),
                     "attendance_type": att.attendance_type if att else None,
                     "attendance_note": att.notes if att else "",
                     "arrival_time": att.arrival_time.strftime("%H:%M") if att and att.arrival_time else None,

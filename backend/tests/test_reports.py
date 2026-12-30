@@ -93,3 +93,90 @@ def test_homework_is_evaluated_only_when_everyone_was_looked_at(admin_client, ad
     saved = admin_client.patch(f"/api/v1/academics/homework-submissions/{work.pk}/", {"marks": "8", "complete_status": "C"}, format="json")
     assert saved.status_code == 200, saved.data
     assert (row()["status"], row()["avg_score_pct"]) == ("Evaluated", 80)
+
+
+REPORTS = (
+    "accounts/fee-collection", "accounts/fees-due", "accounts/expense", "students/list", "students/attendance", "examination/marks",
+    "examination/result-summary", "library/issue-return", "academic/class-performance", "hr/staff-attendance", "transport/student",
+    "inventory/stock", "behaviour/incidents",
+)
+
+
+@pytest.mark.parametrize("name", REPORTS)
+def test_every_report_opens_sorts_groups_and_exports(admin_client, name):
+    page = admin_client.get(f"{URL}{name}/")
+    assert page.status_code == 200 and len(page.data["cards"]) == 4
+    for column in page.data["columns"]:
+        assert admin_client.get(f"{URL}{name}/", {"sort": f"-{column['key']}"}).status_code == 200
+    for group in page.data["groups"]:
+        shown = admin_client.get(f"{URL}{name}/", {"group": group["key"]})
+        assert shown.status_code == 200 and shown.data["columns"] != page.data["columns"]
+        for column in shown.data["columns"]:
+            assert admin_client.get(f"{URL}{name}/", {"group": group["key"], "sort": column["key"]}).status_code == 200
+        assert admin_client.get(f"{URL}{name}/", {"group": group["key"], "export": "excel"}).status_code == 200
+    assert admin_client.get(f"{URL}{name}/", {"export": "pdf"}).status_code == 200
+
+
+def test_fees_grouped_by_method_add_up_to_the_same_total(admin_client, paid):
+    paid("100"), paid("250.50"), paid("999", status="pending_clearance")
+    page = admin_client.get(f"{URL}accounts/fee-collection/", {"group": "method"}).data
+    assert [(row["group_name"], row["payments"], row["money"]) for row in page["results"]] == [("Cash", 2, "350.50")]
+    assert (page["total"], page["total_key"]) == ("350.50", "money")
+    waiting = next(card for card in page["cards"] if card["label"] == "Waiting to clear")
+    assert waiting["value"] == "999.00"
+    chosen = admin_client.get(f"{URL}accounts/fee-collection/", waiting["filter"]).data
+    assert chosen["total"] == waiting["value"] and chosen["cards"] == page["cards"]  # the cards stay while the list narrows
+
+
+def test_sorting_covers_the_whole_list_not_only_the_page(admin_client, paid):
+    for amount in ("300", "100", "200"):
+        paid(amount)
+    first = lambda sort: admin_client.get(f"{URL}accounts/fee-collection/", {"sort": sort, "page_size": 1}).data["results"][0]["amount_paid"]
+    assert (first("amount_paid"), first("-amount_paid")) == ("100.00", "300.00")
+    assert admin_client.get(f"{URL}accounts/fee-collection/", {"sort": "student__password"}).status_code == 200  # not a column: ignored
+
+
+def test_a_file_holds_the_chosen_columns_and_says_what_was_asked(admin_client, paid, school_class):
+    paid("100")
+    reply = admin_client.get(f"{URL}accounts/fee-collection/", {"export": "excel", "columns": "student_name,amount_paid", "class_id": school_class.pk})
+    book = load_workbook(io.BytesIO(reply.content))
+    assert list(book.active.iter_rows(values_only=True)) == [("Student", "Amount Paid"), ("Meera Rao", 100), ("Total", 100)]
+    assert ("Class", school_class.name) in list(book["About"].iter_rows(values_only=True))
+
+
+def test_attendance_shows_the_class_of_that_day_and_one_percentage_rule(admin_client, school, student, school_class, academic_year):
+    from apps.attendance.models import StudentAttendance
+    from apps.core.models import Class
+    for day, kind in enumerate("PLFAH", start=1):
+        StudentAttendance.objects.create(
+            school=school, academic_year=academic_year, student=student, class_id=school_class.pk, attendance_date=date(2026, 7, day), attendance_type=kind)
+    student.current_class = Class.objects.create(school=school, name="Next class", numeric_order=99)
+    student.save()
+    page = admin_client.get(f"{URL}students/attendance/", {"class_id": school_class.pk}).data
+    assert page["count"] == 5 and {row["class_name"] for row in page["results"]} == {school_class.name}
+    assert page["cards"][0]["value"] == "62.5%"  # 1 present + 1 late + half a day, of 4 marked days; the holiday is left out
+    row = admin_client.get(f"{URL}students/attendance/", {"group": "student"}).data["results"][0]
+    assert (row["present"], row["late"], row["absent"], float(row["rate"])) == (1, 1, 1, 62.5)
+
+
+def test_a_missed_paper_is_not_a_zero_in_the_average(admin_client, school, student, school_class, academic_year):
+    subject = Subject.objects.create(school=school, name="English", code="ENG")
+    exam = ExamType.objects.create(school=school, title="Term 1", academic_year=academic_year)
+    other = Student.objects.create(school=school, admission_no="A2", first_name="Ravi", date_of_birth="2018-01-01", current_class=school_class)
+    common = dict(school=school, exam_term=exam, school_class=school_class, subject=subject)
+    ExamMarkRegister.objects.create(**common, student=student, total_marks=80, total_gpa_point=8)
+    ExamMarkRegister.objects.create(**common, student=other, is_absent=True)
+    for name in ("academic/class-performance", "examination/result-summary"):
+        assert admin_client.get(f"{URL}{name}/").data["results"][0]["avg_marks"] == "80.00"
+    marks = admin_client.get(f"{URL}examination/marks/", {"result": "absent"}).data
+    assert marks["count"] == 1 and marks["results"][0]["total_marks"] is None
+
+
+def test_fees_due_lists_what_is_still_owed(admin_client, paid, student):
+    paid("2000")
+    page = admin_client.get(f"{URL}accounts/fees-due/").data
+    row = page["results"][0]
+    assert (page["count"], row["paid"], row["net_due_val"], page["total"]) == (1, "2000.00", "3000.00", "3000.00")
+    assert admin_client.get(f"{URL}accounts/fees-due/", {"overdue": "1-15"}).data["count"] == (1 if row["days_overdue"] <= 15 else 0)
+    paid("3000")
+    assert admin_client.get(f"{URL}accounts/fees-due/").data["count"] == 0

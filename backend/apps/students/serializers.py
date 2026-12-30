@@ -21,6 +21,7 @@ from .models import (
 
 
 from apps.access_control.private_details import STUDENT_PRIVATE, PrivateDetailsMixin  # noqa: E402
+from .health import health_brief, keep_change, listed, refuse_medical_change, snapshot  # noqa: E402
 from apps.core.field_rules import FieldRulesMixin  # noqa: E402
 from apps.core.school_scope import SameSchoolMixin  # noqa: E402
 from .families import fill_gaps, same_parent, with_phone  # noqa: E402
@@ -874,6 +875,8 @@ class StudentSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelS
             raise serializers.ValidationError("Please give each promised date as a date.") from None
 
     def validate(self, attrs):
+        if self.instance is not None:
+            refuse_medical_change(self.context.get("request"), self.instance, attrs)
         attrs = super().validate(attrs)
         errors = {}
         if self.instance and attrs.get("status", self.instance.status) != self.instance.status and (
@@ -958,7 +961,8 @@ class StudentSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelS
             errors["custom_gender"] = "Custom gender is required"
 
         phone = (attrs.get("phone") or getattr(self.instance, "phone", "")).strip()
-        if not phone and not is_draft:
+        # An allergy can be written down for a student whose phone is still missing.
+        if not phone and not is_draft and not (self.partial and "phone" not in attrs):
             errors["phone"] = "Phone number is required"
 
         guardian_errors = self._validate_new_guardians()
@@ -1110,6 +1114,7 @@ class StudentSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelS
         validated_data["is_deleted"] = status_value == "deleted"
 
         instance = super().create(validated_data)
+        keep_change(instance, {}, getattr(request, "user", None))
         self._sync_guardian_links(instance, self.initial_data.get("guardians"))
         return instance
 
@@ -1118,7 +1123,9 @@ class StudentSerializer(PrivateDetailsMixin, FieldRulesMixin, serializers.ModelS
         validated_data["is_active"] = status_value == "active"
         validated_data["is_disabled"] = status_value in LEFT_STATUSES
         validated_data["is_deleted"] = status_value == "deleted"
+        before = snapshot(instance)
         instance = super().update(instance, validated_data)
+        keep_change(instance, before, getattr(self.context.get("request"), "user", None))
         self._sync_guardian_links(instance, self.initial_data.get("guardians"))
         return instance
 
@@ -1230,7 +1237,8 @@ class StudentListSerializer(serializers.ModelSerializer):
     guardian_phone = serializers.CharField(source="guardian.phone", read_only=True, default=None)
     missing_documents = serializers.SerializerMethodField()
     missing_photo = serializers.SerializerMethodField()
-    # For the "Special & medical" filter: whether there is something, not what.
+    health = serializers.SerializerMethodField()  # shown beside the name
+    # For the "Special & medical" filter.
     has_special_needs = serializers.BooleanField(source="is_pwd", read_only=True)
     has_allergy = serializers.SerializerMethodField()
     on_medication = serializers.SerializerMethodField()
@@ -1264,6 +1272,7 @@ class StudentListSerializer(serializers.ModelSerializer):
             "missing_photo",
             "imported_at",
             "has_special_needs",
+            "health",
             "has_allergy",
             "on_medication",
             "created_at",
@@ -1277,7 +1286,10 @@ class StudentListSerializer(serializers.ModelSerializer):
         return not obj.photo
 
     def get_has_allergy(self, obj):
-        return bool(obj.allergies)
+        return bool(listed(obj.allergies))
+
+    def get_health(self, obj):
+        return health_brief(obj)
 
     def get_on_medication(self, obj):
-        return bool(obj.current_medications.strip())
+        return bool(listed(obj.current_medications))

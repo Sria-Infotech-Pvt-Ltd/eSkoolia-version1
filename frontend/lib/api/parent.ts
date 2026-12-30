@@ -7,6 +7,7 @@
  */
 
 import type { AdmitCardChoices, AdmitCardStudent } from "@/lib/admit-card-pdf";
+import type { PastVisit } from "@/components/students/MedicalInfo";
 import type { ExamPaperDay } from "@/types/exams";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 
@@ -402,58 +403,6 @@ export function fetchChildReportCard(childId: number): Promise<ChildReportCard> 
   return parentGet<ChildReportCard>(`/results/report-card/?child_id=${childId}`);
 }
 
-// ── Messages ──────────────────────────────────────────────────────────────────
-
-export interface MessageParticipant {
-  id: number;
-  first_name: string;
-  last_name: string;
-  username: string;
-  email: string;
-}
-
-export interface InAppMessageItem {
-  id: number;
-  sender: MessageParticipant;
-  recipient: MessageParticipant;
-  subject: string;
-  body: string;
-  category: "general" | "alert" | "announcement";
-  is_read: boolean;
-  read_at: string | null;
-  delivered_at: string | null;
-  created_at: string;
-}
-
-/**
- * GET /api/v1/parent/messages/
- */
-export function fetchParentMessages(): Promise<InAppMessageItem[]> {
-  return parentGet<InAppMessageItem[]>("/messages/");
-}
-
-/**
- * POST /api/v1/parent/messages/
- */
-export function sendParentMessage(payload: { recipient_id: number; subject: string; body: string; category?: "general" | "alert" | "announcement" }): Promise<InAppMessageItem> {
-  return parentPost<InAppMessageItem>("/messages/", payload);
-}
-
-// ── Teachers (message recipient directory) ──────────────────────────────────────
-
-export interface ChildTeacherItem {
-  id: number;
-  name: string;
-  role: string;
-}
-
-/**
- * GET /api/v1/parent/teachers/?child_id=<id>
- */
-export function fetchChildTeachers(childId: number): Promise<ChildTeacherItem[]> {
-  return parentGet<ChildTeacherItem[]>(`/teachers/?child_id=${childId}`);
-}
-
 // ── Behaviour Log ─────────────────────────────────────────────────────────────
 
 export interface BehaviourEntry {
@@ -487,6 +436,7 @@ export interface HealthProfile {
   disability_percent: number | null;
   disability_accommodations: string[];
   disability_notes: string;
+  sick_bay: PastVisit[];
 }
 
 /**

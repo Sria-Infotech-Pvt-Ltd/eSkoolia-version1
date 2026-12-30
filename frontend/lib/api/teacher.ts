@@ -11,6 +11,7 @@
  */
 
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from '@/lib/api-auth';
+import type { HealthBrief, Medical } from '@/components/students/MedicalInfo';
 import type { ExamSectionSheet, ExamSheetRow } from '@/types/exams';
 import type { ChildReportCard } from '@/lib/api/parent';
 
@@ -193,11 +194,14 @@ export interface StudentListItem {
   attendance_pct: number | null;
   /** null until Sprint 6 (Results module) */
   avg_score: number | null;
+  health: HealthBrief;
 }
 
 // ── Sprint 4 types ────────────────────────────────────────────────────────────
 
 export type ProfileTab =
+  | 'medical'
+  | 'medical'
   | 'overview'
   | 'academic'
   | 'attendance'
@@ -285,6 +289,7 @@ export interface StudentCommunicationRecord {
 
 export interface StudentProfile {
   sections_available: ProfileTab[];
+  medical: Medical;
   overview: StudentOverview;
   academic: { marks: ExamMarkRow[]; report_card: boolean } | null;
   attendance: { records: AttendanceRecord[]; summary: AttendanceSummary } | null;
@@ -637,39 +642,6 @@ export interface NoticeItem {
 /** GET /api/v1/teacher/notices/ */
 export function fetchTeacherNotices(): Promise<NoticeItem[]> {
   return teacherGet<NoticeItem[]>('/notices/');
-}
-
-// ── Sprint 7 — Messages ────────────────────────────────────────────────────────
-
-export interface MessageParticipant {
-  id: number;
-  first_name: string;
-  last_name: string;
-  username: string;
-  email: string;
-}
-
-export interface InAppMessageItem {
-  id: number;
-  sender: MessageParticipant;
-  recipient: MessageParticipant;
-  subject: string;
-  body: string;
-  category: 'general' | 'alert' | 'announcement';
-  is_read: boolean;
-  read_at: string | null;
-  delivered_at: string | null;
-  created_at: string;
-}
-
-/** GET /api/v1/teacher/messages/ */
-export function fetchTeacherMessages(): Promise<InAppMessageItem[]> {
-  return teacherGet<InAppMessageItem[]>('/messages/');
-}
-
-/** POST /api/v1/teacher/messages/ */
-export function sendTeacherMessage(payload: { recipient_id: number; subject: string; body: string; category?: 'general' | 'alert' | 'announcement' }): Promise<InAppMessageItem> {
-  return teacherPost<InAppMessageItem>('/messages/', payload);
 }
 
 // ── Sprint 6 — Student Results tab ────────────────────────────────────────────

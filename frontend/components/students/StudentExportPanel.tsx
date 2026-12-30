@@ -1,13 +1,12 @@
 "use client";
-import { erpButtonColors } from "@/lib/erpButton";
-import { ErpTitle } from "@/components/common/ErpPage";
+import { FileText, Table2 } from "lucide-react";
+import { ErpPage } from "@/components/common/ErpPage";
+import { ToastContainer, useToast } from "@/components/common/Toast";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
-import { Spinner } from "@/components/common/Spinner";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { escapeHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/lib/document-branding";
-import { studentThemeClassName } from "./studentTheme";
 
 type ApiList<T> = T[] | { results?: T[] };
 
@@ -122,56 +121,7 @@ async function fetchAllStudents(filters: { classId?: string; sectionId?: string;
   return aggregated;
 }
 
-function boxStyle() {
-  return {
-    background: "var(--surface)",
-    border: "1px solid var(--line)",
-    borderRadius: "var(--radius)",
-    padding: 16,
-  } as const;
-}
-
-function fieldStyle() {
-  return {
-    width: "100%",
-    height: 40,
-    border: "1px solid var(--line)",
-    borderRadius: 8,
-    padding: "0 10px",
-    background: "var(--surface)",
-  } as const;
-}
-
-function buttonStyle(color = "#16a34a") {
-  return {
-    ...erpButtonColors(color),
-    minWidth: 140,
-    height: 40,
-    borderRadius: 8,
-    padding: "0 14px",
-    cursor: "pointer",
-    fontSize: 13,
-    fontWeight: 600,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  } as const;
-}
-
-function badgeStyle() {
-  return {
-    display: "inline-flex",
-    alignItems: "center",
-    border: "1px solid #bfdbfe",
-    background: "#eff6ff",
-    color: "#1d4ed8",
-    borderRadius: 999,
-    padding: "6px 12px",
-    fontSize: 13,
-    fontWeight: 600,
-  } as const;
-}
+const PREVIEW = 15;
 
 function fullName(row: StudentRow) {
   return `${row.first_name || ""} ${row.last_name || ""}`.trim() || "-";
@@ -193,20 +143,16 @@ export function StudentExportPanel() {
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
-  const [filteredSections, setFilteredSections] = useState<Section[]>([]);
 
   const [classId, setClassId] = useState("");
   const [sectionId, setSectionId] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
 
   const [loading, setLoading] = useState(true);
-  const [refreshingCount, setRefreshingCount] = useState(false);
-  const [loadingSections, setLoadingSections] = useState(false);
   const [generatingFormat, setGeneratingFormat] = useState<ExportFormat | null>(null);
   const [confirmFormat, setConfirmFormat] = useState<ExportFormat | null>(null);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [openFilters, setOpenFilters] = useState(true);
+  const { toasts, removeToast, success } = useToast();
 
   const [selectedColumns, setSelectedColumns] = useState<ColumnKey[]>(
     COLUMN_DEFINITIONS.filter((column) => column.defaultChecked).map((column) => column.key),
@@ -237,13 +183,14 @@ export function StudentExportPanel() {
         roll_no: row.roll_no || "-",
         name: fullName(row),
         class_section: `${className} (${sectionName})`,
-        gender: row.gender || "-",
+        gender: row.gender ? row.gender[0].toUpperCase() + row.gender.slice(1) : "-",
         date_of_birth: formatDate(row.date_of_birth) || "-",
         status: row.is_active ? (row.is_disabled ? "Disabled" : "Active") : "Inactive",
       };
     });
   }, [students, classMap, sectionMap]);
 
+  const filteredSections = useMemo(() => sections.filter((item) => Number(item.school_class) === Number(classId)), [sections, classId]);
   const readyCount = exportRows.length;
 
   const loadBaseMeta = async () => {
@@ -252,74 +199,24 @@ export function StudentExportPanel() {
       apiGet<ApiList<Section>>("/api/v1/core/sections/?page_size=1000"),
     ]);
     setClasses(listData(classData));
-    const allSections = listData(sectionData);
-    setSections(allSections);
-    setFilteredSections(
-      classId
-        ? allSections.filter((item) => Number(item.school_class) === Number(classId))
-        : allSections,
-    );
-  };
-
-  const refreshStudents = async ({ withLoading = false }: { withLoading?: boolean } = {}) => {
-    try {
-      if (withLoading) setLoading(true);
-      setRefreshingCount(!withLoading);
-      setError("");
-
-      const data = await fetchAllStudents({
-        classId: classId || undefined,
-        sectionId: sectionId || undefined,
-        status: statusFilter,
-      });
-      setStudents(data);
-      setSuccess("Student count updated successfully.");
-    } catch {
-      setError("Unable to load students for export.");
-      setSuccess("");
-    } finally {
-      setLoading(false);
-      setRefreshingCount(false);
-    }
+    setSections(listData(sectionData));
   };
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        setError("");
-        setSuccess("");
-        await Promise.all([loadBaseMeta(), refreshStudents()]);
-      } catch {
-        setError("Unable to load students for export.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    loadBaseMeta().catch(() => setError("The classes could not be loaded. Reload the page to try again."));
   }, []);
 
+  // The count and the first rows follow the filters by themselves. A slow answer to an earlier choice is dropped.
+  const latest = useRef(0);
   useEffect(() => {
-    if (!classId) {
-      setFilteredSections(sections);
-      setSectionId("");
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setLoadingSections(true);
-      const next = sections.filter((item) => Number(item.school_class) === Number(classId));
-      setFilteredSections(next);
-      if (sectionId && !next.some((item) => String(item.id) === sectionId)) {
-        setSectionId("");
-      }
-      setLoadingSections(false);
-    }, 300);
-
-    return () => window.clearTimeout(timer);
-  }, [classId, sectionId, sections]);
+    const ticket = ++latest.current;
+    setLoading(true);
+    setError("");
+    fetchAllStudents({ classId: classId || undefined, sectionId: sectionId || undefined, status: statusFilter })
+      .then((rows) => { if (ticket === latest.current) setStudents(rows); })
+      .catch(() => { if (ticket === latest.current) { setStudents([]); setError("Unable to load students for export."); } })
+      .finally(() => { if (ticket === latest.current) setLoading(false); });
+  }, [classId, sectionId, statusFilter]);
 
   const toggleColumn = (key: ColumnKey) => {
     setSelectedColumns((prev) => {
@@ -401,21 +298,19 @@ export function StudentExportPanel() {
   const executeExport = async (format: ExportFormat) => {
     if (!exportRows.length) {
       setError("No student data available to export.");
-      setSuccess("");
       return;
     }
 
     setGeneratingFormat(format);
     setError("");
-    setSuccess("");
 
     try {
       if (format === "csv") {
         buildCsv();
-        setSuccess("CSV exported successfully.");
+        success("CSV exported successfully.");
       } else {
         await buildPdf();
-        setSuccess("PDF export opened. Use Save as PDF in print dialog.");
+        success("PDF export opened. Use Save as PDF in print dialog.");
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Export failed.";
@@ -429,190 +324,90 @@ export function StudentExportPanel() {
   const openConfirm = (format: ExportFormat) => {
     if (!exportRows.length) {
       setError("No student data available to export.");
-      setSuccess("");
       return;
     }
     setConfirmFormat(format);
   };
 
+  const busy = loading;
   return (
-    <div className={`${studentThemeClassName} legacy-panel erp-frame erp-frame--solo`}>
-      <ErpTitle title="Student Export" sub="Download the student list with the columns and filters you choose" />
-
-      <section className="admin-visitor-area up_st_admin_visitor">
-        <div className="container-fluid p-0">
-          <div className="white-box" style={{ ...boxStyle(), marginBottom: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-              <h3 style={{ marginTop: 0, marginBottom: 0 }}>All Student Export</h3>
-              <div aria-live="polite" style={badgeStyle()}>{readyCount} Students Ready</div>
-            </div>
-
-            <div style={{ marginTop: 12, padding: 12, border: "1px solid #d1d5db", borderRadius: 10, background: "#fafafa" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <strong>Filter Before Export</strong>
-                <button
-                  type="button"
-                  onClick={() => setOpenFilters((prev) => !prev)}
-                  style={{ border: "none", background: "transparent", color: "#2563eb", cursor: "pointer", fontSize: 13 }}
-                >
-                  {openFilters ? "Collapse" : "Expand"}
-                </button>
-              </div>
-
-              {openFilters && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(160px, 1fr))", gap: 8, alignItems: "end" }}>
-                  <div>
-                    <label htmlFor="student-export-class" style={{ display: "block", marginBottom: 6, fontSize: 12, fontWeight: 600 }}>Class</label>
-                    <select
-                      id="student-export-class"
-                      value={classId}
-                      onChange={(e) => {
-                        const next = sanitizeIdInput(e.target.value);
-                        setClassId(next);
-                        setSectionId("");
-                      }}
-                      style={fieldStyle()}
-                    >
-                      <option value="">All Classes</option>
-                      {validClasses.map((row) => (
-                        <option key={row.id} value={row.id}>
-                          {normalizeClassLabel(String(row.name || row.class_name || ""), row.id)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="student-export-section" style={{ display: "block", marginBottom: 6, fontSize: 12, fontWeight: 600 }}>Section</label>
-                    <select
-                      id="student-export-section"
-                      value={sectionId}
-                      onChange={(e) => setSectionId(sanitizeIdInput(e.target.value))}
-                      disabled={!classId || loadingSections}
-                      style={{ ...fieldStyle(), opacity: !classId ? 0.7 : 1 }}
-                    >
-                      <option value="">{!classId ? "Select Class First" : loadingSections ? "Loading..." : "All Sections"}</option>
-                      {filteredSections.map((row) => (
-                        <option key={row.id} value={row.id}>
-                          {String(row.name || row.section_name || "").trim() || `Section ${row.id}`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="student-export-status" style={{ display: "block", marginBottom: 6, fontSize: 12, fontWeight: 600 }}>Status</label>
-                    <select
-                      id="student-export-status"
-                      value={statusFilter}
-                      onChange={(e) => {
-                        const next = String(e.target.value);
-                        if (next === "active" || next === "inactive" || next === "all") {
-                          setStatusFilter(next);
-                        }
-                      }}
-                      style={fieldStyle()}
-                    >
-                      <option value="all">All</option>
-                      <option value="active">Active</option>
-                      <option value="inactive">Inactive</option>
-                    </select>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void refreshStudents()}
-                    disabled={loading || refreshingCount}
-                    style={{ ...buttonStyle("#2563eb") }}
-                  >
-                    {refreshingCount ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        <Spinner size={14} color="currentColor" />
-                        Refreshing...
-                      </span>
-                    ) : (
-                      "Refresh Count"
-                    )}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div style={{ marginTop: 12, padding: 12, border: "1px solid #e5e7eb", borderRadius: 10 }}>
-              <strong style={{ display: "block", marginBottom: 8 }}>Select Export Columns</strong>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(160px, 1fr))", gap: 8 }}>
-                {COLUMN_DEFINITIONS.map((column) => {
-                  const checked = selectedColumns.includes(column.key);
-                  return (
-                    <label key={column.key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleColumn(column.key)}
-                        aria-label={`Include ${column.label} column`}
-                      />
-                      <span>{column.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div style={{ marginTop: 14, color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: 10, fontSize: 13 }}>
-              Export contains sensitive student information.
-            </div>
-
-            <p style={{ marginTop: 10, marginBottom: 0, color: "var(--text-muted)" }}>
-              Large exports may take time. CSV is better for spreadsheet processing.
-            </p>
-
-            <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-              <button type="button" onClick={() => openConfirm("csv")} style={buttonStyle("#0f766e")} disabled={loading || generatingFormat !== null} aria-label="Export to CSV">
-                {generatingFormat === "csv" ? (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <Spinner size={14} color="currentColor" />
-                    Generating...
-                  </span>
-                ) : (
-                  "[CSV] Export to CSV"
-                )}
-              </button>
-
-              <button type="button" onClick={() => openConfirm("pdf")} style={buttonStyle("#1d4ed8")} disabled={loading || generatingFormat !== null} aria-label="Export to PDF">
-                {generatingFormat === "pdf" ? (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <Spinner size={14} color="currentColor" />
-                    Generating...
-                  </span>
-                ) : (
-                  "[PDF] Export to PDF"
-                )}
-              </button>
-            </div>
-
-            <p style={{ marginTop: 12, color: "var(--text-muted)" }}>
-              {loading ? "Loading student data..." : `Total students ready for export: ${readyCount}`}
-            </p>
-            {error && <p style={{ marginTop: 8, color: "var(--warning)" }}>{error}</p>}
-            {success && <p style={{ marginTop: 8, color: "#0f766e" }}>{success}</p>}
-          </div>
+    <ErpPage
+      title="Student" accent="Export" sub="Choose who and which columns, look at the first rows, then save the list."
+      actions={
+        <>
+          <button type="button" className="erp-btn" disabled={busy || !readyCount || generatingFormat !== null} onClick={() => openConfirm("csv")}><Table2 size={13} aria-hidden /> {generatingFormat === "csv" ? "Preparing…" : "Save as CSV"}</button>
+          <button type="button" className="erp-btn erp-btn--primary" disabled={busy || !readyCount || generatingFormat !== null} onClick={() => openConfirm("pdf")}><FileText size={13} aria-hidden /> {generatingFormat === "pdf" ? "Preparing…" : "Save as PDF"}</button>
+        </>
+      }
+    >
+      <section className="erp-panel erp-panel--pad rep-filters" aria-label="Filters">
+        <div className="rep-filters__row">
+          <label className="erp-field" htmlFor="student-export-class">
+            <span>Class</span>
+            <select id="student-export-class" value={classId} data-on={classId || undefined} onChange={(e) => { setClassId(sanitizeIdInput(e.target.value)); setSectionId(""); }}>
+              <option value="">All classes</option>
+              {validClasses.map((row) => <option key={row.id} value={row.id}>{normalizeClassLabel(String(row.name || row.class_name || ""), row.id)}</option>)}
+            </select>
+          </label>
+          <label className="erp-field" htmlFor="student-export-section">
+            <span>Section</span>
+            <select id="student-export-section" value={sectionId} data-on={sectionId || undefined} disabled={!classId} onChange={(e) => setSectionId(sanitizeIdInput(e.target.value))}>
+              <option value="">{classId ? "All sections" : "Choose a class first"}</option>
+              {filteredSections.map((row) => <option key={row.id} value={row.id}>{String(row.name || row.section_name || "").trim() || `Section ${row.id}`}</option>)}
+            </select>
+          </label>
+          <label className="erp-field" htmlFor="student-export-status">
+            <span>Status</span>
+            <select id="student-export-status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
+              <option value="all">All</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </label>
+          <p className="rep-list__count rep-filters__end" aria-live="polite">{busy ? "Counting…" : <><strong>{readyCount.toLocaleString("en-IN")}</strong>&nbsp;{readyCount === 1 ? "student" : "students"} ready</>}</p>
         </div>
+        <fieldset className="rep-filters__more rep-picks">
+          <legend>Columns</legend>
+          {COLUMN_DEFINITIONS.map((column) => (
+            <label key={column.key}>
+              <input type="checkbox" checked={selectedColumns.includes(column.key)} disabled={selectedColumns.length === 1 && selectedColumns.includes(column.key)} onChange={() => toggleColumn(column.key)} />
+              {column.label}
+            </label>
+          ))}
+        </fieldset>
+      </section>
+
+      {error && <p role="alert" className="erp-notice">{error}</p>}
+
+      <section className="erp-panel rep-list" aria-label="First rows of the list">
+        {readyCount > 0 ? (
+          <>
+            <div className="rep-scroll" aria-busy={busy} tabIndex={0} role="region" aria-label="First rows">
+              <table className="erp-table">
+                <thead><tr>{selectedColumnDefs.map((column) => <th key={column.key} scope="col">{column.label}</th>)}</tr></thead>
+                <tbody>
+                  {exportRows.slice(0, PREVIEW).map((row) => (
+                    <tr key={row.sl}>{selectedColumnDefs.map((column) => <td key={column.key}>{column.key === "name" ? <strong className="rep-name">{row.name}</strong> : row[column.key]}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="rep-list__note">{readyCount > PREVIEW ? `The first ${PREVIEW} of ${readyCount.toLocaleString("en-IN")} students. The file holds all of them.` : "This is the whole list."} It holds personal details: share it with care.</p>
+          </>
+        ) : (
+          <div className="rep-empty" role="status">
+            {busy ? <span className="rep-wait" aria-label="Loading"><i /><i /><i /><i /><i /></span> : <><strong>No student matches</strong><span>Choose another class or status.</span></>}
+          </div>
+        )}
       </section>
 
       <ConfirmationModal
-        isOpen={confirmFormat !== null}
-        title="Confirm Export"
-        message={`You are about to export ${readyCount} student records. This may take a moment. Proceed?`}
-        confirmLabel="Proceed"
-        cancelLabel="Cancel"
-        loadingLabel="Generating..."
-        isConfirming={generatingFormat !== null}
-        onCancel={() => setConfirmFormat(null)}
-        onConfirm={() => {
-          if (!confirmFormat) return;
-          void executeExport(confirmFormat);
-        }}
+        isOpen={confirmFormat !== null} variant="primary" title="Save the student list?"
+        message={`The file holds personal details of ${readyCount.toLocaleString("en-IN")} ${readyCount === 1 ? "student" : "students"}. Share it with care.`}
+        confirmLabel="Save" loadingLabel="Preparing…" isConfirming={generatingFormat !== null}
+        onCancel={() => setConfirmFormat(null)} onConfirm={() => { if (confirmFormat) void executeExport(confirmFormat); }}
       />
-    </div>
+      <ToastContainer toasts={toasts} onRemove={removeToast} />
+    </ErpPage>
   );
 }

@@ -15,7 +15,10 @@ from .views import (
     ParentAbsencesView,
     ParentAbsenceWithdrawView,
     ParentClassUpdatesView,
-    ParentMessagesView,
+    ParentConversationReadView,
+    ParentConversationsView,
+    ParentConversationView,
+    ParentMessagePeopleView,
     ParentNoticesView,
     ParentReportCardView,
     ParentResultsView,
@@ -42,7 +45,10 @@ urlpatterns = [
     path("results/", ParentResultsView.as_view(), name="parent-results"),
     path("results/report-card/", ParentReportCardView.as_view(), name="parent-report-card"),
     # Item 7 — Messages
-    path("messages/", ParentMessagesView.as_view(), name="parent-messages"),
+    path("messages/", ParentConversationsView.as_view(), name="parent-messages"),
+    path("messages/people/", ParentMessagePeopleView.as_view(), name="parent-message-people"),
+    path("messages/<int:user_id>/", ParentConversationView.as_view(), name="parent-conversation"),
+    path("messages/<int:user_id>/read/", ParentConversationReadView.as_view(), name="parent-conversation-read"),
     path("teachers/", ChildTeachersView.as_view(), name="parent-child-teachers"),
     # Item 8 — Behaviour Log
     path("behaviour/", ParentBehaviourView.as_view(), name="parent-behaviour"),

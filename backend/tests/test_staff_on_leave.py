@@ -179,3 +179,15 @@ def test_the_department_view_lists_each_departments_own_staff(place):
         assert len(listed) == group["total"]
     marks = place.client.get("/api/v1/hr/staff-attendance/", {"in_department": groups[1]["key"], "attendance_date": str(DAY)}).json()["results"]
     assert [m["staff"] for m in marks] == [dev.pk]
+
+
+def test_the_staff_report_does_not_count_leave_as_a_missed_day(place):
+    asha = place.person("asha", "PRT Teacher")
+    place.leave(asha)
+    place.mark(asha, "A"), place.mark(asha, "P", DAY + timedelta(days=1)), place.mark(asha, "A", DAY + timedelta(days=2), "Fever|||Will call|||")
+    report = place.client.get("/api/v1/reports/hr/staff-attendance/", {"group": "position"}).data
+    row = report["results"][0]
+    assert (row["group_name"], row["present"], row["late"], row["absent"], float(row["rate"])) == ("PRT Teacher", 1, 1, 1, 50.0)
+    assert report["cards"][0]["value"] == "50.0%"
+    notes = [r["note"] for r in place.client.get("/api/v1/reports/hr/staff-attendance/").data["results"]]
+    assert "Fever; Will call" in notes and not any("|||" in note for note in notes)

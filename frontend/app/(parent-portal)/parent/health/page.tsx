@@ -10,7 +10,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { HeartPulse, Eye, Pill, Syringe, Stethoscope, Accessibility } from "lucide-react";
+import { HeartPulse, Eye, Pill, Syringe, Stethoscope, Accessibility, Thermometer } from "lucide-react";
+import { PastVisits } from "@/components/students/MedicalInfo";
 import { useParentChild } from "@/contexts/ParentChildContext";
 import { fetchChildHealth, type HealthProfile } from "@/lib/api/parent";
 
@@ -63,7 +64,7 @@ export default function ParentHealthPage() {
           Health{" "}
           <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "#0F766E", fontSize: 38, letterSpacing: "-0.02em" }}>Log</em>
         </h1>
-        <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55 }}>Medical profile as recorded at admission.</p>
+        <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55 }}>As recorded at admission, and visits to the sick bay. Is something missing or wrong? Tell the school office.</p>
       </div>
 
       {children.length > 1 && (
@@ -122,6 +123,7 @@ export default function ParentHealthPage() {
           {data.is_pwd && data.disability_accommodations.length > 0 && (
             <Field icon={Accessibility} label="Accommodations"><ChipRow items={data.disability_accommodations} /></Field>
           )}
+          <Field icon={Thermometer} label="Sick bay visits"><PastVisits visits={data.sick_bay} /></Field>
           {(data.medical_notes || data.disability_notes) && (
             <Field icon={HeartPulse} label="Notes">
               <span style={{ fontSize: 13.5, color: "var(--ink-1)", whiteSpace: "pre-wrap" }}>

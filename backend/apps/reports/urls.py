@@ -13,11 +13,13 @@ from .views import (
     BehaviourIncidentsReportView,
     ExamMarksReportView,
     ExamResultSummaryReportView,
+    FeesDueReportView,
     HrStaffAttendanceReportView,
     InventoryStockReportView,
     LibraryIssueReturnReportView,
     StudentAttendanceReportView,
     StudentListReportView,
+    StudentMedicalReportView,
     TransportStudentReportView,
 )
 
@@ -25,8 +27,10 @@ app_name = 'reports'
 
 urlpatterns = [
     path("accounts/fee-collection/", AccountsFeeCollectionReportView.as_view(), name="accounts_fee_collection_report"),
+    path("accounts/fees-due/", FeesDueReportView.as_view(), name="fees_due_report"),
     path("accounts/expense/", AccountsExpenseReportView.as_view(), name="accounts_expense_report"),
     path("students/list/", StudentListReportView.as_view(), name="students_list_report"),
+    path("students/medical/", StudentMedicalReportView.as_view(), name="students_medical_report"),
     path("students/attendance/", StudentAttendanceReportView.as_view(), name="students_attendance_report"),
     path("examination/marks/", ExamMarksReportView.as_view(), name="examination_marks_report"),
     path("examination/result-summary/", ExamResultSummaryReportView.as_view(), name="examination_result_summary_report"),

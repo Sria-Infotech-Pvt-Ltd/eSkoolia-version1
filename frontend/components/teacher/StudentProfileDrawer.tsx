@@ -23,6 +23,9 @@
  *  notes         — placeholder (no backing model yet — future work)
  */
 
+import Link from "next/link";
+import { ProCard } from "@/components/common/ProfilePanel";
+import { HealthFlags, hasHealth, MedicalCards, PastVisits } from "@/components/students/MedicalInfo";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { ReportCardSheet } from "@/components/exams/ReportCardSheet";
 import { useEffect, useRef, useState } from "react";
@@ -39,7 +42,7 @@ import {
   StickyNote,
   User,
   X,
-  XCircle,
+  XCircle, HeartPulse,
 } from "lucide-react";
 import {
   fetchStudentCredentials,
@@ -71,6 +74,7 @@ interface TabDef {
 
 const ALL_TABS: TabDef[] = [
   { key: "overview",      label: "Overview",      icon: <User size={13} /> },
+  { key: "medical",       label: "Medical",       icon: <HeartPulse size={13} /> },
   { key: "academic",      label: "Academic",      icon: <BookOpen size={13} /> },
   { key: "attendance",    label: "Attendance",    icon: <Calendar size={13} /> },
   { key: "behaviour",     label: "Behaviour",     icon: <ShieldAlert size={13} /> },
@@ -514,17 +518,20 @@ function HomeworkHistoryTab({ records }: { records: StudentHomeworkRecord[] }) {
   );
 }
 
-function CommunicationTab({ records }: { records: StudentCommunicationRecord[] }) {
+function CommunicationTab({ records, studentId }: { records: StudentCommunicationRecord[]; studentId: number }) {
+  const write = <Link href={`/teacher/messages?student=${studentId}`} className="erp-btn erp-btn--primary" style={{ textDecoration: "none" }}><MessageSquare size={13} /> Message the parent</Link>;
   if (records.length === 0) {
     return (
       <div style={{ textAlign: "center", padding: "40px 16px" }}>
         <MessageSquare size={28} color="var(--muted,#5B5E72)" style={{ marginBottom: 10, opacity: 0.4 }} />
         <p style={{ fontSize: 13, color: "var(--muted,#5B5E72)" }}>No messages with this guardian yet.</p>
+        {write}
       </div>
     );
   }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div>{write}</div>
       {records.map((r) => (
         <div key={r.id} style={{
           padding: "10px 12px", borderRadius: 10,
@@ -539,7 +546,7 @@ function CommunicationTab({ records }: { records: StudentCommunicationRecord[] }
               {new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
             </span>
           </div>
-          <p style={{ fontSize: 13, fontWeight: 600, color: "var(--ink,#15172A)", margin: "4px 0 2px" }}>{r.subject}</p>
+          {r.subject && <p style={{ fontSize: 13, fontWeight: 600, color: "var(--ink,#15172A)", margin: "4px 0 2px" }}>{r.subject}</p>}
           <p style={{ fontSize: 12, color: "var(--muted,#5B5E72)", margin: 0 }}>{r.body}</p>
         </div>
       ))}
@@ -988,8 +995,19 @@ export function StudentProfileDrawer({ studentPk, onClose }: StudentProfileDrawe
 
             {/* Tab content */}
             <div style={{ flex: 1, overflowY: "auto", padding: "20px 24px" }}>
+              {activeTab !== "medical" && hasHealth(profile.medical) && (
+                <button type="button" className="sb-alert med-open" onClick={() => setActiveTab("medical")} title="Open the medical information">
+                  <HealthFlags health={profile.medical} />
+                </button>
+              )}
               {activeTab === "overview" && (
                 <OverviewTab overview={profile.overview} />
+              )}
+              {activeTab === "medical" && (
+                <div className="pro">
+                  <MedicalCards medical={profile.medical} note="From the student's onboarding form. If something is missing or wrong, tell the school admin: only they can change it." />
+                  <div style={{ marginTop: 14 }}><ProCard title="Sick bay visits"><PastVisits visits={profile.medical.sick_bay} /></ProCard></div>
+                </div>
               )}
               {activeTab === "academic" && profile.academic && (
                 <AcademicTab marks={profile.academic.marks} studentId={profile.overview.id} reportCard={profile.academic.report_card} />
@@ -1010,7 +1028,7 @@ export function StudentProfileDrawer({ studentPk, onClose }: StudentProfileDrawe
                 <HomeworkHistoryTab records={profile.homework} />
               )}
               {activeTab === "communication" && (
-                <CommunicationTab records={profile.communication} />
+                <CommunicationTab records={profile.communication} studentId={profile.overview.id} />
               )}
               {activeTab === "credentials" && (
                 <CredentialsTab studentPk={studentPk!} />

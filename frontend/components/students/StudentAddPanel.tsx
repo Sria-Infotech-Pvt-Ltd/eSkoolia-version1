@@ -17,7 +17,7 @@ import { escapeHtml, headerHtml, loadPrintBranding, openPrintWindow } from "@/li
 import { StudentExtraPapers, isExtraPaper, type StudentPaper } from "./StudentExtraPapers";
 import { ScanFillModal, STUDENT_FIELD_GROUPS } from "./ScanFillModal";
 import { ageOutsideClass } from "@/lib/class-age";
-import { withClearedFields } from "@/lib/student-cleared-fields";
+import { withClearedFields, withoutMedical } from "@/lib/student-cleared-fields";
 import { enrolmentRead } from "@/lib/admissionEnquiry";
 import type { ApiInquiry } from "@/types/admissions";
 import { ACCOMMODATIONS, DISABILITY_TYPES, toEnrolmentAnswers, type ParentAnswers } from "@/lib/admission-form";
@@ -33,6 +33,7 @@ import {
 import StudentFeesStep, { EMPTY_FEE_PLAN, type FeePlanState, type FeePlanSummary, type StudentFeesStepHandle } from "./StudentFeesStep";
 import { feesApi, type FeesAssignment } from "@/lib/fees-api";
 import { INDIAN_STATE_OPTIONS } from "@/lib/school-choices";
+import { Lock } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
 
 type ApiList<T> = T[] | { results?: T[]; count?: number };
@@ -394,6 +395,13 @@ const STATE_TONGUE_MAP: Record<string, string> = {
   "Sikkim": "Nepali",
   "Arunachal Pradesh": "English",
 };
+
+/** A list with what stands in its box but was not added with the button yet, so nothing typed is lost. */
+const withTyped = (list: string[], typed: string) => {
+  const text = typed.trim().replace(/,+$/, "");
+  return text && !list.some((one) => one.toLowerCase() === text.toLowerCase()) ? [...list, text] : list;
+};
+const listOrNone = (list: string[]) => (list.length > 0 ? list : undefined);
 
 const COMMON_VACCINATIONS = [
   { id: "bcg", label: "BCG" },
@@ -859,7 +867,7 @@ function withParents(cards: GuardianDraft[], parents: ParentAnswers[]): Guardian
 
 export function StudentAddPanel() {
   // Only users who can open Academics → Foundation get the "set up classes" link.
-  const { can: canPermission } = usePermissions();
+  const { can: canPermission, me } = usePermissions();
   const canSetUpClasses = canPermission("academics.core_setup.view");
   const STUDENT_DRAFT_STORAGE_KEY = "students:add:draft:v1";
   const STUDENT_DRAFTS_KEY = "students:add:drafts:v2";
@@ -867,6 +875,8 @@ export function StudentAddPanel() {
   const modeParam = (searchParams.get("mode") || "add").toLowerCase();
   const isViewMode = modeParam === "view";
   const isEditMode = modeParam === "edit";
+  // Whoever enrols a student fills in the medical part; afterwards only the school admin changes it. The server holds to the same rule.
+  const medicalLocked = isEditMode && !(me?.is_school_admin || me?.is_superuser);
   const studentIdParam = searchParams.get("id") || "";
   const studentId = /^\d+$/.test(studentIdParam) ? Number(studentIdParam) : null;
   const isExistingStudentMode = Boolean(studentId && (isViewMode || isEditMode));
@@ -1042,7 +1052,7 @@ export function StudentAddPanel() {
   const [manualAddressMode, setManualAddressMode] = useState(false);
   const [lastPinLookup, setLastPinLookup] = useState("");
   const [pendingSectionId, setPendingSectionId] = useState("");
-  const [activeNavSection, setActiveNavSection] = useState<NavItemId>("identity");
+  const [activeNavSection, setActiveNavSection] = useState<NavItemId>(searchParams.get("section") === "medical" ? "medical" : "identity");
   const [scanBannerHidden, setScanBannerHidden] = useState(true);
   useEffect(() => setScanBannerHidden(sessionStorage.getItem("enrollScanBannerDismissed") === "true"), []);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
@@ -1461,6 +1471,37 @@ export function StudentAddPanel() {
     }
   };
 
+  /** Details of the later steps: kept with a draft, brought back with it, and emptied for the next student. */
+  const laterFields: { key: string; value: unknown; set: (value: never) => void; empty: unknown }[] = [
+    { key: "heightCm", value: heightCm, set: setHeightCm, empty: "" },
+    { key: "weightKg", value: weightKg, set: setWeightKg, empty: "" },
+    { key: "vision", value: vision, set: setVision, empty: "" },
+    { key: "medicalConditions", value: withTyped(medicalConditions, medicalConditionInput), set: setMedicalConditions, empty: [] },
+    { key: "allergies", value: withTyped(allergies, allergyInput), set: setAllergies, empty: [] },
+    { key: "currentMedications", value: currentMedications, set: setCurrentMedications, empty: "" },
+    { key: "treatingDoctor", value: treatingDoctor, set: setTreatingDoctor, empty: "" },
+    { key: "vaccinations", value: checkedVaccinations, set: setCheckedVaccinations, empty: [] },
+    { key: "emergencyName", value: emergencyName, set: setEmergencyName, empty: "" },
+    { key: "emergencyPhone", value: emergencyPhone, set: setEmergencyPhone, empty: "" },
+    { key: "emergencyCopied", value: emergencyCopiedFromGuardian, set: setEmergencyCopiedFromGuardian, empty: false },
+    { key: "isPwD", value: isPwD, set: setIsPwD, empty: false },
+    { key: "disabilityTypes", value: disabilityTypes, set: setDisabilityTypes, empty: [] },
+    { key: "disabilityPercent", value: disabilityPercent, set: setDisabilityPercent, empty: 0 },
+    { key: "accommodations", value: accommodations, set: setAccommodations, empty: [] },
+    { key: "disabilityNotes", value: additionalNotes, set: setAdditionalNotes, empty: "" },
+    { key: "otherDisabilityText", value: otherDisabilityText, set: setOtherDisabilityText, empty: "" },
+    { key: "identityMarks", value: identityMarks, set: setIdentityMarks, empty: [] },
+  ];
+  const fillLaterFields = (saved?: unknown) => {
+    const values = (saved && typeof saved === "object" ? saved : {}) as Record<string, unknown>;
+    for (const { key, set, empty } of laterFields) {
+      const value = values[key];
+      set((typeof value === typeof empty && Array.isArray(value) === Array.isArray(empty) ? value : empty) as never);
+    }
+    setAllergyInput("");
+    setMedicalConditionInput("");
+  };
+
   const saveDraftSnapshot = () => {
     if (typeof window === "undefined") return;
     const payload = {
@@ -1509,6 +1550,7 @@ export function StudentAddPanel() {
       docBirthCertificate,
       docAadhaar,
       guardianDrafts: guardianDrafts.map(g => ({ ...g })),
+      later: Object.fromEntries(laterFields.map(({ key, value }) => [key, value])),
     };
     // Backward-compat: still write single-draft key for auto-restore on reload
     window.localStorage.setItem(STUDENT_DRAFT_STORAGE_KEY, JSON.stringify(payload));
@@ -1586,6 +1628,7 @@ export function StudentAddPanel() {
       setRteCertificateNo(String(draft.rteCertificateNo || ""));
       setConsentChecked(Boolean(draft.consentChecked));
       setMedicalNotes(String(draft.medicalNotes || ""));
+      fillLaterFields(draft.later);
       setDocBirthCertificate(Boolean(draft.docBirthCertificate));
       setDocAadhaar(Boolean(draft.docAadhaar));
       if (Array.isArray(draft.guardianDrafts) && draft.guardianDrafts.length > 0) {
@@ -1651,6 +1694,8 @@ export function StudentAddPanel() {
     setRteCertificateNo(String(draft.rteCertificateNo || ""));
     setConsentChecked(Boolean(draft.consentChecked));
     setMedicalNotes(String(draft.medicalNotes || ""));
+    fillLaterFields(draft.later);
+    setMiddleName(String(draft.middleName || ""));
     setDocBirthCertificate(Boolean(draft.docBirthCertificate));
     setDocAadhaar(Boolean(draft.docAadhaar));
     if (Array.isArray(draft.guardianDrafts) && draft.guardianDrafts.length > 0) {
@@ -2463,6 +2508,8 @@ export function StudentAddPanel() {
     setRteCertificateNo("");
     setConsentChecked(false);
     setMedicalNotes("");
+    fillLaterFields();
+    for (const clear of [setApaarRaw, setAadhaarNo, setPen, setDigiMobile, setAbcId, setUdid]) clear("");
     setDocBirthCertificate(false);
     setDocAadhaar(false);
     setDraftSavedAt(null);
@@ -3989,12 +4036,12 @@ export function StudentAddPanel() {
         height_cm: heightCm.trim() || undefined,
         weight_kg: weightKg.trim() || undefined,
         vision: vision || undefined,
-        medical_conditions: medicalConditions.length > 0 ? medicalConditions : undefined,
-        allergies: allergies.length > 0 ? allergies : undefined,
+        medical_conditions: listOrNone(withTyped(medicalConditions, medicalConditionInput)),
+        allergies: listOrNone(withTyped(allergies, allergyInput)),
         current_medications: sanitizeText(currentMedications) || undefined,
         treating_doctor: sanitizeText(treatingDoctor) || undefined,
         vaccinations: checkedVaccinations.length > 0 ? checkedVaccinations : undefined,
-        medical_notes: sanitizeText(medicalNotes) || undefined,
+        medical_notes: medicalNotes.split("\n").map(sanitizeText).join("\n").trim() || undefined,
         emergency_contact_name: sanitizeText(emergencyName) || undefined,
         emergency_contact_phone: emergencyPhone.trim() || undefined,
         is_pwd: isPwD,
@@ -4068,7 +4115,7 @@ export function StudentAddPanel() {
       };
 
       if (isEditMode && studentId) {
-        const response = await apiPutJson<StudentCreateResponse>(`/api/v1/students/students/${studentId}/`, withClearedFields(payload));
+        const response = await apiPutJson<StudentCreateResponse>(`/api/v1/students/students/${studentId}/`, withoutMedical(withClearedFields(payload), medicalLocked));
         await persistFeePlan(studentId);
         setSuccess("Student updated successfully.");
         window.sessionStorage.setItem("students:list:flash", "Student updated successfully.");
@@ -4777,6 +4824,9 @@ export function StudentAddPanel() {
                 <span className="section-counter">{getSectionCounter("medical")}</span>
               </div>
 
+              {medicalLocked && <p className="med-lock" role="note"><Lock size={14} aria-hidden="true" /> Only the school admin can change medical information after enrolment. You can still change the emergency contact.</p>}
+              <fieldset className="med-fields" disabled={medicalLocked} aria-label="Medical information">
+
               <div className="grid-3">
                 <div className="field-wrapper">
                   <label className="field-label">Height <span className="badge badge-optional">OPTIONAL</span></label>
@@ -4827,7 +4877,7 @@ export function StudentAddPanel() {
                   <label className="field-label">Allergies</label>
                   <div style={{ display: "flex", gap: 6 }}>
                     <input className="field-input" title="Add an allergy" value={allergyInput} onChange={(e) => setAllergyInput(e.target.value.slice(0, 100))} placeholder="Peanuts, dust…" onKeyDown={(e) => { if ((e.key === "Enter" || e.key === ",") && allergyInput.trim()) { e.preventDefault(); setAllergies((p) => [...p, allergyInput.trim().replace(/,+$/, "")]); setAllergyInput(""); } else if (e.key === "Backspace" && !allergyInput && allergies.length > 0) { setAllergies((p) => p.slice(0, -1)); } }} />
-                    <button type="button" className="btn-upload-file" onClick={() => { if (allergyInput.trim()) { setAllergies((p) => [...p, allergyInput.trim()]); setAllergyInput(""); } }}>Add</button>
+                    <button type="button" className="btn-upload-file" onClick={() => { setAllergies((p) => withTyped(p, allergyInput)); setAllergyInput(""); }}>Add</button>
                   </div>
                   {allergies.length > 0 ? <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 6 }}>{allergies.map((c, i) => <span key={`${c}-${i}`} style={{ background: "#fef3c7", padding: "3px 10px", borderRadius: 999, fontSize: 12 }}>{c} <button type="button" onClick={() => setAllergies((p) => p.filter((_, idx) => idx !== i))} style={{ background: "transparent", border: "none", cursor: "pointer", color: "#92400e" }} aria-label={`Remove ${c}`}>×</button></span>)}</div> : null}
                 </div>
@@ -4855,6 +4905,12 @@ export function StudentAddPanel() {
                   ))}
                 </div>
               </div>
+
+              <div className="field-wrapper mt-20">
+                <label className="field-label" htmlFor="medical-notes">Other things the school should know <span className="badge badge-optional">OPTIONAL</span></label>
+                <textarea id="medical-notes" className="field-input" rows={2} maxLength={1000} value={medicalNotes} onChange={(e) => setMedicalNotes(e.target.value)} placeholder="What to do in an emergency, food to avoid, past operations…" style={{ height: "auto", minHeight: 64, resize: "vertical" }} />
+              </div>
+              </fieldset>
 
               <div className="grid-2 mt-20">
                 <div className="field-wrapper">

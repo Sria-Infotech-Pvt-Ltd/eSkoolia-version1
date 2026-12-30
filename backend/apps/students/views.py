@@ -32,12 +32,14 @@ from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
+from apps.communication import events
 from apps.core.uploads import upload_problem
 from apps.reports.export_utils import build_export_response
 from . import promotion
 from .bulk_import import GUARDIAN, StudentImportMixin
 from .families import give_parent_login, share_parent_dashboard, share_problem, sync_login_email
 from .forms import StudentValidationModelForm
+from .health import MEDICAL_FIELDS, VACCINES, changes_of, health_brief, may_change_medical, medical_card
 from .leaving import come_back
 from .overview import overview_of
 from .papers import docs_pending, files_pending, missing_of, with_missing
@@ -1034,6 +1036,7 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
         # account for every new student (Task 6 — LLM integration).
         "list": "student_info.student_list.view",
         "retrieve": "student_info.student_list.view",
+        "medical": "student_info.student_list.view",
         "create": "student_info.add_student.view",
         "update": "student_info.add_student.view",
         "partial_update": "student_info.add_student.view",
@@ -1119,7 +1122,6 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
             student.save(update_fields=["user"])
             UserRole.objects.get_or_create(user=user, role=portal_role(student_school, "student"))
             self._student_creds = {"username": username, "password": default_password}
-            from apps.communication import events
             events.login_created(student_school, user, created_by=self.request.user)
         except Exception:
             self._login_notes.append("The student login could not be created. Please create it from Login Permission.")
@@ -1164,10 +1166,13 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
         # A draft (saved while documents are uploaded) gets its logins when the enrolment is finished.
         if student.status == "active" and not self._is_draft():
             self._give_logins(student, enrolled=True)
+            events.student_health_noted(student, self.request.user)
 
     def perform_update(self, serializer):
-        before = serializer.instance.admission_inquiry_id
+        before, health = serializer.instance.admission_inquiry_id, health_brief(serializer.instance)
         student = serializer.save()
+        if not self._is_draft() and (health_brief(student) != health or "is_draft" in self.request.data):
+            events.student_health_noted(student, self.request.user)
         if student.admission_inquiry_id != before:
             self._close_enquiry(serializer, student)
         self._login_notes = []
@@ -1221,6 +1226,7 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
                 "photo",
                 "is_pwd",
                 "allergies",
+                "medical_conditions",
                 "current_medications",
                 "created_at",
             )
@@ -1566,6 +1572,16 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
         except ValueError as problem:
             raise ValidationError({"detail": str(problem)}) from problem
         return Response({"success": True, "message": f"Sign-in details are on their way to {user.email}."})
+
+    @action(detail=True, methods=["get"], url_path="medical")
+    def medical(self, request, pk=None):
+        """The student's medical information, who changed it and when, and whether this person may change it."""
+        student = self.get_object()
+        may_change = may_change_medical(request.user)
+        answer = {**medical_card(student), "can_change": may_change, "changes": changes_of(student)}
+        if may_change:  # as stored, for the boxes; saved with a PATCH of the student
+            answer.update(form={name: getattr(student, name) for name in MEDICAL_FIELDS}, vaccines=VACCINES)
+        return Response(answer)
 
     @action(detail=True, methods=["get"], url_path="overview")
     def overview(self, request, pk=None):

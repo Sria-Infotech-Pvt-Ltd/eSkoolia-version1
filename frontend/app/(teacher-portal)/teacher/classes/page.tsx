@@ -28,8 +28,8 @@ import {
   BookOpen,
   RefreshCw,
   Search,
-  Users,
-} from "lucide-react";
+  Users, ShieldAlert } from "lucide-react";
+import { HealthFlags, hasHealth } from "@/components/students/MedicalInfo";
 import {
   fetchMyClasses,
   fetchStudentList,
@@ -178,15 +178,18 @@ function StudentTable({
 }) {
   const [search, setSearch] = useState("");
   const [genderFilter, setGenderFilter] = useState<"all" | "male" | "female" | "other">("all");
+  const [careOnly, setCareOnly] = useState(false);
 
   // Reset search when tab changes
   useEffect(() => {
     setSearch("");
     setGenderFilter("all");
+    setCareOnly(false);
   }, [students]);
 
+  const needCare = students.filter((s) => hasHealth(s.health)).length;
   const filtered = useMemo(() => {
-    let result = students;
+    let result = careOnly ? students.filter((s) => hasHealth(s.health)) : students;
     if (genderFilter !== "all") {
       result = result.filter((s) => s.gender === genderFilter);
     }
@@ -200,7 +203,7 @@ function StudentTable({
       );
     }
     return result;
-  }, [students, search, genderFilter]);
+  }, [students, search, genderFilter, careOnly]);
 
   if (loading) {
     return (
@@ -307,6 +310,14 @@ function StudentTable({
         </span>
       </div>
 
+      {needCare > 0 && (
+        <p className="med-care">
+          <ShieldAlert size={15} aria-hidden="true" />
+          <span><strong>{needCare} {needCare === 1 ? "student has" : "students have"}</strong> an allergy, a medical condition or a medicine.</span>
+          <button type="button" aria-pressed={careOnly} onClick={() => setCareOnly((was) => !was)}>{careOnly ? "Show everyone" : "Show only them"}</button>
+        </p>
+      )}
+
       {/* ── Empty state ──────────────────────────────────────────── */}
       {students.length === 0 ? (
         <div
@@ -408,6 +419,7 @@ function StudentTable({
                         >
                           {s.name}
                         </p>
+                        <HealthFlags health={s.health} short />
                         <p
                           style={{
                             fontSize: 10, color: "var(--muted,#5B5E72)",

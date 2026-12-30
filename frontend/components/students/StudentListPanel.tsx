@@ -7,6 +7,8 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceHistory, type AttendanceRow } from "@/components/shared/AttendanceHistory";
 import { Badge, ProfilePanel, type Tone } from "@/components/common/ProfilePanel";
+import { HealthFlags, type HealthBrief } from "@/components/students/MedicalInfo";
+import { StudentMedical } from "@/components/students/StudentMedical";
 import { StudentAcademics, StudentRecord, type StudentFacts, type StudentOverview } from "@/components/students/StudentRecord";
 import { rememberOpenProfile } from "@/lib/profile-facts";
 import { Pencil } from "lucide-react";
@@ -51,6 +53,7 @@ type StudentRow = {
   imported_at?: string | null;
   has_special_needs?: boolean;
   has_allergy?: boolean;
+  health?: HealthBrief;
   on_medication?: boolean;
 };
 
@@ -281,7 +284,7 @@ export function StudentListPanel() {
     });
   };
   const [showWholeSchool, setShowWholeSchool] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<"profile" | "academic" | "documents" | "attendance" | "achievements">("profile");
+  const [drawerTab, setDrawerTab] = useState<"profile" | "medical" | "academic" | "documents" | "attendance" | "achievements">("profile");
   const [studentEvents, setStudentEvents] = useState<HubEvent[]>([]);
   const [achievementsAiReview, setAchievementsAiReview] = useState("");
   const [achievementsAiBusy, setAchievementsAiBusy] = useState(false);
@@ -1904,6 +1907,7 @@ export function StudentListPanel() {
                                                         <div>
                                                           <p className="primary">{fullName(row)}</p>
                                                           <p className="secondary">{row.gender ? row.gender.charAt(0).toUpperCase() + row.gender.slice(1) : "-"} · Roll {row.roll_no || "-"}</p>
+                                                          <HealthFlags health={row.health} short />
                                                         </div>
                                                       </div>
                                                     </td>
@@ -2045,7 +2049,7 @@ export function StudentListPanel() {
           photo={viewStudent?.photo}
           badge={viewStudent && <Badge tone={{ Active: "ok", "Docs pending": "warn" }[statusOf(viewStudent).label] as Tone | undefined ?? "bad"}>{statusOf(viewStudent).label}</Badge>}
           sub={viewStudent && [viewStudent.admission_no, viewClass, viewStudent.roll_no && `Roll no ${viewStudent.roll_no}`].filter(Boolean).join(" · ")}
-          tabs={([["profile", "Profile"], ["academic", "Academic"], ["documents", "Documents"], ["attendance", "Attendance"], ["achievements", "Achievements"]] as const)
+          tabs={([["profile", "Profile"], ["medical", "Medical"], ["academic", "Academic"], ["documents", "Documents"], ["attendance", "Attendance"], ["achievements", "Achievements"]] as const)
             .filter(([key]) => (key === "attendance" ? canSeeAttendance : key === "achievements" ? canSeeGroups : true))}
           tab={drawerTab}
           onTab={setDrawerTab}
@@ -2094,6 +2098,13 @@ export function StudentListPanel() {
                   student={viewStudent} overview={overview} className={viewClass} guardian={resolveGuardianName(viewStudent)}
                   loadAttendance={canSeeAttendance ? loadStudentAttendance(viewStudent.id) : undefined}
                 />
+              )}
+              {drawerTab === "medical" && viewStudentId && (
+                <StudentMedical studentId={viewStudentId} onSaved={(saved) => {
+                  setViewStudent((prev) => (prev ? { ...prev, ...saved } : prev));
+                  const health = { allergies: saved.allergies, conditions: saved.medical_conditions, medicines: saved.current_medications };
+                  setStudents((prev) => prev.map((row) => (row.id === viewStudentId ? { ...row, health } : row)));
+                }} />
               )}
               {drawerTab === "academic" && <StudentAcademics overview={overview} />}
               {drawerTab === "documents" && viewStudentId && (
