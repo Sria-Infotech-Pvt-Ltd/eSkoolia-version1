@@ -6,6 +6,7 @@ from io import BytesIO, StringIO
 from apps.core.refusals import refuse
 from apps.access_control.permission_classes import user_may
 from apps.attendance.rates import attended_percent, count_types, low_attendance_count, this_year
+from .to_mark import remind_class_teachers, sections_to_mark
 from django.utils import timezone
 from django.http import HttpResponse
 from django.db import IntegrityError, models, transaction
@@ -24,6 +25,7 @@ from apps.students.models import Student
 from apps.students.roll_order import by_roll
 
 from .absence import mark_reported_absences, reports_for
+from .reasons import most_common, readable, student_reason
 from .days_off import asked_range, class_week_offs, days_off, student_week_offs
 from .holiday_utils import get_calendar_holiday
 from .models import ATTENDANCE_TYPE_CHOICES, StudentAttendance
@@ -266,6 +268,10 @@ class StudentAttendanceChatbotMarkAPIView(AttendanceTenantMixin, APIView):
         if calendar_holiday is not None:
             attendance_type = "H"
             notes = notes or "Holiday"
+        else:
+            notes, problem = student_reason(student, attendance_date, attendance_type, notes)
+            if problem:
+                return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
 
         obj, created = StudentAttendance.objects.update_or_create(
             school=school,
@@ -671,7 +677,10 @@ class StudentAttendanceStoreAPIView(AttendanceTenantMixin, APIView):
                         note_text = existing_note if raw_note is None else (raw_note or "")
                         if len(note_text) > 1000:
                             return refuse({"success": False, "message": "Notes too long (max 1000 characters across all notes)"})
-                        attendance.notes = note_text
+                        attendance.notes, problem = student_reason(
+                            student_map[student_id], data["date"], attendance.attendance_type, note_text, existing)
+                        if problem:
+                            return refuse({"success": False, "message": problem})
 
                     raw_arrival = arrival_time_map.get(str(student_id), arrival_time_map.get(student_id))
                     raw_sign_in = sign_in_time_map.get(str(student_id), sign_in_time_map.get(student_id))
@@ -1445,13 +1454,13 @@ class StudentAttendanceDashboardAPIView(AttendanceTenantMixin, APIView):
     Includes:
     - Today's attendance percentage and counts
     - Last 5 days trend
-    - Teacher marking coverage
+    - Sections marked, of those that have school that day
     - Last updated timestamp
     - Pending classes (optional)
     """
 
     def get(self, request):
-        from datetime import date as date_type, timedelta
+        from datetime import date as date_type
         
         date_str = request.query_params.get("date") or str(date_type.today())
         try:
@@ -1464,8 +1473,6 @@ class StudentAttendanceDashboardAPIView(AttendanceTenantMixin, APIView):
 
         school_filter = self.school_filter(request)
 
-        # Get total active students
-        total = Student.objects.filter(is_active=True, **school_filter).count()
 
         # Get today's attendance data
         daily_queryset = StudentAttendance.objects.filter(
@@ -1480,13 +1487,11 @@ class StudentAttendanceDashboardAPIView(AttendanceTenantMixin, APIView):
             absent=Count(Case(When(attendance_type="A", then=1), output_field=IntegerField())),
             late=Count(Case(When(attendance_type="L", then=1), output_field=IntegerField())),
             half_day=Count(Case(When(attendance_type="F", then=1), output_field=IntegerField())),
-            leave=Count(Case(When(attendance_type="H", then=1), output_field=IntegerField())),
         )
 
         present = counts.get("present") or 0
         absent = counts.get("absent") or 0
         late = counts.get("late") or 0
-        leave = counts.get("leave") or 0
 
         # Calculate percentage
         attendance_pct = attended_percent(present, late, counts.get("half_day"), absent) or 0
@@ -1510,51 +1515,28 @@ class StudentAttendanceDashboardAPIView(AttendanceTenantMixin, APIView):
         last_marked = latest_rows.filter(marked_at__isnull=False).order_by("-marked_at").first()
         last_updated = timezone.localtime(last_marked.marked_at).strftime("%I:%M %p") if last_marked else "—"
 
-        # Count total teachers and marked teachers
-        from apps.hr.models import Staff
-        total_teachers = Staff.objects.filter(status="active", school_id=school_filter.get("school_id")).count() if school_filter.get("school_id") else Staff.objects.filter(status="active").count()
-        
-        # Count sections that have marked attendance (at least one student marked)
-        marked_sections = (
-            StudentAttendance.objects
-            .filter(attendance_date=parsed_date, **school_filter)
-            .values("section_id")
-            .distinct()
-            .count()
-        )
-        marked_teachers = min(marked_sections, total_teachers)  # Cap at total teachers
-
-        # Get pending classes (sections without attendance marked)
-        section_filter = {}
-        if school_filter.get("school_id"):
-            section_filter = {"school_class__school_id": school_filter.get("school_id")}
-        
-        all_sections = Section.objects.filter(**section_filter).values_list("id", "name")
-        pending_classes = []
-        for section_id, section_name in all_sections:
-            has_attendance = StudentAttendance.objects.filter(
-                section_id=section_id,
-                attendance_date=parsed_date,
-                **school_filter,
-            ).exists()
-            if not has_attendance:
-                pending_classes.append({
-                    "name": section_name or f"Section {section_id}",
-                    "section_id": str(section_id),
-                })
+        sections = sections_to_mark(school_filter.get("school_id"), parsed_date)
+        pending = [s for s in sections if not s["marked"]]
 
         return Response({
             "attendance_percentage": attendance_pct,
             "present": present,
             "absent": absent,
-            "leave": leave,
+            "half_day": counts.get("half_day") or 0,
             "late": late,
-            "marked_teachers": marked_teachers,
-            "total_teachers": total_teachers,
+            "marked_sections": len(sections) - len(pending),
+            "total_sections": len(sections),
             "last_updated": last_updated,
             "trend": trend,
-            "pending_classes": pending_classes,
+            "pending_classes": [{"name": s["name"], "section_id": str(s["section_id"])} for s in pending],
         })
+
+
+class RemindClassTeachersAPIView(AttendanceTenantMixin, APIView):
+    """The home page's "Nudge teachers": a bell for the class teachers whose section is not marked today."""
+
+    def post(self, request):
+        return Response(remind_class_teachers(request.user))
 
 
 class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
@@ -1647,7 +1629,7 @@ class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
                 att.student.roll_no,
                 str(att.attendance_date),
                 att.attendance_type,
-                att.notes,
+                readable(att.notes),
                 att.arrival_time.strftime("%H:%M") if att.arrival_time else "",
                 att.sign_in_time.strftime("%H:%M") if att.sign_in_time else "",
                 att.sign_out_time.strftime("%H:%M") if att.sign_out_time else "",
@@ -1965,7 +1947,7 @@ class StudentAttendanceExportAPIView(AttendanceTenantMixin, APIView):
                     status_text,
                     att.sign_in_time.strftime("%H:%M") if att.sign_in_time else "",
                     att.sign_out_time.strftime("%H:%M") if att.sign_out_time else "",
-                    att.notes or "",
+                    readable(att.notes),
                 ]
                 for i, val in enumerate(values, start=1):
                     cell = ws.cell(row=current_row, column=i, value=val)
@@ -2179,8 +2161,8 @@ class StudentAttendanceReportInsightsAPIView(AttendanceTenantMixin, APIView):
             elif att.attendance_type == "F":
                 weekly[week]["half_day"] += 1
 
-        reason_rows = queryset.filter(attendance_type="A").exclude(notes="").values("notes").annotate(count=Count("id")).order_by("-count")[:10]
-        late_rows = queryset.filter(attendance_type="L").exclude(notes="").values("notes").annotate(count=Count("id")).order_by("-count")[:10]
+        def reasons(mark):
+            return most_common(queryset.filter(attendance_type=mark).exclude(notes="").values_list("notes", flat=True))
 
         weekly_result = []
         for week in sorted(weekly.keys()):
@@ -2198,7 +2180,7 @@ class StudentAttendanceReportInsightsAPIView(AttendanceTenantMixin, APIView):
         return Response(
             {
                 "weekly": weekly_result,
-                "top_absent_reasons": [{"reason": r["notes"], "count": r["count"]} for r in reason_rows],
-                "top_late_reasons": [{"reason": r["notes"], "count": r["count"]} for r in late_rows],
+                "top_absent_reasons": reasons("A"),
+                "top_late_reasons": reasons("L"),
             }
         )

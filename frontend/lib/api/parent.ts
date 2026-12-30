@@ -533,6 +533,8 @@ export interface LibraryCurrentLoan {
   accrued_fine: string;
   state: LibraryLoanState;
   renew_count: number;
+  /** The library period to send the book in: on the return date, or the next one when that has passed. */
+  return_on: LibraryNextSlot | null;
 }
 
 export interface LibraryReplacementFee {

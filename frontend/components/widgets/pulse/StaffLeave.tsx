@@ -6,10 +6,49 @@ import Link from 'next/link';
 import { AlertCircle, CheckCircle2, UserMinus } from 'lucide-react';
 import { apiRequestWithRefresh } from '@/lib/api-auth';
 import { toLocalISODate } from '@/lib/local-date';
+import type { StaffDailySummary } from '@/hooks/useHrApi';
+import { usePermissions } from '@/hooks/usePermissions';
 
 interface Away { id: number; name: string; designation: string; leave_type: string; half_day: string; to_date: string; substitute: string }
 
+const GROUPS = 5;
+
+/** Today's staff attendance by position; the smaller groups together as "Other staff". */
+function StaffByPosition() {
+  const [groups, setGroups] = useState<StaffDailySummary['positions']>([]);
+
+  useEffect(() => {
+    apiRequestWithRefresh<StaffDailySummary>(`/api/v1/hr/staff-attendance/daily-summary/?date=${toLocalISODate()}`, { cache: 'no-store', silent401: true })
+      .then((r) => setGroups(r.positions)).catch(() => setGroups([]));
+  }, []);
+
+  if (groups.length === 0) return null;
+  const rest = groups.length > GROUPS + 1 ? groups.slice(GROUPS) : [];
+  const add = (field: 'total' | 'present' | 'absent' | 'leave' | 'half_day' | 'unmarked') => rest.reduce((sum, group) => sum + group[field], 0);
+  const rows = rest.length === 0 ? groups : [...groups.slice(0, GROUPS), {
+    key: 'rest', name: 'Other staff', total: add('total'), present: add('present'), absent: add('absent'), leave: add('leave'), half_day: add('half_day'), unmarked: add('unmarked'),
+  }];
+  return (
+    <div style={{ borderTop: '1px solid var(--bd)', marginTop: 6, paddingTop: 8 }}>
+      <Link href="/hr/attendance" style={{ fontSize: 10, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', textDecoration: 'none' }}>
+        Staff attendance today
+      </Link>
+      {rows.map((g) => (
+        <div key={g.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '5px 0', fontSize: 12, color: 'var(--ink-1)' }}>
+          <span>{g.name}</span>
+          <span style={{ textAlign: 'right' }}>
+            <strong>{g.present}/{g.total}</strong> <span style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
+              {[g.absent && `${g.absent} absent`, g.leave && `${g.leave} on leave`, g.half_day && `${g.half_day} half day`, g.unmarked && `${g.unmarked} not marked`].filter(Boolean).join(', ') || 'all present'}
+            </span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function StaffLeave() {
+  const { can } = usePermissions();
   const [rows, setRows] = useState<Away[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -42,6 +81,7 @@ export function StaffLeave() {
           </span>
         </div>
       ))}
+      {can('human_resource.staff_attendance.view') && <StaffByPosition />}
     </section>
   );
 }

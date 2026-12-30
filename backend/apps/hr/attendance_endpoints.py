@@ -2,6 +2,7 @@ from io import BytesIO, StringIO
 import csv
 from datetime import date, datetime
 from apps.access_control.permission_classes import user_may
+from apps.attendance.reasons import readable
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status, permissions
@@ -11,6 +12,8 @@ from rest_framework.renderers import BaseRenderer
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.exceptions import PermissionDenied
 from .models import Staff, StaffAttendance, Department
+from .on_leave import mark_for
+from .positions import staff_in_position
 
 
 class StaffAttendancePermissionMixin:
@@ -134,6 +137,8 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
                 qs = qs.filter(staff__department_id=department)
             else:
                 qs = qs.filter(staff__department__name=department)
+        if params.get("position"):
+            qs = qs.filter(staff__in=staff_in_position(request.user.school_id, params["position"]))
         if attendance_type and str(attendance_type).lower() != "all":
             qs = qs.filter(attendance_type=attendance_type)
 
@@ -170,7 +175,7 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
                 att.sign_in_time.strftime("%H:%M") if att.sign_in_time else "",
                 att.sign_out_time.strftime("%H:%M") if att.sign_out_time else "",
                 "Yes" if att.lunch else "No",
-                att.note or "",
+                readable(att.note),
             ])
         # Prepend UTF-8 BOM so Excel detects the encoding and shows non-ASCII
         # names/notes correctly instead of mojibake on Windows.
@@ -416,7 +421,7 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
                     att.sign_in_time.strftime("%H:%M") if att.sign_in_time else "",
                     att.sign_out_time.strftime("%H:%M") if att.sign_out_time else "",
                     "Yes" if att.lunch else "No",
-                    att.note or "",
+                    readable(att.note),
                 ]
                 for i, val in enumerate(values, start=1):
                     cell = ws.cell(row=current_row, column=i, value=val)
@@ -653,10 +658,12 @@ class StaffAttendanceImportBulkAPIView(StaffAttendancePermissionMixin, APIView):
             # in which case it's marked Leave (consumes balance) instead.
             from .holiday_utils import resolve_staff_holiday_attendance
             resolved = resolve_staff_holiday_attendance(school.id if school else None, staff.id, request_date)
-            final_type = resolved[0] if resolved else (att_type or "P")
-            final_note = note or (
-                (f"Leave ({resolved[1]})" if resolved[0] == "L" else "Holiday") if resolved else ""
-            )
+            if resolved:
+                final_type = resolved[0]
+                final_note = note or (f"Leave ({resolved[1]})" if final_type == "L" else "Holiday")
+            else:
+                final_type, leave = mark_for(school.id if school else None, staff.id, request_date, att_type or "P")
+                final_note = note or leave
 
             try:
                 StaffAttendance.objects.update_or_create(

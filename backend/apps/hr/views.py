@@ -1,4 +1,5 @@
 import calendar
+from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
 import json
@@ -30,6 +31,12 @@ from apps.settings.branding import declaration_text
 from apps.settings.leave_seed import ensure_default_entitlements, ensure_default_leave_types, reset_all_staff_entitlements
 
 from .models import ApprovalChainPolicy, Department, Designation, DepartmentType, LeaveApprovalStep, LeaveDefine, LeaveRequest, LeaveType, Offboarding, PayrollRecord, PayrollSettings, Staff, StaffAttendance, StaffDocument, StaffOnboardDocument, StaffOnboardDraft
+from . import on_leave
+from .attendance_policy import PolicyLookup
+from .on_leave import full_day_leave
+from .positions import COUNTED, attendance_by_department, attendance_by_position, day_marks, position_of, present_percent, staff_asked_for, staff_in_position
+from .substitutes import teaching_staff
+from apps.attendance.reasons import most_common, readable, reason_of
 from apps.core.uploads import upload_problem
 from apps.users.passwords import random_password
 from .bulk_import import StaffImportMixin
@@ -576,7 +583,7 @@ def copy_onboard_documents(staff, user, related_staff_id, doc_key=None):
 class StaffViewSet(StaffImportMixin, KeepsRecords, SchoolScopedModelViewSet):
     deletes_with = ("hr.StaffDocument", "hr.StaffDocumentRequest", "settings.LeaveBalance")
     instead = "Use Offboarding, or set the staff member inactive, so the records are kept."
-    queryset = Staff.objects.select_related("school", "user", "role", "department", "designation").all()
+    queryset = Staff.objects.select_related("school", "user", "role", "department", "designation", "reporting_manager").all()
     serializer_class = StaffSerializer
     filterset_fields = ["role", "department", "designation", "status", "join_date", "gender", "marital_status", "contract_type"]
     search_fields = ["staff_no", "first_name", "last_name", "email", "phone", "emergency_mobile", "location", "driving_license"]
@@ -595,6 +602,11 @@ class StaffViewSet(StaffImportMixin, KeepsRecords, SchoolScopedModelViewSet):
         "approvers": "human_resource.approval_chain.view",
     }
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def filter_queryset(self, queryset):
+        """?position= and ?in_department= as in the staff attendance groups."""
+        queryset, asked = super().filter_queryset(queryset), staff_asked_for(self.request)
+        return queryset if asked is None else queryset.filter(pk__in=asked.values("pk"))
 
     def list(self, request, *args, **kwargs):
         """Staff list; each teacher row also carries its assigned classes (Staff Directory "Classes / Route")."""
@@ -1924,6 +1936,7 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
             leave_request.save(update_fields=[
                 "status", "approval_note", "approved_by", "approved_at", "approved_via_admin_override", "updated_at",
             ])
+            on_leave.approved(leave_request)
 
             return self._deduct_leave_balance(leave_request)
 
@@ -1975,6 +1988,7 @@ class LeaveRequestViewSet(SchoolScopedModelViewSet):
         leave_request.approved_by = request.user
         leave_request.approved_at = timezone.now()
         leave_request.save(update_fields=["status", "approval_note", "approved_by", "approved_at", "updated_at"])
+        on_leave.approved(leave_request)
 
         days_by_year, balances_by_year = self._deduct_leave_balance(leave_request)
         events.leave_decided(leave_request)
@@ -2416,6 +2430,11 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
     filterset_fields = ["staff", "attendance_date", "attendance_type", "staff__department"]
     search_fields = ["staff__staff_no", "staff__first_name", "staff__last_name", "note"]
     ordering_fields = ["attendance_date", "created_at"]
+
+    def filter_queryset(self, queryset):
+        queryset, asked = super().filter_queryset(queryset), staff_asked_for(self.request)
+        return queryset if asked is None else queryset.filter(staff__in=asked)
+
     permission_codes = {
         "*": "human_resource.staff_attendance.view",
         "bulk_store": "human_resource.staff_attendance.view",
@@ -2435,28 +2454,36 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
         if not school and not request.user.is_superuser:
             raise PermissionDenied("School context is required.")
 
-        created_or_updated = 0
-        for row in rows:
-            serializer = self.get_serializer(data=row)
-            serializer.is_valid(raise_exception=True)
-            validated = serializer.validated_data
+        def is_day(value):
+            try:
+                return bool(parse_date(str(value)))
+            except ValueError:
+                return False
 
-            StaffAttendance.objects.update_or_create(
-                school=school,
-                staff=validated["staff"],
-                attendance_date=validated["attendance_date"],
-                defaults={
-                    "attendance_type": validated.get("attendance_type", StaffAttendance.STATUS_PRESENT),
-                    "note": validated.get("note", ""),
-                    "arrival_time": validated.get("arrival_time"),
-                    "sign_in_time": validated.get("sign_in_time"),
-                    "sign_out_time": validated.get("sign_out_time"),
-                    "lunch": validated.get("lunch", False),
-                },
-            )
-            created_or_updated += 1
+        saved_before = {
+            (str(record.staff_id), str(record.attendance_date)): record
+            for record in StaffAttendance.objects.filter(
+                school=school, staff__in={str(row.get("staff")) for row in rows if str(row.get("staff")).isdigit()},
+                attendance_date__in={str(row.get("attendance_date")) for row in rows if is_day(row.get("attendance_date"))})
+        }
+        context = {**self.get_serializer_context(), "policies": PolicyLookup(school.id if school else None)}
+        saved = []
+        with transaction.atomic():  # one refused row saves nothing, so the page and the register stay the same
+            for row in rows:
+                record = saved_before.get((str(row.get("staff")), str(row.get("attendance_date"))))
+                if row.get("clear"):
+                    if record:
+                        record.delete()
+                    continue
+                serializer = self.get_serializer_class()(record, data=row, context=context)
+                serializer.is_valid(raise_exception=True)
+                saved.append(serializer.save(school=school))
 
-        return Response({"detail": "Attendance saved.", "count": created_or_updated})
+        return Response({
+            "detail": "Attendance saved.", "count": len(rows),
+            # What was really stored: an absence on approved leave, for example, becomes leave.
+            "rows": [{"staff": r.staff_id, "attendance_type": r.attendance_type, "note": r.note} for r in saved],
+        })
 
     @action(detail=False, methods=["get"], url_path="report")
     def report(self, request):
@@ -2493,7 +2520,7 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
         """Staff holidays and weekly offs, with the weekly offs of each role that has its own Attendance Rules."""
         from apps.attendance.days_off import asked_range, days_off, staff_week_offs
 
-        from .attendance_policy import PolicyLookup, weekly_off_days
+        from .attendance_policy import weekly_off_days
 
         first, last = asked_range(request)
         school_id = request.user.school_id
@@ -2509,31 +2536,24 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="daily-summary")
     def daily_summary(self, request):
-        """KPI counts for a single date: total active staff + per-status tallies."""
-        date = request.query_params.get("date") or request.query_params.get("attendance_date")
+        """One day's counts for all active staff and by position, and who is on approved leave."""
+        asked = request.query_params.get("date") or request.query_params.get("attendance_date") or ""
+        try:
+            date = parse_date(asked)
+        except ValueError:
+            date = None
         if not date:
             raise ValidationError("date is required (YYYY-MM-DD).")
-        department = request.query_params.get("department")
+        department, school_id = request.query_params.get("department"), request.user.school_id
 
-        total_staff = self._active_staff_qs(request, department).count()
-
-        records = self.get_queryset().filter(attendance_date=date)
-        if department:
-            records = records.filter(staff__department_id=department)
-
-        counts = records.aggregate(
-            present=Count("id", filter=Q(attendance_type="P")),
-            absent=Count("id", filter=Q(attendance_type="A")),
-            leave=Count("id", filter=Q(attendance_type="L")),
-            half_day=Count("id", filter=Q(attendance_type="F")),
-            holiday=Count("id", filter=Q(attendance_type="H")),
-            marked=Count("id"),
-        )
-        present = counts.get("present", 0)
+        staff = self._active_staff_qs(request, department)
+        total_staff = staff.count()
+        records = self.get_queryset().filter(attendance_date=date, staff__in=staff)
+        marks = day_marks(school_id, date, staff)
+        counts = Counter(COUNTED.get(mark) for mark in marks.values())
+        present = counts["present"]
 
         from apps.attendance.rates import low_attendance_count, this_year
-
-        from .attendance_policy import PolicyLookup
 
         policies = PolicyLookup(request.user.school_id)
         late_arrivals = sum(
@@ -2545,13 +2565,19 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
         return Response({
             "total_staff": total_staff,
             "present": present,
-            "absent": counts.get("absent", 0),
-            "leave": counts.get("leave", 0),
-            "half_day": counts.get("half_day", 0),
-            "holiday": counts.get("holiday", 0),
+            "absent": counts["absent"],
+            "leave": counts["leave"],
+            "half_day": counts["half_day"],
+            "holiday": counts["holiday"],
             "late_arrivals": late_arrivals,
-            "marked": counts.get("marked", 0),
-            "present_pct": round((present / total_staff) * 100) if total_staff else 0,
+            "late_after": policies.late_after(),
+            "absent_with_reason": sum(
+                bool(reason_of(note)) for note in records.filter(attendance_type="A").values_list("note", flat=True)),
+            "marked": records.count(),
+            "positions": attendance_by_position(school_id, staff, marks),
+            "departments": attendance_by_department(staff, marks),
+            "on_leave": full_day_leave(school_id, date),
+            "present_pct": present_percent(counts, total_staff),
             # Approved leave ("L") is not a day missed, so it is left out of the count.
             "low_attendance": low_attendance_count(
                 self.get_queryset().filter(
@@ -2588,7 +2614,7 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
                 "status": status_map.get(rec.attendance_type, rec.attendance_type),
                 "sign_in": rec.sign_in_time.strftime("%H:%M") if rec.sign_in_time else "",
                 "sign_out": rec.sign_out_time.strftime("%H:%M") if rec.sign_out_time else "",
-                "note": rec.note or "",
+                "note": readable(rec.note),
             })
 
         columns = [
@@ -2632,13 +2658,15 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
         )
         if department:
             qs = qs.filter(staff__department_id=department)
+        if request.query_params.get("position"):
+            qs = qs.filter(staff__in=staff_in_position(request.user.school_id, request.query_params["position"]))
         if staff_id:
             qs = qs.filter(staff_id=staff_id)
+        teachers = set(teaching_staff(request.user.school_id).values_list("pk", flat=True))
 
         records = []
         per_staff = {}
-        absent_reasons = {}
-        leave_reasons = {}
+        notes = {"A": [], "L": []}
 
         for rec in qs:
             records.append({
@@ -2652,31 +2680,22 @@ class StaffAttendanceViewSet(SchoolScopedModelViewSet):
                 "name": f"{(rec.staff.first_name or '').strip()} {(rec.staff.last_name or '').strip()}".strip(),
                 "staff_no": rec.staff.staff_no or "",
                 "department_name": rec.staff.department.name if rec.staff.department_id else "",
+                "position": position_of(rec.staff, teachers),
                 "present": 0, "absent": 0, "leave": 0, "half_day": 0, "holiday": 0,
             })
-            key = {"P": "present", "A": "absent", "L": "leave", "F": "half_day", "H": "holiday"}.get(rec.attendance_type)
+            key = COUNTED.get(rec.attendance_type)
             if key:
                 bucket[key] += 1
 
-            note = (rec.note or "").strip()
-            if note:
-                if rec.attendance_type == "A":
-                    absent_reasons[note] = absent_reasons.get(note, 0) + 1
-                elif rec.attendance_type == "L":
-                    leave_reasons[note] = leave_reasons.get(note, 0) + 1
-
-        def top(reasons):
-            return [
-                {"reason": r, "count": c}
-                for r, c in sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:5]
-            ]
+            if rec.attendance_type in notes:
+                notes[rec.attendance_type].append(rec.note)
 
         return Response({
             "records": records,
             "rows": sorted(per_staff.values(), key=lambda r: r["name"].lower()),
             "insights": {
-                "top_absent_reasons": top(absent_reasons),
-                "top_leave_reasons": top(leave_reasons),
+                "top_absent_reasons": most_common(notes["A"], 5),
+                "top_leave_reasons": most_common(notes["L"], 5),
             },
         })
 

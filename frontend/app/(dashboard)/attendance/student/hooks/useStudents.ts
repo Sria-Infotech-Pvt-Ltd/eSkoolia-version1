@@ -2,6 +2,7 @@
 import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Student, AttendanceStatus } from '../types';
+import { studentNoteFields } from '@/lib/attendance-notes';
 import { getToken } from '../utils/attendanceHelpers';
 import { API_BASE_URL } from '@/lib/api';
 import { refreshAccessToken } from '@/lib/api-auth';
@@ -48,7 +49,6 @@ function mapDjangoStudentToStudent(raw: DjangoStudent): Student {
     synced_from_app: false,
     rte_pct: null,
     status: attendanceTypeToStatus(raw.attendance_type ?? null),
-    absent_reason: raw.attendance_note ?? null,
     arrival_time: raw.arrival_time ?? null,
     is_late: raw.attendance_type === 'L',
     late_minutes: 0,
@@ -57,10 +57,7 @@ function mapDjangoStudentToStudent(raw: DjangoStudent): Student {
     pickup_time: raw.pickup_time ?? null,
     pickup_by: raw.pickup_by ?? null,
     lunch: raw.lunch ?? false,
-    notes_count: raw.attendance_note ? raw.attendance_note.split('|||').filter(Boolean).length : 0,
-    notes: raw.attendance_note
-      ? raw.attendance_note.split('|||').filter(Boolean).map((text, i) => ({ id: `server-note-${i}`, text: text.trim(), created_at: '' }))
-      : [],
+    ...studentNoteFields(raw.attendance_note, raw.attendance_type === 'A' || raw.attendance_type === 'L'),
   };
 }
 

@@ -241,11 +241,11 @@ class Overview:
         staff = {}
         if staff_may:
             rows = StaffAttendance.objects.filter(school_id=self.school, attendance_date__range=between)
-            # For staff "L" is approved leave, not late: they were not at work.
-            for m, p, half, absent, leave in rows.annotate(_m=TruncMonth("attendance_date")).order_by().values("_m").annotate(
+            # For staff "L" is approved leave, not late, and not a day missed.
+            for m, p, half, absent in rows.annotate(_m=TruncMonth("attendance_date")).order_by().values("_m").annotate(
                     p=Count("id", filter=Q(attendance_type="P")), f=Count("id", filter=Q(attendance_type="F")),
-                    a=Count("id", filter=Q(attendance_type="A")), lv=Count("id", filter=Q(attendance_type="L"))).values_list("_m", "p", "f", "a", "lv"):
-                staff[m] = attended_percent(present=p, half_day=half, absent=absent + leave)
+                    a=Count("id", filter=Q(attendance_type="A"))).values_list("_m", "p", "f", "a"):
+                staff[m] = attended_percent(present=p, half_day=half, absent=absent)
         whole = defaultdict(int)
         for row in children.values():
             for kind, n in row.items():

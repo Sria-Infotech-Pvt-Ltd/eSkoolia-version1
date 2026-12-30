@@ -4,14 +4,16 @@ Everything starts from a Student the view has already resolved through `_resolve
 the child and the child is active). Nothing here takes an id from the client, and every query filters on the
 child's member record and the child's school. Read only.
 """
+from django.db.models import Q
 from django.db.models.functions import Coalesce
 
 from apps.library.models import BookIssue, Charge, LibraryMember, PeriodSlot
 from apps.library.serializers.loans import loan_state
 
+from .due_dates import class_days_off
 from .dues import borrowing_limit, days_overdue, loan_fine
 from .members import accrued_fines_by_member, annotate_member_dues, member_dues
-from .periods import local_now
+from .periods import day_name, local_now
 from .settings import get_settings
 from .teacher import next_slot_for, slot_payload
 
@@ -23,19 +25,34 @@ def member_for_child(student):
     return annotate_member_dues(LibraryMember.objects.filter(school_id=student.school_id, student=student)).first()
 
 
-def next_slot_for_child(student, now=None):
-    """The next library period for the child's class (and section), or None."""
+def slots_for_child(student):
+    """The active library periods of the child's class and section."""
     if not student.current_class_id:
-        return None
-    now = now or local_now()
-    slots = list(
-        PeriodSlot.objects.filter(school_id=student.school_id, is_active=True, school_class_id=student.current_class_id).select_related("period")
+        return []
+    return list(
+        PeriodSlot.objects.filter(school_id=student.school_id, is_active=True, school_class_id=student.current_class_id)
+        .filter(Q(section__isnull=True) | Q(section_id=student.current_section_id))
+        .select_related("period")
     )
-    slot, day = next_slot_for(slots, student.current_class_id, student.current_section_id, now)
-    return slot_payload(slot, day)
 
 
-def _loan_row(loan, today, settings):
+def next_slot_for_child(student, slots, now):
+    """The next library period of the child's class on a working day, or None."""
+    if not slots:
+        return None
+    off = class_days_off(student.school_id, student.current_class, now.date())
+    return slot_payload(*next_slot_for(slots, student.current_class_id, student.current_section_id, now, off))
+
+
+def return_on(loan, slots, next_slot, today):
+    """The day to send the book, with the library period: the return date, or the next period once that has passed."""
+    if loan.due_date < today:
+        return next_slot
+    same_day = [s for s in slots if s.day == day_name(loan.due_date)]
+    return slot_payload(min(same_day, key=lambda s: s.period.start_time), loan.due_date) if same_day else None
+
+
+def _loan_row(loan, today, settings, slots, next_slot):
     return {
         "id": loan.pk,
         "book_title": loan.book.title,
@@ -48,6 +65,7 @@ def _loan_row(loan, today, settings):
         "accrued_fine": str(loan_fine(loan.due_date, today, loan.book.cost_per_copy, settings)),
         "state": loan_state(loan, today),
         "renew_count": loan.renew_count,
+        "return_on": return_on(loan, slots, next_slot, today),
     }
 
 
@@ -55,7 +73,8 @@ def current_summary(student, now=None):
     """The Current and Due page for one child. An unregistered child is `registered: false`, not an error."""
     now = now or local_now()
     today = now.date()
-    slot = next_slot_for_child(student, now)
+    slots = slots_for_child(student)
+    slot = next_slot_for_child(student, slots, now)
     member = member_for_child(student)
     if member is None:
         return {
@@ -83,7 +102,7 @@ def current_summary(student, now=None):
         "is_active": member.is_active,
         "card_no": member.card_no,
         "next_slot": slot,
-        "loans": [_loan_row(loan, today, settings) for loan in loans],
+        "loans": [_loan_row(loan, today, settings, slots, slot) for loan in loans],
         "open_loans": len(loans),
         "loan_limit": borrowing_limit(LibraryMember.MEMBER_STUDENT, settings),
         "suspended": dues.suspended,

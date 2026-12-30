@@ -28,7 +28,7 @@ class LibrarySettings(LibraryAuditModel):
     limit_staff = models.PositiveSmallIntegerField(default=3)
 
     # D3 loan period, D4 renewals
-    student_min_due_days = models.PositiveSmallIntegerField(default=10)
+    student_min_due_days = models.PositiveSmallIntegerField(default=1)  # 1 = the class's very next library period
     flat_loan_days = models.PositiveSmallIntegerField(default=14)
     max_renewals = models.PositiveSmallIntegerField(default=2)
 

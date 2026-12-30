@@ -40,3 +40,22 @@ def flag_unscanned_students():
         except Exception:
             logger.exception("Unscanned flag failed for school %s", school.pk)
     return {"flagged_slots": flagged}
+
+
+@shared_task(name="library.remind_returns")
+def remind_returns():
+    """Every afternoon: tell the parents of students whose library book goes back tomorrow. Safe to run twice."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.library.models import BookIssue, LibraryMember
+    from apps.library.services.notifications import EVENT_RETURN_TOMORROW, enqueue_event
+
+    tomorrow = timezone.localdate() + timedelta(days=1)
+    loans = BookIssue.objects.filter(
+        status=BookIssue.STATUS_ISSUED, due_date=tomorrow, member__member_type=LibraryMember.MEMBER_STUDENT, school__is_active=True,
+    ).values_list("pk", "school_id")
+    for loan_id, school_id in loans:
+        enqueue_event(school_id, EVENT_RETURN_TOMORROW, {"issue_id": loan_id, "date": tomorrow.isoformat()})
+    return {"queued": len(loans)}

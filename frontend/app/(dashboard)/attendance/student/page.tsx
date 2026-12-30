@@ -18,7 +18,8 @@ import AttendanceFilterBar from './components/AttendanceFilterBar';
 import GlobalControls from './components/GlobalControls';
 import ClassAccordionGrid from './components/ClassAccordionGrid';
 import MonthlyReport from './components/MonthlyReport';
-import AbsentNoteDialog from './components/AbsentNoteDialog';
+import ReasonDialog from '@/components/attendance/ReasonDialog';
+import { joinDayNote } from '@/lib/attendance-notes';
 import LateCommerDialog from './components/LateCommerDialog';
 import NotesModal from './components/NotesModal';
 import ViewNotesModal from './components/ViewNotesModal';
@@ -41,6 +42,14 @@ function toMinutes(time: string): number | null {
 function currentTimeHHMM(): string {
   return new Date().toTimeString().slice(0, 5);
 }
+
+/** "Mark all present" keeps what somebody recorded by hand; only students picked one by one are changed. */
+function targetsFor(status: AttendanceStatus, students: Student[], picked: boolean): Student[] {
+  if (status !== 'present') return students;
+  return students.filter((s) => s.status !== 'absent' && (picked || (s.status !== 'half_day' && s.status !== 'late')));
+}
+
+const studentsWord = (count: number) => `${count} student${count === 1 ? '' : 's'}`;
 
 export default function StudentAttendancePage() {
   const router = useRouter();
@@ -82,10 +91,10 @@ export default function StudentAttendancePage() {
   const [activeSections, setActiveSections] = useState<Record<number, number>>({});
   const [selectedRows, setSelectedRows] = useState<Record<string, Set<number>>>({});
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
-  const [absentDialogState, setAbsentDialogState] = useState<{ classId: number; sectionId: number; student: Student; mode: 'mark' | 'edit' } | null>(null);
+  const [absentDialogState, setAbsentDialogState] = useState<{ classId: number; sectionId: number; student: Student } | null>(null);
   const [lateDialogState, setLateDialogState] = useState<{ classId: number; sectionId: number; student: Student; signInTime: string; minutesLate: number } | null>(null);
   const [notesDialogState, setNotesDialogState] = useState<{ classId: number; sectionId: number; studentId: number; mode: 'add' | 'view' } | null>(null);
-  const [bulkAbsentDialogState, setBulkAbsentDialogState] = useState<{ requests: { classId: number; sectionId: number; targets: Student[] }[] } | null>(null);
+  const [bulkReasonDialog, setBulkReasonDialog] = useState<{ status: 'absent' | 'late'; requests: { classId: number; sectionId: number; targets: Student[] }[] } | null>(null);
 
   // -- Data hooks -----------------------------------------------
   const { classes, loading: classesLoading, refreshClassSummary } = useClasses(selectedDate);
@@ -315,10 +324,13 @@ export default function StudentAttendancePage() {
       // Issue #2: arrival mirrors sign-in, pickup mirrors sign-out.
       const arrivalTime = signInTime ?? student.arrival_time;
       const pickupTime = signOutTime ?? student.pickup_time;
+      // The reason belongs to the mark and goes with it; notes stay with the day.
+      const reason = absentReason ?? (newStatus === student.status ? student.absent_reason : null);
       const nextStudent = {
         ...student,
         status: newStatus,
-        absent_reason: absentReason ?? (newStatus === 'absent' ? student.absent_reason : null),
+        is_late: newStatus === 'late',
+        absent_reason: reason,
         sign_in_time: signInTime,
         sign_out_time: signOutTime,
         arrival_time: arrivalTime,
@@ -329,14 +341,6 @@ export default function StudentAttendancePage() {
       // actually clears the field; previous `?? undefined` swallowed reset.
       const toPayload = (v: string | null | undefined) =>
         v === null ? '' : (v ?? undefined);
-      // When transitioning OUT of absent (and no explicit reason was given),
-      // wipe the stored absent reason on the server too — otherwise the
-      // backend "preserve existing note" logic keeps the old reason and it
-      // re-appears on refresh attached to a non-absent row.
-      const noteToSend =
-        absentReason !== undefined
-          ? absentReason
-          : (newStatus !== 'absent' ? '' : undefined);
       patchMark(
         student.id,
         {
@@ -346,8 +350,7 @@ export default function StudentAttendancePage() {
           section_id: sectionId,
           status: newStatus,
           clear: newStatus === 'unmarked',
-          absent_reason: absentReason,
-          note: noteToSend,
+          note: joinDayNote(reason, student.notes),
           sign_in_time: toPayload(signInTime),
           sign_out_time: toPayload(signOutTime),
           arrival_time: toPayload(arrivalTime),
@@ -402,7 +405,7 @@ export default function StudentAttendancePage() {
   const handleEditStatusPrompt = useCallback((classId: number, sectionId: number, student: Student) => {
     if (isReadOnly) return;
     if (student.status === 'absent') {
-      setAbsentDialogState({ classId, sectionId, student, mode: 'edit' });
+      setAbsentDialogState({ classId, sectionId, student });
       return;
     }
     if (student.status === 'late') {
@@ -435,15 +438,7 @@ export default function StudentAttendancePage() {
       commitStudentStatus(classId, sectionId, student, 'unmarked', undefined, { signInTime: null });
       return;
     }
-    // Issue #1 + #4: confirm flipping to absent via centered dialog.
-    const { ok } = await confirmDialog({
-      title: 'Mark student absent?',
-      message: `Confirm marking ${student.full_name} as absent for today. You'll be asked to add a reason next.`,
-      tone: 'danger',
-      confirmLabel: 'Mark absent',
-    });
-    if (!ok) return;
-    setAbsentDialogState({ classId, sectionId, student, mode: 'mark' });
+    setAbsentDialogState({ classId, sectionId, student });
   }, [isReadOnly, commitStudentStatus, pushToast]);
 
   const handleToggleLunch = useCallback((classId: number, sectionId: number, student: Student) => {
@@ -557,7 +552,7 @@ export default function StudentAttendancePage() {
         section_id: sectionId,
         sign_out_time: now,
         pickup_time: now,
-        ...(combinedNoteText ? { note: combinedNoteText } : {}),
+        ...(combinedNoteText ? { note: joinDayNote(student.absent_reason, updatedNotes) } : {}),
       },
       () => {
         pushToast(combinedNoteText ? 'Sign-out saved with note.' : 'Sign-out saved.', 'success');
@@ -575,10 +570,7 @@ export default function StudentAttendancePage() {
     const now = new Date().toTimeString().slice(0, 5);
     const shouldSignIn = status === 'present';
     targets.forEach((s) => {
-      const update: Student = { ...s, status };
-      if (status === 'absent' && absentReason !== undefined) {
-        update.absent_reason = absentReason;
-      }
+      const update: Student = { ...s, status, is_late: status === 'late', absent_reason: absentReason ?? null };
       if (shouldSignIn && !s.sign_in_time) {
         update.sign_in_time = now;
         update.arrival_time = s.arrival_time ?? now;
@@ -588,16 +580,13 @@ export default function StudentAttendancePage() {
     const marks = targets.map((s) => {
       const base: Record<string, unknown> = {
         student_id: s.id, date: selectedDate, class_id: classId, section_id: sectionId, status,
+        note: joinDayNote(absentReason, s.notes),
       };
-      if (status === 'absent' && absentReason !== undefined) {
-        base.absent_reason = absentReason;
-        base.note = absentReason;
-      }
       if (shouldSignIn && !s.sign_in_time) {
         base.sign_in_time = now;
         base.arrival_time = s.arrival_time ?? now;
       }
-      return base as { student_id: number; date: string; class_id: number; section_id: number; status: AttendanceStatus; absent_reason?: string; note?: string };
+      return base as { student_id: number; date: string; class_id: number; section_id: number; status: AttendanceStatus; note?: string };
     });
     saveBulk(
       marks,
@@ -610,25 +599,17 @@ export default function StudentAttendancePage() {
     setSelectedRows((prev) => ({ ...prev, [key]: new Set() }));
   }, [selectedDate, saveBulk, updateStudent, pushToast, refreshClassSummary, loadSection]);
 
-  const handleBulkMark = useCallback(async (classId: number, sectionId: number, status: AttendanceStatus) => {
+  const handleBulkMark = useCallback((classId: number, sectionId: number, status: AttendanceStatus) => {
     const key = `${classId}-${sectionId}`;
     const ids = selectedRows[key] ?? new Set<number>();
     const sectionStudents = students[key] ?? [];
     // If no rows are selected, treat as "mark all"; otherwise mark only selected rows
     const baseTargets = ids.size > 0 ? sectionStudents.filter((s) => ids.has(s.id)) : sectionStudents;
-    // For mark-all-present, preserve students already marked absent.
-    const targets = status === 'present' ? baseTargets.filter((s) => s.status !== 'absent' && (ids.size > 0 || s.status !== 'half_day')) : baseTargets;
+    const targets = targetsFor(status, baseTargets, ids.size > 0);
     if (targets.length === 0) return;
 
-    if (status === 'absent') {
-      const { ok } = await confirmDialog({
-        title: 'Mark students absent?',
-        message: `Confirm marking ${targets.length} student(s) as absent for today. You'll be asked to add a reason next.`,
-        tone: 'danger',
-        confirmLabel: 'Mark absent',
-      });
-      if (!ok) return;
-      setBulkAbsentDialogState({ requests: [{ classId, sectionId, targets }] });
+    if (status === 'absent' || status === 'late') {
+      setBulkReasonDialog({ status, requests: [{ classId, sectionId, targets }] });
       return;
     }
 
@@ -643,14 +624,14 @@ export default function StudentAttendancePage() {
     targets.forEach((s) => {
       updateStudent(classId, sectionId, {
         ...s,
-        status: 'present',
+        status: s.status === 'late' ? 'late' : 'present', // signing in does not undo a late mark
         sign_in_time: s.sign_in_time ?? now,
         arrival_time: s.arrival_time ?? s.sign_in_time ?? now,
       });
     });
     const marks = targets.map((s) => ({
       student_id: s.id, date: selectedDate, class_id: classId, section_id: sectionId,
-      status: 'present' as const,
+      status: s.status === 'late' ? 'late' as const : 'present' as const,
       sign_in_time: s.sign_in_time ?? now,
       arrival_time: s.arrival_time ?? s.sign_in_time ?? now,
     }));
@@ -672,7 +653,7 @@ export default function StudentAttendancePage() {
       class_id: classId,
       section_id: sectionId,
       status: s.status,
-      absent_reason: s.absent_reason ?? undefined,
+      note: joinDayNote(s.absent_reason, s.notes),
       arrival_time: s.arrival_time ?? undefined,
       sign_in_time: s.sign_in_time ?? undefined,
       sign_out_time: s.sign_out_time ?? undefined,
@@ -712,11 +693,8 @@ export default function StudentAttendancePage() {
     if (!student) return;
     const newNote: StudentNote = { id: `note-${Date.now()}`, text: noteText, created_at: new Date().toISOString() };
     const updatedNotes = [...student.notes, newNote];
-    // absent_reason is the status-change reason (from AbsentNoteDialog/LateCommerDialog), not a note.
-    // Never overwrite it when adding a note.
     updateStudent(classId, sectionId, { ...student, notes: updatedNotes, notes_count: updatedNotes.length });
-    // Combine all note texts with delimiter so backend persists all notes
-    const combinedNoteText = updatedNotes.map((n) => n.text).join('|||');
+    const combinedNoteText = joinDayNote(student.absent_reason, updatedNotes);
     patchMark(
       student.id,
       { student_id: student.id, date: selectedDate, class_id: classId, section_id: sectionId, note: combinedNoteText },
@@ -734,9 +712,8 @@ export default function StudentAttendancePage() {
     const student = students[key]?.find((s) => s.id === studentId);
     if (!student) return;
     const updatedNotes = student.notes.map((n) => n.id === noteId ? { ...n, text: newText } : n);
-    // absent_reason is the status-change reason, not a note — never overwrite it here.
     updateStudent(classId, sectionId, { ...student, notes: updatedNotes });
-    const combinedNoteText = updatedNotes.map((n) => n.text).join('|||');
+    const combinedNoteText = joinDayNote(student.absent_reason, updatedNotes);
     patchMark(
       student.id,
       { student_id: student.id, date: selectedDate, class_id: classId, section_id: sectionId, note: combinedNoteText },
@@ -753,9 +730,8 @@ export default function StudentAttendancePage() {
     const student = students[key]?.find((s) => s.id === studentId);
     if (!student) return;
     const updatedNotes = student.notes.filter((n) => n.id !== noteId);
-    // absent_reason is the status-change reason — never clear it when deleting a note.
     updateStudent(classId, sectionId, { ...student, notes: updatedNotes, notes_count: updatedNotes.length });
-    const combinedNoteText = updatedNotes.map((n) => n.text).join('|||');
+    const combinedNoteText = joinDayNote(student.absent_reason, updatedNotes);
     patchMark(
       student.id,
       { student_id: student.id, date: selectedDate, class_id: classId, section_id: sectionId, note: combinedNoteText },
@@ -781,7 +757,6 @@ export default function StudentAttendancePage() {
       class_id: classId,
       section_id: sectionId,
       clear: true,
-      absent_reason: '',
       arrival_time: '',
       sign_in_time: '',
       sign_out_time: '',
@@ -814,7 +789,7 @@ export default function StudentAttendancePage() {
     loadSection(classId, sectionId, selectedDate);
   }, [students, selectedDate, saveBulk, updateStudent, pushToast, loadSection]);
 
-  const handleMarkAllVisible = useCallback(async (status: AttendanceStatus) => {
+  const handleMarkAllVisible = useCallback((status: AttendanceStatus) => {
     const requests: { classId: number; sectionId: number; targets: Student[] }[] = [];
     
     openClasses.forEach((classId) => {
@@ -826,8 +801,7 @@ export default function StudentAttendancePage() {
       const ids = selectedRows[key] ?? new Set<number>();
       const sectionStudents = students[key] ?? [];
       const baseTargets = ids.size > 0 ? sectionStudents.filter((s) => ids.has(s.id)) : sectionStudents;
-      // A half day somebody recorded stays; it is changed only for students picked by hand.
-      const targets = status === 'present' ? baseTargets.filter((s) => s.status !== 'absent' && (ids.size > 0 || s.status !== 'half_day')) : baseTargets;
+      const targets = targetsFor(status, baseTargets, ids.size > 0);
       if (targets.length > 0) {
         requests.push({ classId, sectionId, targets });
       }
@@ -835,16 +809,8 @@ export default function StudentAttendancePage() {
 
     if (requests.length === 0) return;
 
-    if (status === 'absent') {
-      const totalTargets = requests.reduce((sum, req) => sum + req.targets.length, 0);
-      const { ok } = await confirmDialog({
-        title: 'Mark visible students absent?',
-        message: `Confirm marking ${totalTargets} student(s) as absent for today. You'll be asked to add a reason next.`,
-        tone: 'danger',
-        confirmLabel: 'Mark absent',
-      });
-      if (!ok) return;
-      setBulkAbsentDialogState({ requests });
+    if (status === 'absent' || status === 'late') {
+      setBulkReasonDialog({ status, requests });
       return;
     }
 
@@ -859,7 +825,7 @@ export default function StudentAttendancePage() {
       const key = `${classId}-${sec.id}`;
       const sectionStudents = students[key];
       if (!sectionStudents || sectionStudents.length === 0) return;
-      const targets = sectionStudents.filter((s) => s.status !== 'absent' && s.status !== 'half_day');
+      const targets = targetsFor('present', sectionStudents, false);
       targets.forEach((s) => {
         // Issue #1: marking present must auto sign-in + arrival.
         const update: Student = {
@@ -885,7 +851,7 @@ export default function StudentAttendancePage() {
     });
   }, [classes, students, selectedDate, updateStudent, saveBulk, pushToast, refreshClassSummary, loadSection]);
 
-  const handleMarkAllAbsentForClass = useCallback(async (classId: number) => {
+  const handleMarkAllAbsentForClass = useCallback((classId: number) => {
     const cls = classes.find((c) => c.id === classId);
     if (!cls) return;
     
@@ -902,16 +868,7 @@ export default function StudentAttendancePage() {
 
     if (requests.length === 0) return;
 
-    const totalTargets = requests.reduce((sum, req) => sum + req.targets.length, 0);
-    const { ok } = await confirmDialog({
-      title: 'Mark class absent?',
-      message: `Confirm marking ${totalTargets} student(s) in ${cls.display_label} as absent for today. You'll be asked to add a reason next.`,
-      tone: 'danger',
-      confirmLabel: 'Mark absent',
-    });
-    if (!ok) return;
-
-    setBulkAbsentDialogState({ requests });
+    setBulkReasonDialog({ status: 'absent', requests });
   }, [classes, students]);
 
   return (
@@ -1033,59 +990,28 @@ export default function StudentAttendancePage() {
       />
 
       {absentDialogState ? (
-        <AbsentNoteDialog
-          student={absentDialogState.student}
-          initialReason={absentDialogState.student.absent_reason ?? ''}
+        <ReasonDialog
+          people="student"
+          who={absentDialogState.student.full_name}
+          initialReason={absentDialogState.student.status === 'absent' ? absentDialogState.student.absent_reason : ''}
           onConfirm={(reason) => {
-            commitStudentStatus(
-              absentDialogState.classId,
-              absentDialogState.sectionId,
-              absentDialogState.student,
-              'absent',
-              reason || undefined,
-            );
+            commitStudentStatus(absentDialogState.classId, absentDialogState.sectionId, absentDialogState.student, 'absent', reason);
             setAbsentDialogState(null);
           }}
-          onSkip={() => {
-            if (absentDialogState.mode === 'mark') {
-              commitStudentStatus(
-                absentDialogState.classId,
-                absentDialogState.sectionId,
-                absentDialogState.student,
-                'absent',
-              );
-            }
-            setAbsentDialogState(null);
-          }}
+          onCancel={() => setAbsentDialogState(null)}
         />
       ) : null}
 
-      {bulkAbsentDialogState ? (
-        <AbsentNoteDialog
-          studentCount={bulkAbsentDialogState.requests.reduce((sum, req) => sum + req.targets.length, 0)}
+      {bulkReasonDialog ? (
+        <ReasonDialog
+          people="student"
+          who={studentsWord(bulkReasonDialog.requests.reduce((sum, req) => sum + req.targets.length, 0))}
+          kind={bulkReasonDialog.status}
           onConfirm={(reason) => {
-            bulkAbsentDialogState.requests.forEach(req => 
-              processBulkMark(
-                req.classId,
-                req.sectionId,
-                req.targets,
-                'absent',
-                reason || undefined,
-              )
-            );
-            setBulkAbsentDialogState(null);
+            bulkReasonDialog.requests.forEach((req) => processBulkMark(req.classId, req.sectionId, req.targets, bulkReasonDialog.status, reason));
+            setBulkReasonDialog(null);
           }}
-          onSkip={() => {
-            bulkAbsentDialogState.requests.forEach(req => 
-              processBulkMark(
-                req.classId,
-                req.sectionId,
-                req.targets,
-                'absent',
-              )
-            );
-            setBulkAbsentDialogState(null);
-          }}
+          onCancel={() => setBulkReasonDialog(null)}
         />
       ) : null}
 
@@ -1124,7 +1050,7 @@ export default function StudentAttendancePage() {
               lateDialogState.sectionId,
               lateDialogState.student,
               'late',
-              message || undefined,
+              message,
               { signInTime: lateDialogState.signInTime },
             );
             setLateDialogState(null);
@@ -1152,17 +1078,7 @@ export default function StudentAttendancePage() {
             );
             setLateDialogState(null);
           }}
-          onSkip={() => {
-            commitStudentStatus(
-              lateDialogState.classId,
-              lateDialogState.sectionId,
-              lateDialogState.student,
-              'present',
-              undefined,
-              { signInTime: lateDialogState.signInTime },
-            );
-            setLateDialogState(null);
-          }}
+          onCancel={() => setLateDialogState(null)}
         />
       ) : null}
 

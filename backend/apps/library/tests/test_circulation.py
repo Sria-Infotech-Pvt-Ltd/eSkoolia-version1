@@ -7,6 +7,7 @@ import pytest
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
+from apps.core.models import Holiday
 from apps.library.models import BookCopy, BookIssue, Charge, Hold, LibraryActivityLog
 from apps.library.services import circulation, due_dates
 from apps.library.services.settings import get_settings
@@ -301,13 +302,21 @@ def test_students_without_a_library_slot_get_the_flat_period(librarian_client, b
 
 
 @pytest.mark.parametrize("weekday", [0, 1, 2, 3, 4, 5])
-def test_students_snap_to_the_class_slot_at_least_the_minimum_days_away(librarian_client, book, pupil, monkeypatch, weekday):
+def test_students_return_in_the_next_library_period_of_their_class(librarian_client, book, pupil, monkeypatch, weekday):
     monkeypatch.setattr(due_dates, "class_slot_weekdays", lambda school, class_id, section_id=None: {weekday})
     resp = issue(librarian_client, pupil, book=book.pk)
     due = date.fromisoformat(loan_of(resp)["due_date"])
     assert resp.json()["data"]["due"]["snapped"] is True
     assert due.weekday() == weekday
-    assert today() + timedelta(days=10) <= due < today() + timedelta(days=17)
+    assert today() < due <= today() + timedelta(days=7)
+
+
+def test_a_library_period_on_a_holiday_is_passed_over(librarian_client, school, book, pupil, monkeypatch):
+    monkeypatch.setattr(due_dates, "class_slot_weekdays", lambda *a, **k: {2})
+    wednesday = due_dates.next_slot_date(today() + timedelta(days=1), {2})
+    Holiday.objects.create(school=school, name="Founders Day", date=wednesday)
+    due = date.fromisoformat(loan_of(issue(librarian_client, pupil, book=book.pk))["due_date"])
+    assert due == wednesday + timedelta(days=7)
 
 
 def test_teachers_and_staff_ignore_class_slots(librarian_client, book, staff_member, monkeypatch):

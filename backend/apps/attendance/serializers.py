@@ -2,6 +2,7 @@ from rest_framework import serializers
 from datetime import date
 from .holiday_utils import get_calendar_holiday
 from .models import StudentAttendance, SubjectAttendance, ATTENDANCE_TYPE_CHOICES
+from .reasons import student_reason
 
 
 class StudentAttendanceSerializer(serializers.ModelSerializer):
@@ -62,6 +63,13 @@ class StudentAttendanceSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"detail": "This attendance record is locked and cannot be edited."}
                 )
+
+        if student and attendance_date and ("attendance_type" in attrs or "notes" in attrs):
+            mark = attrs.get("attendance_type", getattr(self.instance, "attendance_type", None))
+            attrs["notes"], problem = student_reason(
+                student, attendance_date, mark, attrs.get("notes", getattr(self.instance, "notes", "")), self.instance)
+            if problem:
+                raise serializers.ValidationError({"notes": problem})
 
         return attrs
 

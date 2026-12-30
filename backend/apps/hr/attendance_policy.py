@@ -22,13 +22,22 @@ class PolicyLookup:
         """A rule set made for the role wins over the default. None when the school has set up neither."""
         return self.by_role.get(role_id) or self.default
 
+    @staticmethod
+    def _limit(policy):
+        """The last moment to arrive on time: shift start plus grace."""
+        return datetime.combine(datetime(2000, 1, 1), policy.shift_start) + timedelta(minutes=policy.grace_period_minutes)
+
     def is_late(self, role_id, arrival_time):
         policy = self.for_role(role_id)
         if not policy or not arrival_time:
             return False
-        day = datetime(2000, 1, 1)
-        limit = datetime.combine(day, policy.shift_start) + timedelta(minutes=policy.grace_period_minutes)
-        return datetime.combine(day, arrival_time.replace(second=0, microsecond=0)) > limit
+        return datetime.combine(datetime(2000, 1, 1), arrival_time.replace(second=0, microsecond=0)) > self._limit(policy)
+
+    def late_after(self):
+        """{"usual": "09:10", "roles": {role id: "07:40"}} for the attendance page. "" where no rule is set up."""
+        def shown(policy):
+            return f"{self._limit(policy):%H:%M}" if policy else ""
+        return {"usual": shown(self.default), "roles": {role: shown(policy) for role, policy in self.by_role.items()}}
 
 
 def weekly_off_days(policy):

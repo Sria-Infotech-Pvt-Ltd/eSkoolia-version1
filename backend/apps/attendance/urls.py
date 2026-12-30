@@ -6,6 +6,7 @@ from .views import (
 	StudentAttendanceChatbotMarkAPIView,
 	ClassAttendanceSummaryAPIView,
 	StudentAttendanceDailySummaryAPIView,
+	RemindClassTeachersAPIView,
 	StudentAttendanceDashboardAPIView,
 	StudentAttendanceExportAPIView,
 	StudentAttendanceDownloadSampleAPIView,
@@ -52,6 +53,7 @@ urlpatterns = [
 	path("student-attendance/export/", StudentAttendanceExportAPIView.as_view(), name="student-attendance-export"),
 	path("days-off/", StudentDaysOffAPIView.as_view(), name="student-days-off"),
 	path("student-attendance/daily-summary/", StudentAttendanceDailySummaryAPIView.as_view(), name="student-attendance-daily-summary"),
+	path("dashboard/remind/", RemindClassTeachersAPIView.as_view(), name="student-attendance-remind"),
 	path("dashboard/today/", StudentAttendanceDashboardAPIView.as_view(), name="student-attendance-dashboard"),
 	path("student-attendance/class-summary/", ClassAttendanceSummaryAPIView.as_view(), name="student-attendance-class-summary"),
 

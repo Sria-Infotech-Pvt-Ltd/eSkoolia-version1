@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getDeskLog } from "@/hooks/useLibraryApi";
 import type { DeskEventType, DeskLog as DeskLogData } from "@/types/library";
 import { Btn, Pill, SkeletonRows, StateBox } from "../catalogue/ui";
-import { formatTime } from "./deskHelpers";
+import { formatTime, logLine } from "./deskHelpers";
 
 const TONE: Record<DeskEventType, "ok" | "info" | "warn" | "danger"> = {
   issue: "info",
@@ -62,12 +62,10 @@ export function DeskLog({ refreshKey }: { refreshKey: number }) {
             <div key={entry.id} style={{ padding: "7px 0", borderBottom: "1px solid var(--erp-row)", fontSize: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", marginBottom: 2 }}>
                 <Pill tone={TONE[entry.event_type]}>{LABEL[entry.event_type]}</Pill>
-                <span style={{ color: "var(--ink-3)" }}>
-                  {formatTime(entry.created_at)}
-                  {entry.actor_name ? ` · ${entry.actor_name}` : ""}
-                </span>
+                <span title={entry.actor_name ? `By ${entry.actor_name}` : undefined} style={{ color: "var(--ink-3)" }}>{formatTime(entry.created_at)}</span>
               </div>
-              <div style={{ color: "var(--ink-1)" }}>{entry.summary}</div>
+              <div style={{ color: "var(--ink-1)" }}>{entry.book_title || entry.summary}</div>
+              <div style={{ color: "var(--ink-3)" }}>{logLine(entry).who}</div>
             </div>
           ))
         : null}

@@ -1,5 +1,19 @@
 import type { LibraryCurrent, LibraryCurrentLoan, LibraryHistoryLoan, LibraryNextSlot } from "@/lib/api/parent";
 
+function weekday(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return iso;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** When to put the book in the school bag. Books are returned in the class's library period, not at any time. */
+export function returnText(loan: Pick<LibraryCurrentLoan, "state" | "due_date" | "return_on">): string {
+  const slot = loan.return_on;
+  const period = slot ? ` in the library period (${slot.period_name}, ${slot.start_time})` : "";
+  if (loan.state === "overdue") return slot ? `Please send it on ${weekday(slot.date)}${period}.` : "Please send it with your child on the next school day.";
+  return `Return on ${weekday(loan.due_date)}${period}.`;
+}
+
 /** "2 of 3 books allowed". A child with no card has no limit yet. */
 export function allowanceText(open: number, limit: number | null): string {
   if (limit === null) return "";
@@ -38,10 +52,7 @@ export function hasFine(value: string | number | null | undefined): boolean {
 /** "Tue 6 Oct, Period 3, 10:00 to 10:40 in Main Library". */
 export function nextSlotText(slot: LibraryNextSlot | null): string {
   if (!slot) return "No library period has been set for your child's class yet.";
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(slot.date);
-  const when = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
-    : slot.date;
+  const when = weekday(slot.date);
   return `${when}, ${slot.period_name}, ${slot.start_time} to ${slot.end_time} in ${slot.room_label}`;
 }
 

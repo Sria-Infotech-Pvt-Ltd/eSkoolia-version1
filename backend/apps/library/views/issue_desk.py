@@ -162,7 +162,7 @@ class BookIssueViewSet(LibraryViewSet):
             school=self.get_school_or_deny(), event_type__in=DESK_EVENTS, created_at__date=timezone.localdate()
         )
         counts = dict(events.order_by().values("event_type").annotate(n=Count("id")).values_list("event_type", "n"))
-        rows = DeskLogSerializer(events.select_related("actor").order_by("-created_at", "-id")[:DESK_LOG_MAX], many=True).data
+        rows = DeskLogSerializer(events.select_related(*DeskLogSerializer.related).order_by("-created_at", "-id")[:DESK_LOG_MAX], many=True).data
         return Response(
             {
                 "success": True,

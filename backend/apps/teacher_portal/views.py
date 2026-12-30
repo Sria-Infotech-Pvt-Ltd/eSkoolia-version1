@@ -27,6 +27,7 @@ from apps.students.roll_order import by_roll
 from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.attendance.holiday_utils import get_calendar_holiday
+from apps.attendance.reasons import student_reason
 
 from .permissions import IsTeacherPortalUser
 from .utils import (
@@ -582,11 +583,7 @@ class TeacherAttendanceStoreView(APIView):
                     status=http_status.HTTP_400_BAD_REQUEST,
                 )
 
-        students_qs = list(
-            Student.objects.filter(id__in=student_ids, school_id=school_id)
-            .values("id")
-        )
-        student_set = {s["id"] for s in students_qs}
+        student_map = Student.objects.filter(school_id=school_id).in_bulk(student_ids)
 
         ay = (
             AcademicYear.objects.filter(school_id=school_id, is_current=True).first()
@@ -622,7 +619,7 @@ class TeacherAttendanceStoreView(APIView):
             ).delete()
 
             for student_id in student_ids:
-                if student_id not in student_set:
+                if student_id not in student_map:
                     continue
 
                 existing = existing_map.get(student_id)
@@ -647,6 +644,10 @@ class TeacherAttendanceStoreView(APIView):
                 note_text = ex_note if raw_note is None else (raw_note or "")
                 if calendar_holiday and not note_text:
                     note_text = "Holiday"
+                elif not calendar_holiday:
+                    note_text, problem = student_reason(student_map[student_id], attendance_date, new_type, note_text, existing)
+                    if problem:
+                        return refuse({"success": False, "message": problem})
 
                 raw_lunch = lunch_map.get(sid_str)
                 if raw_lunch is None:

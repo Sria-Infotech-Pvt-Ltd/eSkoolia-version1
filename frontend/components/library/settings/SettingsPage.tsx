@@ -37,7 +37,7 @@ const SECTIONS: { title: string; fields: FieldSpec[] }[] = [
   {
     title: "Loan period and renewals",
     fields: [
-      { name: "student_min_due_days", label: "Student minimum days to due date", hint: "The due date snaps to the class's next library period at least this many days away." },
+      { name: "student_min_due_days", label: "Student minimum days to due date", hint: "Students return a book in their class's next library period at least this many days away. 1 means the very next one; holidays are skipped." },
       { name: "flat_loan_days", label: "Flat loan days", hint: "Teachers, staff, and students whose class has no library period." },
       { name: "max_renewals", label: "Maximum renewals" },
     ],

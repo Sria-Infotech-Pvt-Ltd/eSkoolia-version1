@@ -4,18 +4,15 @@ import type { Staff } from "@/types/hr";
 
 interface Props {
   staff: Staff;
-  note: string;
+  notes: string[];
   onEditNote: (index: number, newText: string) => void;
   onDeleteNote: (index: number) => void;
   onClose: () => void;
 }
 
-export default function StaffViewNoteDialog({ staff, note, onEditNote, onDeleteNote, onClose }: Props) {
+export default function StaffViewNoteDialog({ staff, notes, onEditNote, onDeleteNote, onClose }: Props) {
   const staffName = staff.full_name?.trim() || `${staff.first_name ?? ""} ${staff.last_name ?? ""}`.trim() || staff.staff_no;
   
-  const notesList = note ? note.split('|||') : [];
-  const displayDate = new Date().toISOString(); 
-
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
 
@@ -55,10 +52,10 @@ export default function StaffViewNoteDialog({ staff, note, onEditNote, onDeleteN
         </div>
 
         <div className="p-5 overflow-y-auto max-h-[60vh] bg-[#FAFAFD]">
-          {notesList.length === 0 ? (
+          {notes.length === 0 ? (
             <p className="text-[12px] text-[#9CA0AE] text-center py-6 m-0">No notes added yet.</p>
           ) : (
-            notesList.map((n, idx) => (
+            notes.map((n, idx) => (
               <div key={idx} className="bg-white border border-[#E6E6EC] rounded-xl p-3.5 mb-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold text-[#4729F4] bg-[#F0EFFE] px-1.5 py-0.5 rounded">

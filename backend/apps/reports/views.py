@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.access_control.permission_classes import CodeByMethod
+from apps.attendance.reasons import readable
 
 from .export_utils import build_export_response
 from .serializers import (
@@ -259,7 +260,7 @@ class StudentAttendanceReportView(BaseReportAPIView):
             ),
             "class_name": getattr(getattr(item.student, "current_class", None), "name", ""),
             "section_name": getattr(getattr(item.student, "current_section", None), "name", ""),
-            "notes": item.notes or "",
+            "notes": readable(item.notes),
         }
 
 

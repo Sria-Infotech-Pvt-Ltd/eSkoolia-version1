@@ -8,6 +8,7 @@ import {
   nextSlotText,
   pageCount,
   REGISTRATION_TEXT,
+  returnText,
   suspensionText,
 } from "@/components/parent/library/parentLibraryHelpers";
 import { PARENT_MODULES } from "@/lib/parent-routes";
@@ -20,6 +21,14 @@ describe("parent library helpers", () => {
     expect(atLimit(2, 2)).toBe(true);
     expect(atLimit(1, 2)).toBe(false);
     expect(atLimit(5, null)).toBe(false);
+  });
+
+  it("tells the parent the day and library period to send the book", () => {
+    const slot = { date: "2027-01-06", day: "wednesday", period_name: "Period 3", start_time: "10:00", end_time: "10:40", room_label: "Library" } as never;
+    expect(returnText({ state: "open", due_date: "2027-01-06", return_on: slot })).toBe("Return on Wed 6 Jan in the library period (Period 3, 10:00).");
+    expect(returnText({ state: "open", due_date: "2027-01-06", return_on: null })).toBe("Return on Wed 6 Jan.");
+    expect(returnText({ state: "overdue", due_date: "2026-12-16", return_on: slot })).toBe("Please send it on Wed 6 Jan in the library period (Period 3, 10:00).");
+    expect(returnText({ state: "overdue", due_date: "2026-12-16", return_on: null })).toBe("Please send it with your child on the next school day.");
   });
 
   it("words a due date", () => {

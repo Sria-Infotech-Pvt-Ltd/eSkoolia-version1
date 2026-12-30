@@ -454,8 +454,9 @@ def test_student_due_date_now_snaps_to_the_classs_real_library_day(school, grid)
     settings = get_settings(school)
     pupil = member_for(school, make_student(school, grid, grid.a, 1), "DD-1")
     pupil = type(pupil).objects.select_related("student").get(pk=pupil.pk)
-    due = compute_due_date(school, pupil, settings, date(2026, 10, 5))  # Monday + 10 days = Thursday 15th
-    assert due.snapped is True and due.due_date == date(2026, 10, 21) and due.due_date.weekday() == 2
+    due = compute_due_date(school, pupil, settings, date(2026, 10, 5))  # a Monday
+    assert due.snapped is True and due.due_date == date(2026, 10, 7)  # that week's Wednesday
+    assert compute_due_date(school, pupil, settings, date(2026, 10, 7)).due_date == date(2026, 10, 14)  # issued in the period itself
 
 
 def test_due_date_ignores_other_sections_inactive_slots_and_non_students(school, grid):

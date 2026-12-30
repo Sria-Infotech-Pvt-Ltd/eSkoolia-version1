@@ -3,17 +3,18 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, Users, Clock, CheckCircle2, ChevronRight, Bell } from 'lucide-react';
 import { useAttendanceDashboard } from '@/hooks/useAttendanceDashboard';
+import { attendanceDashboardService } from '@/lib/services/attendanceDashboardService';
 
 interface AttendanceSummary {
   percent: number;
   present: number;
   total: number;
   absent: number;
-  leave: number;
+  halfDay: number;
   late: number;
   markedAt: string;
-  teachersCovered: number;
-  totalTeachers: number;
+  markedSections: number;
+  totalSections: number;
   pendingClasses: Array<{ name: string; sectionId: string }>;
   last5days: number[];
 }
@@ -60,19 +61,21 @@ export function AttendanceSnapshot() {
     refetchInterval: 300000, // 5 minutes
   });
   const [nudging, setNudging] = useState(false);
+  const [nudged, setNudged] = useState('');
+  const [showAll, setShowAll] = useState(false);
 
   // Transform backend data to component format
   const data: AttendanceSummary | null = dashboardData
     ? {
         percent: dashboardData.attendance_percentage,
         present: dashboardData.present,
-        total: dashboardData.present + dashboardData.absent + dashboardData.leave + dashboardData.late,
+        total: dashboardData.present + dashboardData.absent + dashboardData.half_day + dashboardData.late,
         absent: dashboardData.absent,
-        leave: dashboardData.leave,
+        halfDay: dashboardData.half_day,
         late: dashboardData.late,
         markedAt: dashboardData.last_updated,
-        teachersCovered: dashboardData.marked_teachers,
-        totalTeachers: dashboardData.total_teachers,
+        markedSections: dashboardData.marked_sections,
+        totalSections: dashboardData.total_sections,
         pendingClasses: (dashboardData.pending_classes || []).map(c => ({ name: c.name, sectionId: c.section_id })),
         last5days: dashboardData.trend,
       }
@@ -82,10 +85,14 @@ export function AttendanceSnapshot() {
     if (nudging || !data?.pendingClasses.length) return;
     setNudging(true);
     try {
-      // Implement nudge API call when backend is ready
-      await refetch();
-    } catch {
-      // Error handling
+      const { reminded, already_told, without_class_teacher: none } = await attendanceDashboardService.remindTeachers();
+      setNudged([
+        reminded ? `Reminded ${reminded} class teacher${reminded === 1 ? '' : 's'}.` : '',
+        already_told ? `${already_told} ${already_told === 1 ? 'was' : 'were'} reminded less than an hour ago.` : '',
+        none.length ? `No class teacher is set for ${none.join(', ')}.` : '',
+      ].filter(Boolean).join(' '));
+    } catch (e) {
+      setNudged(e instanceof Error && e.message ? e.message : 'The reminder could not be sent.');
     } finally {
       setNudging(false);
     }
@@ -221,7 +228,7 @@ export function AttendanceSnapshot() {
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
               <StatRow label="Present" value={data.present} color="#22C55E" />
               <StatRow label="Absent" value={data.absent} color="#E0463A" />
-              <StatRow label="Leave" value={data.leave} color="#F59E0B" />
+              <StatRow label="Half day" value={data.halfDay} color="#F59E0B" />
               <StatRow label="Late" value={data.late} color="#94A3B8" />
             </div>
           </div>
@@ -244,7 +251,7 @@ export function AttendanceSnapshot() {
               
               {/* Class badges - show first 3 */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
-                {data.pendingClasses.slice(0, 3).map((c, idx) => (
+                {data.pendingClasses.slice(0, showAll ? undefined : 3).map((c, idx) => (
                   <span
                     key={idx}
                     style={{
@@ -263,8 +270,10 @@ export function AttendanceSnapshot() {
                 ))}
                 
                 {/* Show +X more if additional classes exist */}
-                {data.pendingClasses.length > 3 && (
-                  <span
+                {data.pendingClasses.length > 3 && !showAll && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll(true)}
                     style={{
                       fontSize: 10,
                       fontWeight: 600,
@@ -272,10 +281,13 @@ export function AttendanceSnapshot() {
                       cursor: 'pointer',
                       textDecoration: 'underline',
                       marginLeft: 4,
+                      padding: 0,
+                      border: 'none',
+                      background: 'none',
                     }}
                   >
                     +{data.pendingClasses.length - 3} more
-                  </span>
+                  </button>
                 )}
               </div>
               
@@ -294,6 +306,7 @@ export function AttendanceSnapshot() {
                 <Bell size={10} strokeWidth={2} />
                 {nudging ? 'Sending…' : 'Nudge teachers'}
               </button>
+              {nudged && <div role="status" style={{ marginTop: 6, fontSize: 11, color: '#92400E' }}>{nudged}</div>}
             </div>
           )}
 
@@ -308,9 +321,9 @@ export function AttendanceSnapshot() {
           <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 4 }}>
             <Clock size={10} color="var(--ink-3)" strokeWidth={1.5} />
             <span style={{ fontSize: 10, color: 'var(--ink-3)' }}>
-              Marked at {data.markedAt} · {data.teachersCovered}/{data.totalTeachers} teachers
+              {data.totalSections ? `${data.markedSections}/${data.totalSections} sections marked` : 'No school today'}{data.markedSections ? ` · last at ${data.markedAt}` : ''}
             </span>
-            {data.teachersCovered === data.totalTeachers && (
+            {data.totalSections > 0 && data.markedSections === data.totalSections && (
               <CheckCircle2 size={10} color="#22C55E" strokeWidth={2} style={{ marginLeft: 2 }} />
             )}
           </div>

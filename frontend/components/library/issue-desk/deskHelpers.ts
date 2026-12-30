@@ -1,5 +1,5 @@
 import { LibraryApiError } from "@/hooks/useLibraryApi";
-import type { DueNote, EligibilityReason, Loan, ReturnInput, ReportType } from "@/types/library";
+import type { ActivityEntry, DueNote, EligibilityReason, Loan, ReturnInput, ReportType } from "@/types/library";
 
 /** "2026-03-24" as "24 Mar 2026". Anything unparseable is returned as it came. */
 export function formatDate(iso: string | null | undefined): string {
@@ -155,4 +155,14 @@ export function knownRenewBlock(loan: Pick<Loan, "state" | "status">): string | 
   if (loan.status !== "issued") return "This loan is already closed.";
   if (loan.state === "overdue") return REFUSALS.library_loan_overdue({}, "");
   return null;
+}
+
+const EVENT_WORD: Record<string, string> = { issue: "Issued", return: "Returned", renewal: "Renewed", lost: "Lost", damaged: "Damaged" };
+
+/** A line of the desk's log: what happened to which book, and whose it is with the class and the return date. */
+export function logLine(entry: Pick<ActivityEntry, "event_type" | "summary" | "book_title" | "member_name" | "class_section" | "due_date">) {
+  const word = EVENT_WORD[entry.event_type];
+  if (!word || !entry.book_title || !entry.member_name) return { what: entry.summary, who: "" };
+  const back = (entry.event_type === "issue" || entry.event_type === "renewal") && entry.due_date ? `return by ${formatDate(entry.due_date)}` : "";
+  return { what: `${word} ${entry.book_title}`, who: [entry.member_name, entry.class_section, back].filter(Boolean).join(" · ") };
 }

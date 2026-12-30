@@ -562,6 +562,11 @@ export interface DeskLogEntry {
   created_at: string;
   actor_name: string;
   issue: number | null;
+  book_title: string;
+  member_name: string;
+  /** "Grade 4 A" for a student, "" for staff. */
+  class_section: string;
+  due_date: string | null;
 }
 
 export interface DeskLog {
@@ -692,6 +697,10 @@ export interface ActivityEntry {
   created_at: string;
   actor_name: string;
   issue: number | null;
+  book_title: string;
+  member_name: string;
+  class_section: string;
+  due_date: string | null;
 }
 
 /** GET /console/summary/. `period` is an empty object when no library period is running. */
@@ -1062,6 +1071,7 @@ export interface ActivityLogRow {
   actor: number | null;
   actor_name: string;
   member: number | null;
+  class_section: string;
   book: number | null;
   issue: number | null;
 }

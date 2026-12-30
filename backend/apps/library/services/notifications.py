@@ -45,7 +45,8 @@ EVENT_OVERDUE_REMINDER = "overdue_reminder"
 EVENT_REPLACEMENT_FEE = "replacement_fee"
 EVENT_REQUEST_REVIEWED = "request_reviewed"
 EVENT_UNSCANNED_FLAG = "unscanned_flag"
-EVENTS = (EVENT_HOLD_READY, EVENT_OVERDUE_REMINDER, EVENT_REPLACEMENT_FEE, EVENT_REQUEST_REVIEWED, EVENT_UNSCANNED_FLAG)
+EVENT_RETURN_TOMORROW = "return_tomorrow"
+EVENTS = (EVENT_HOLD_READY, EVENT_RETURN_TOMORROW, EVENT_OVERDUE_REMINDER, EVENT_REPLACEMENT_FEE, EVENT_REQUEST_REVIEWED, EVENT_UNSCANNED_FLAG)
 
 LINK_STAFF = "/teacher/library/my-books"
 LINK_GUARDIAN = "/parent/library"
@@ -55,6 +56,7 @@ LINK_TEACHER_LIBRARY = "/teacher/library"
 # Notification type per event (blueprint 6.2): reminders and fees are "reminder", the rest "system".
 NOTIFICATION_TYPE = {
     EVENT_HOLD_READY: CommunicationNotification.TYPE_SYSTEM,
+    EVENT_RETURN_TOMORROW: CommunicationNotification.TYPE_REMINDER,
     EVENT_OVERDUE_REMINDER: CommunicationNotification.TYPE_REMINDER,
     EVENT_REPLACEMENT_FEE: CommunicationNotification.TYPE_REMINDER,
     EVENT_REQUEST_REVIEWED: CommunicationNotification.TYPE_SYSTEM,
@@ -139,6 +141,22 @@ def _build_hold_ready(school, ids):
         "title": "Your reserved book is ready",
         "body": f"{hold.book.title} has been returned and is being kept for {person_name(member)}.",
         "key": {"hold_id": hold.pk},
+    }
+
+
+def _build_return_tomorrow(school, ids):
+    """The evening before: which book the child takes back to school."""
+    loan = BookIssue.objects.select_related("book").filter(pk=ids["issue_id"], school=school, status=BookIssue.STATUS_ISSUED).first()
+    if loan is None or loan.due_date.isoformat() != ids["date"]:
+        return None  # returned or renewed since
+    member = _member(school, loan.member_id)
+    if member is None:
+        return None
+    return {
+        "member": member,
+        "title": "Library book to return tomorrow",
+        "body": f"Please send {loan.book.title} to school with {person_name(member)} on {loan.due_date:%a %d %b}, to give back in the library.",
+        "key": {"issue_id": loan.pk, "date": ids["date"]},
     }
 
 
@@ -264,6 +282,8 @@ def deliver_event(school_id, event, ids):
     settings = get_settings(school)
     if event == EVENT_HOLD_READY:
         built = _build_hold_ready(school, ids)
+    elif event == EVENT_RETURN_TOMORROW:
+        built = _build_return_tomorrow(school, ids)
     elif event == EVENT_OVERDUE_REMINDER:
         built = _build_overdue(school, ids, settings)
     elif event == EVENT_REPLACEMENT_FEE:

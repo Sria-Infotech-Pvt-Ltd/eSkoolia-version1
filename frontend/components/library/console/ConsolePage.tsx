@@ -8,7 +8,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import type { ConsoleSummary, Loan } from "@/types/library";
 import { colorVar } from "../catalogue/colors";
 import { Btn, ConfirmDialog, Dot, Pill, SkeletonRows, StateBox, tdStyle, thStyle, useToast } from "../catalogue/ui";
-import { formatDate, formatTime, refusalMessage } from "../issue-desk/deskHelpers";
+import { formatDate, formatTime, logLine, refusalMessage } from "../issue-desk/deskHelpers";
 import { QuickFind } from "./QuickFind";
 import { formatShare, POLL_INTERVAL_MS, remindSummaryText, shouldPoll, updatedText } from "./consoleHelpers";
 
@@ -155,7 +155,7 @@ export function ConsolePage() {
                             <td style={tdStyle}>{loan.book_title}</td>
                             <td style={tdStyle}>
                               {loan.member_name}
-                              <span style={{ color: "var(--ink-3)", fontSize: 11 }}> {loan.school_class}</span>
+                              <span style={{ color: "var(--ink-3)", fontSize: 11 }}> {[loan.school_class, loan.section].filter(Boolean).join(" ")}</span>
                             </td>
                             <td style={tdStyle}>
                               {formatDate(loan.due_date)}{" "}
@@ -237,15 +237,16 @@ export function ConsolePage() {
               <section style={card} aria-label="Recent activity">
                 <h2 style={{ margin: "0 0 6px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>Recent activity</h2>
                 {data.activity.length === 0 ? <p style={{ fontSize: 13, color: "var(--ink-3)", margin: 0 }}>Nothing has happened yet.</p> : null}
-                {data.activity.map((entry) => (
-                  <div key={entry.id} style={{ padding: "5px 0", borderBottom: "1px solid var(--erp-row)", fontSize: 12 }}>
-                    <div style={{ color: "var(--ink-1)" }}>{entry.summary}</div>
-                    <div style={{ color: "var(--ink-3)" }}>
-                      {formatDate(entry.created_at.slice(0, 10))} {formatTime(entry.created_at)}
-                      {entry.actor_name ? ` · ${entry.actor_name}` : ""}
+                {data.activity.map((entry) => {
+                  const { what, who } = logLine(entry);
+                  return (
+                    <div key={entry.id} title={entry.actor_name ? `By ${entry.actor_name}` : undefined} style={{ padding: "5px 0", borderBottom: "1px solid var(--erp-row)", fontSize: 12 }}>
+                      <div style={{ color: "var(--ink-1)" }}>{what}</div>
+                      {who ? <div style={{ color: "var(--ink-2)" }}>{who}</div> : null}
+                      <div style={{ color: "var(--ink-3)" }}>{formatDate(entry.created_at.slice(0, 10))} {formatTime(entry.created_at)}</div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </section>
             </div>
           </div>

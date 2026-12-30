@@ -13,6 +13,7 @@ from apps.core.models import AcademicYear, Class as SchoolClass, Section
 from apps.students.models import Student
 from rest_framework import serializers
 
+from .attendance_policy import PolicyLookup
 from .models import ApprovalChainPolicy, Department, Designation, DepartmentType, LeaveApprovalStep, LeaveDefine, LeaveRequest, LeaveType, Offboarding, PayrollRecord, PayrollSettings, Staff, StaffAttendance, StaffDocument, StaffOnboardDocument, StaffOnboardDraft, PREDEFINED_DEPARTMENT_TYPES
 
 
@@ -2709,8 +2710,34 @@ class StaffAttendanceSerializer(serializers.ModelSerializer):
                 attrs["attendance_type"] = forced_type
                 if not attrs.get("note") and not (self.instance and self.instance.note):
                     attrs["note"] = f"Leave ({holiday_name})" if forced_type == "L" else "Holiday"
+            elif attrs.get("attendance_type"):
+                from .on_leave import mark_for
+                attrs["attendance_type"], leave = mark_for(school_id, staff.id, attendance_date, attrs["attendance_type"])
+                if leave and not attrs.get("note") and not (self.instance and self.instance.note):
+                    attrs["note"] = leave
 
+        if school_id and staff and attendance_date:
+            self._need_a_reason(school_id, staff, attrs)
         return attrs
+
+    def _need_a_reason(self, school_id, staff, attrs):
+        """Absent, or in after the grace time of Attendance Rules: the day's note has to say why."""
+        from apps.attendance.reasons import is_missing, reason_of
+
+        def said(name, default=None):
+            return attrs[name] if name in attrs else getattr(self.instance, name, default)
+
+        def why(mark, arrival):
+            if mark == StaffAttendance.STATUS_ABSENT:
+                return "is absent"
+            late = mark in (StaffAttendance.STATUS_PRESENT, StaffAttendance.STATUS_HALF_DAY) and policies.is_late(staff.role_id, arrival)
+            return "came late" if late else ""
+
+        policies = self.context.get("policies") or PolicyLookup(school_id)
+        now = why(said("attendance_type", StaffAttendance.STATUS_PRESENT), said("arrival_time"))
+        old = self.instance and not reason_of(self.instance.note) and why(self.instance.attendance_type, self.instance.arrival_time) == now
+        if is_missing(bool(now), said("note", ""), bool(old)):
+            raise serializers.ValidationError({"note": f"Give a reason why {staff.first_name} {staff.last_name} {now}."})
 
 
 class PayrollRecordSerializer(serializers.ModelSerializer):

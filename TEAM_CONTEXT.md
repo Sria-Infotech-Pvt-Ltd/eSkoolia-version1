@@ -33,6 +33,10 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - Fees: every payment saves what it was for (fee and term, month or year, part or balance payment). It shows in the payments list, ledger, receipt,
   report, parent's fees page and message, and stays the same when a fee is renamed. A reversal keeps its reason. Code: `apps/fees/naming.py`.
 - Attendance: the percentage and the below-75% count are worked out by the server, half days are shown, and class lists follow roll numbers 1, 2, 10. Holidays and weekly offs show by name: students follow the student holidays and their class's working days in School Setup, staff follow the staff holidays and Attendance Rules.
+- A reason is required to mark anybody absent or late, for students and staff, and can be changed later. It starts with what the parent reported or the
+  approved leave. The server refuses a mark without one; an imported file is accepted and shows "Add reason". Code: `apps/attendance/reasons.py`.
+- Staff attendance is grouped by position (teachers, drivers, attendants and so on) or by department, and every mark saves at once. Somebody on approved
+  leave is counted as on leave, not absent, on the home page, the attendance page and in every report. Code: `apps/hr/positions.py`, `apps/hr/on_leave.py`.
 - Sick Bay and Staff Leave widgets, school figures for the management, calendar events of any kind on working days or days off.
 
 **Exams**
@@ -46,7 +50,9 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - Teachers: leave against the balance with a substitute and one or two approval levels, class updates, messages, remarks suggested from the marks.
 - Parents: absence reports, messages to the class teacher, calendar with exams, events and holidays, report cards after publishing only.
 
-**Library**: the team's five new pages (commit `ca5bd6b1`). **Look and motion**: `faef059c`; use `components/common/ErpPage.tsx` for new pages.
+**Library**: the team's five new pages (commit `ca5bd6b1`). A student's book is due in the class's next library period, holidays skipped; a class without
+library periods keeps the flat loan days. Schools change this in Library Settings. Parents see the book, date and period, and get a reminder at 4 PM the day
+before (`library.remind_returns`, needs Celery beat). The desk's log shows the borrower, class and return date. **Look and motion**: `faef059c`; use `components/common/ErpPage.tsx` for new pages.
 
 **Safety**
 - Addresses, Aadhaar, PAN, bank details and certificates are shown only to roles with "private details" permission. Every file is checked before it opens.
@@ -63,6 +69,7 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 | exams | 0015_report_card_comments |
 | fees | 0017_payment_paid_for (also names what every earlier payment was for) |
 | inbox (new app) | 0001_requests |
+| library | 0015_return_in_next_period |
 | students | 0030_sick_bay |
 
 A server older than 30 December 2026 also gets the migrations of commit `44745210`. `migrate` applies all of them in the right order.

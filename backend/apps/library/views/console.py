@@ -95,7 +95,7 @@ class ConsoleSummaryView(APIView):
             .select_related("book", "member__student", "member__staff")
             .order_by("created_at", "id")[:LIST_LIMIT]
         )
-        activity = LibraryActivityLog.objects.filter(school=school).select_related("actor").order_by("-created_at", "-id")[:ACTIVITY_LIMIT]
+        activity = LibraryActivityLog.objects.filter(school=school).select_related(*DeskLogSerializer.related).order_by("-created_at", "-id")[:ACTIVITY_LIMIT]
 
         return Response(
             {

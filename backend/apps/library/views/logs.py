@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from apps.core.exceptions import PermissionDenied
 from apps.library.models import LibraryActivityLog
+from apps.library.serializers.loans import class_section
 from apps.library.services import activity_feed, reports
 
 from .base import LibraryViewSet
@@ -26,14 +27,18 @@ class AnyAcceptNegotiation(DefaultContentNegotiation):
 
 
 class ActivityLogSerializer(serializers.ModelSerializer):
-    """One feed line. Needs select_related("actor") and nothing else."""
+    """One feed line. Needs select_related(*ActivityLogViewSet.select_related_fields)."""
 
     actor_name = serializers.SerializerMethodField()
+    class_section = serializers.SerializerMethodField()
 
     class Meta:
         model = LibraryActivityLog
-        fields = ["id", "event_type", "summary", "created_at", "actor", "actor_name", "member", "book", "issue"]
+        fields = ["id", "event_type", "summary", "created_at", "actor", "actor_name", "member", "class_section", "book", "issue"]
         read_only_fields = fields
+
+    def get_class_section(self, obj):
+        return class_section(obj.member)
 
     def get_actor_name(self, obj):
         if not obj.actor_id:
@@ -48,7 +53,7 @@ class ActivityLogViewSet(LibraryViewSet):
     serializer_class = ActivityLogSerializer
     content_negotiation_class = AnyAcceptNegotiation
     http_method_names = ["get", "head", "options"]
-    select_related_fields = ("actor",)
+    select_related_fields = ("actor", "member__student__current_class", "member__student__current_section")
     filterset_fields = []
     search_fields = []
     default_ordering = ["-created_at", "-id"]

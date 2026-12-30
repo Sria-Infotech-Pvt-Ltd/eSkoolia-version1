@@ -29,7 +29,7 @@ def test_get_creates_the_row_with_the_locked_defaults(librarian_client, school):
     assert data["fine_per_day"] == "10.00" and data["fine_grace_days"] == 0 and data["fine_cap"] is None
     assert data["cap_fine_at_replacement_cost"] is True
     assert (data["limit_student"], data["limit_teacher"], data["limit_staff"]) == (2, 5, 3)
-    assert (data["student_min_due_days"], data["flat_loan_days"], data["max_renewals"]) == (10, 14, 2)
+    assert (data["student_min_due_days"], data["flat_loan_days"], data["max_renewals"]) == (1, 14, 2)
     assert data["replacement_processing_fee"] == "50.00" and data["replacement_default_cost"] == "150.00"
     assert data["registration_fee_junior"] == "300.00" and data["registration_fee_senior"] == "500.00"
     assert data["notify_sms_email_enabled"] is False

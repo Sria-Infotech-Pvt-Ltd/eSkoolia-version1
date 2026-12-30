@@ -36,10 +36,10 @@ interface Props {
   onMarkLate: (message: string) => void;
   onSchoolApproved: (reason: string) => void;
   onMarkAbsent?: (reason: string) => void;
-  onSkip: () => void;
+  onCancel: () => void;
 }
 
-export default function LateCommerDialog({ student, minutesLate, initialMessage, onMarkLate, onSchoolApproved, onMarkAbsent, onSkip }: Props) {
+export default function LateCommerDialog({ student, minutesLate, initialMessage, onMarkLate, onSchoolApproved, onMarkAbsent, onCancel }: Props) {
   const normalized = initialMessage?.trim() ?? '';
   const initialApproved = normalized.startsWith('School approved:')
     ? normalized.replace(/^School approved:\s*/, '')
@@ -76,8 +76,8 @@ export default function LateCommerDialog({ student, minutesLate, initialMessage,
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onSkip}>
-      <div className="bg-white rounded-xl shadow-xl w-[480px] max-w-[94vw] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onCancel}>
+      <div role="dialog" aria-modal="true" aria-label={`${student.full_name} came late`} className="bg-white rounded-xl shadow-xl w-[480px] max-w-[94vw] overflow-hidden" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#F0F0F6]">
           <div className="flex items-center gap-2 mb-1">
@@ -136,6 +136,7 @@ export default function LateCommerDialog({ student, minutesLate, initialMessage,
           <p className="text-[10px] font-bold uppercase tracking-wide text-[#4729F4] m-0 mb-1.5">Custom reason</p>
           <input
             type="text"
+            aria-label="Reason"
             placeholder="Type a custom reason…"
             value={customText}
             onChange={(e) => { setCustomText(e.target.value); pickCustom(); }}
@@ -157,10 +158,10 @@ export default function LateCommerDialog({ student, minutesLate, initialMessage,
         <div className="flex items-center justify-between gap-2 px-5 py-3 bg-[#FAFAFD] border-t border-[#F0F0F6] flex-wrap">
           <button
             type="button"
-            onClick={onSkip}
+            onClick={onCancel}
             className="h-8 px-3 text-[11px] font-semibold text-[#3A3A4A] bg-white border border-[#E6E6EC] rounded-lg cursor-pointer hover:bg-[#F4F4F8] transition-colors"
           >
-            Skip
+            Cancel
           </button>
           <div className="flex items-center gap-2 flex-wrap">
             {useCustom && onMarkAbsent && (

@@ -12,9 +12,11 @@ interface Props {
   onSearchChange: (q: string) => void;
   statusFilter: string;
   onStatusFilterChange: (v: string) => void;
-  deptFilter: string;
-  onDeptFilterChange: (v: string) => void;
-  deptNames: string[];
+  groupBy: "position" | "department";
+  onGroupByChange: (v: "position" | "department") => void;
+  groupFilter: string;
+  onGroupFilterChange: (v: string) => void;
+  groups: { key: string; name: string }[];
   onMarkAllVisible: (status: "P" | "A" | "L") => void;
   allVisibleMarked?: boolean;
   /** Holidays and weekly offs, by date. */
@@ -97,9 +99,11 @@ export default function HrGlobalControls({
   onSearchChange,
   statusFilter,
   onStatusFilterChange,
-  deptFilter,
-  onDeptFilterChange,
-  deptNames,
+  groupBy,
+  onGroupByChange,
+  groupFilter,
+  onGroupFilterChange,
+  groups,
   onMarkAllVisible,
   allVisibleMarked = false,
   daysOff = {},
@@ -270,6 +274,7 @@ export default function HrGlobalControls({
           className="h-9 px-2.5 text-[11px] border border-[#E6E6EC] rounded-lg bg-[#FAFAFD] flex-shrink-0 min-w-[120px] outline-none focus:border-[#4729F4] cursor-pointer"
         >
           <option value="all">All staff</option>
+          <option value="unmarked">Not marked</option>
           <option value="P">Present</option>
           <option value="A">Absent</option>
           <option value="L">Leave</option>
@@ -277,15 +282,25 @@ export default function HrGlobalControls({
           <option value="H">Holiday</option>
         </select>
 
-        {/* Department filter */}
+        {/* Groups */}
         <select
-          value={deptFilter}
-          onChange={(e) => onDeptFilterChange(e.target.value)}
+          value={groupBy}
+          onChange={(e) => onGroupByChange(e.target.value as "position" | "department")}
+          aria-label="Group staff by"
+          className="h-9 px-2.5 text-[11px] border border-[#E6E6EC] rounded-lg bg-[#FAFAFD] flex-shrink-0 outline-none focus:border-[#4729F4] cursor-pointer"
+        >
+          <option value="position">By position</option>
+          <option value="department">By department</option>
+        </select>
+        <select
+          value={groupFilter}
+          onChange={(e) => onGroupFilterChange(e.target.value)}
+          aria-label={groupBy === "position" ? "Position" : "Department"}
           className="h-9 px-2.5 text-[11px] border border-[#E6E6EC] rounded-lg bg-[#FAFAFD] flex-shrink-0 min-w-[100px] max-w-[200px] outline-none focus:border-[#4729F4] cursor-pointer"
         >
-          <option value="all">All Departments</option>
-          {deptNames.map(n => (
-             <option key={n} value={n}>{n}</option>
+          <option value="all">{groupBy === "position" ? "All positions" : "All departments"}</option>
+          {groups.map((g) => (
+            <option key={g.key} value={g.key}>{g.name}</option>
           ))}
         </select>
 

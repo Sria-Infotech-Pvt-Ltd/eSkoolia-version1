@@ -165,7 +165,7 @@ export function TransactionsPage() {
                   <tr key={row.id}>
                     <td style={{ ...tdStyle, whiteSpace: "nowrap", color: "var(--ink-2)" }}>{formatTimestamp(row.created_at)}</td>
                     <td style={tdStyle}><Pill tone={EVENT_TONE[row.event_type] ?? "neutral"}>{eventLabel(row.event_type)}</Pill></td>
-                    <td style={{ ...tdStyle, minWidth: 280 }}>{row.summary}</td>
+                    <td style={{ ...tdStyle, minWidth: 280 }}>{row.summary}{row.class_section ? <span style={{ color: "var(--ink-3)" }}> · {row.class_section}</span> : null}</td>
                     <td style={tdStyle}>{row.actor_name || <span style={{ color: "var(--ink-3)" }}>System</span>}</td>
                   </tr>
                 ))}

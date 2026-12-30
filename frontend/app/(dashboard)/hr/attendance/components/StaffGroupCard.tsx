@@ -1,32 +1,61 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { DayOffTag } from "@/components/attendance/DayOff";
+import { joinDayNote, splitDayNote } from "@/lib/attendance-notes";
 import type { DayOff } from "@/hooks/useDaysOff";
-import type { Department, Staff } from "@/types/hr";
-import type { StaffMark } from "../hooks/useHrAttendanceData";
-import StaffAbsentNoteDialog from "./StaffAbsentNoteDialog";
+import type { Staff } from "@/types/hr";
+import type { StaffGroup, StaffMark } from "../hooks/useHrAttendanceData";
 import StaffViewNoteDialog from "./StaffViewNoteDialog";
 import StaffAddNoteDialog from "./StaffAddNoteDialog";
 import HrBulkActionBar from "./HrBulkActionBar";
-import { confirmDialog } from "@/app/(dashboard)/attendance/student/components/ConfirmDialog";
 
-interface DeptCardProps {
-  department: Department;
-  staffByDept: Record<number, Staff[]>;
-  marksByDept: Record<number, Record<number, StaffMark>>;
-  loading: boolean;
+/** What the page does with the people chosen on a card. Everything is saved at once. */
+export interface StaffActions {
+  absent: (people: Staff[]) => void;
+  signIn: (people: Staff[]) => void;
+  signOut: (people: Staff[]) => void;
+  /** Everybody here who is not marked yet. */
+  allHere: (people: Staff[]) => void;
+  /** Takes the marks back, after asking. */
+  clear: (people: Staff[], groupName?: string) => void;
+  editReason: (member: Staff) => void;
+  change: (member: Staff, patch: Partial<StaffMark>) => void;
+  saved: () => void;
+}
+
+interface Props {
+  group: StaffGroup;
+  /** undefined until loaded */
+  staff?: Staff[];
+  marks: Record<number, StaffMark>;
   open: boolean;
   onToggle: () => void;
-  loadDepartment: (deptId: number) => void;
-  updateMark: (deptId: number, staffId: number, patch: Partial<StaffMark>) => void;
-  saveRows: (deptId: number, staffIds: number[]) => Promise<void>;
+  load: (group: StaffGroup) => void;
+  actions: StaffActions;
   saving: boolean;
-  search: string;
-  statusFilter: string;
-  isToday?: boolean;
+  /** The staff the search and status filter leave. */
+  visible: (member: Staff) => boolean;
+  /** Why this person's day needs a reason, if it does. */
+  reasonFor: (member: Staff) => "absent" | "late" | null;
+  /** The leave type of an approved full-day leave. */
+  leaveOf: (member: Staff) => string | undefined;
+  isToday: boolean;
   /** The holiday or weekly off a staff member has on the selected date. */
-  dayOffOf?: (member: Staff) => DayOff | null;
+  dayOffOf: (member: Staff) => DayOff | null;
+}
+
+const nameOf = (member: Staff) => member.full_name || member.first_name || member.staff_no;
+
+const MARK_TAGS: Partial<Record<string, { label: string; className: string }>> = {
+  L: { label: "On leave", className: "bg-[#EFF6FF] text-[#2563EB]" },
+  F: { label: "Half day", className: "bg-[#FDF1DC] text-[#B4721B]" },
+  H: { label: "Holiday", className: "bg-[#F1F1F5] text-[#6B6B7B]" },
+};
+
+function CountPill({ count, label, className }: { count: number; label: string; className: string }) {
+  if (!count) return null;
+  return <span className={`whitespace-nowrap flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${className}`}>{count} {label}</span>;
 }
 
 function ringColor(pct: number) {
@@ -52,73 +81,35 @@ function AttendanceRing({ pct, size = 38, strokeWidth = 3.5 }: { pct: number; si
   );
 }
 
-export default function DeptCard({
-  department,
-  staffByDept,
-  marksByDept,
-  loading,
-  open,
-  onToggle,
-  loadDepartment,
-  updateMark,
-  saveRows,
-  saving,
-  search,
-  statusFilter,
-  isToday = true,
-  dayOffOf,
-}: DeptCardProps) {
+export default function StaffGroupCard({
+  group, staff, marks, open, onToggle, load, actions, saving, visible, reasonFor, leaveOf, isToday, dayOffOf,
+}: Props) {
   useEffect(() => {
-    if (open) {
-      loadDepartment(department.id);
-    }
-  }, [open, department.id, loadDepartment]);
+    if (open && !staff) load(group);
+  }, [open, staff, load, group]);
 
-  const [selectedStaff, setSelectedStaff] = useState<Set<number>>(new Set());
-  const [editingNote, setEditingNote] = useState<{
-    staffId: number;
-    staffName: string;
-    currentReason: string;
-  } | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [addingNote, setAddingNote] = useState<Staff | null>(null);
+  const [viewingNote, setViewingNote] = useState<Staff | null>(null);
 
-  const [addingNote, setAddingNote] = useState<{
-    staffId: number;
-    staffName: string;
-    note: string;
-  } | null>(null);
+  const members = staff ?? [];
+  const shown = members.filter(visible);
+  const chosen = shown.filter((member) => selected.has(member.id));
+  const isIn = (member: Staff) => {
+    const mark = marks[member.id];
+    return !!mark?.sign_in_time && !mark.sign_out_time && mark.attendance_type !== "A";
+  };
+  const signedIn = members.filter(isIn);
+  const pct = group.present_pct;
 
-  const [viewingNote, setViewingNote] = useState<{
-    staffId: number;
-    staffName: string;
-    note: string;
-  } | null>(null);
-
-  const staff = staffByDept[department.id] || [];
-  const marks = marksByDept[department.id] || {};
-
-  const filteredStaff = staff.filter(s => {
-    const q = search.trim().toLowerCase();
-    if (q && !(s.full_name || "").toLowerCase().includes(q) && !(s.staff_no || "").toLowerCase().includes(q)) return false;
-    const status = marks[s.id]?.attendance_type || "P";
-    if (statusFilter !== "all" && status !== statusFilter) return false;
-    return true;
-  });
-
-  const present = staff.filter(s => {
-    const mk = marks[s.id];
-    if (!mk) return false; // Not marked yet
-    if (mk.attendance_type === "A") return false;
-    if (mk.attendance_type === "P" || mk.sign_in_time) return true;
-    return false;
-  }).length;
-  const absent = staff.filter(s => marks[s.id]?.attendance_type === "A").length;
-  const signedInCount = staff.filter(s => {
-    const mk = marks[s.id] || {};
-    return mk.sign_in_time && !mk.sign_out_time && mk.attendance_type !== "A";
-  }).length;
-
-  const totalStaffCount = department.staff_count ?? staff.length;
-  const pct = totalStaffCount > 0 ? Math.round((present / totalStaffCount) * 100) : 0;
+  /** The reason and the other notes of somebody's day. On leave, the leave type is the reason. */
+  const noteOf = (member: Staff) => {
+    const mark = marks[member.id];
+    return splitDayNote(mark?.note, reasonFor(member) !== null || mark?.attendance_type === "L");
+  };
+  const saveNotes = (member: Staff, notes: { text: string }[]) =>
+    actions.change(member, { note: joinDayNote(noteOf(member).reason, notes) });
+  const viewed = viewingNote ? noteOf(viewingNote).notes : [];
 
   return (
     <div className={`bg-white rounded-xl border overflow-hidden transition-all mb-3 ${open ? 'border-[#E0DBFD] shadow-sm border-l-4 border-l-[#4729F4]' : 'border-[#E6E6EC]'}`}>
@@ -127,101 +118,50 @@ export default function DeptCard({
           <path d="m9 18 6-6-6-6" />
         </svg>
         <div className="flex flex-col shrink-0">
-          <span className="text-[14px] font-bold text-[#3A3A4A]">{department.name || "Unnamed"}</span>
+          <span className="text-[14px] font-bold text-[#3A3A4A]">{group.name}</span>
         </div>
 
         <div className="flex flex-wrap gap-1.5 ml-4 items-center">
           <span className="whitespace-nowrap flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FAFAFD] text-[#3A3A4A] border border-[#E6E6EC]">
-            {totalStaffCount} staff
+            {group.total} staff
           </span>
-          {totalStaffCount > 0 && (
-            <span className="whitespace-nowrap flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E4F6ED] text-[#0A8C5A]">
-              {present} present
-            </span>
-          )}
-          {absent > 0 && (
-            <span className="whitespace-nowrap flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE8EE] text-[#C2264E]">
-              {absent} absent
-            </span>
-          )}
-          {department.dept_type && (
-            <span className="whitespace-nowrap flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F1F1F5] text-[#6B6B7B]">
-              {department.dept_type}
-            </span>
-          )}
+          <CountPill count={group.present} label="present" className="bg-[#E4F6ED] text-[#0A8C5A]" />
+          <CountPill count={group.absent} label="absent" className="bg-[#FCE8EE] text-[#C2264E]" />
+          <CountPill count={group.leave} label="on leave" className="bg-[#EFF6FF] text-[#2563EB]" />
+          <CountPill count={group.half_day} label="half day" className="bg-[#FDF1DC] text-[#B4721B]" />
+          <CountPill count={group.unmarked} label="not marked" className="bg-[#F1F1F5] text-[#6B6B7B]" />
         </div>
 
         <div className="flex-1" />
 
         {/* Right group */}
         <div className="flex items-center gap-2.5 flex-shrink-0">
-          {staff.length === 0 ? (
-            <span className="text-[11px] italic text-[#9CA0AE]">No staff assigned</span>
-          ) : (
-            <>
-              <AttendanceRing pct={pct} />
-              <div className="flex flex-col">
-                <span className={`text-[11px] font-bold`} style={{ color: ringColor(pct) }}>{pct}%</span>
-                <span className="text-[10px] text-[#9CA0AE]">today</span>
-              </div>
-            </>
-          )}
+          <AttendanceRing pct={pct} />
+          <div className="flex flex-col">
+            <span className="text-[11px] font-bold" style={{ color: ringColor(pct) }}>{pct}%</span>
+            <span className="text-[10px] text-[#9CA0AE]">{isToday ? "today" : "that day"}</span>
+          </div>
         </div>
       </div>
 
       {open && (
         <div className="border-t border-[#F0F0F6]">
-          {loading ? (
+          {!staff ? (
             <div className="p-4 flex flex-col gap-2">
               <div className="h-10 bg-[#F0F0F5] animate-pulse rounded-lg" />
               <div className="h-10 bg-[#F0F0F5] animate-pulse rounded-lg opacity-80" />
             </div>
-          ) : filteredStaff.length === 0 ? (
+          ) : shown.length === 0 ? (
             <div className="py-6 text-center text-sm text-[#9B9BAD]">No staff found.</div>
           ) : (
             <>
-              {selectedStaff.size > 0 && (
+              {chosen.length > 0 && (
                 <HrBulkActionBar
-                  count={selectedStaff.size}
-                  onClear={() => setSelectedStaff(new Set())}
-                  onMarkAll={(status) => {
-                    const now = new Date().toTimeString().slice(0, 5);
-                    const isAbsent = status === "A";
-                    filteredStaff.forEach(s => {
-                      if (selectedStaff.has(s.id)) {
-                        const mk = marks[s.id] || {};
-                        if (isAbsent) {
-                          updateMark(department.id, s.id, { attendance_type: "A" });
-                        } else {
-                          updateMark(department.id, s.id, { attendance_type: "P" });
-                        }
-                      }
-                    });
-                  }}
-                  onSignInAll={() => {
-                    const now = new Date().toTimeString().slice(0, 5);
-                    filteredStaff.forEach(s => {
-                      if (selectedStaff.has(s.id)) {
-                        const mk = marks[s.id] || {};
-                        updateMark(department.id, s.id, {
-                          attendance_type: "P",
-                          sign_in_time: mk.sign_in_time || now,
-                          arrival_time: mk.arrival_time || now
-                        });
-                      }
-                    });
-                  }}
-                  onSignOutAll={() => {
-                    const now = new Date().toTimeString().slice(0, 5);
-                    filteredStaff.forEach(s => {
-                      if (selectedStaff.has(s.id)) {
-                        const mk = marks[s.id] || {};
-                        if (mk.sign_in_time && !mk.sign_out_time) {
-                          updateMark(department.id, s.id, { sign_out_time: now });
-                        }
-                      }
-                    });
-                  }}
+                  count={chosen.length}
+                  onClear={() => setSelected(new Set())}
+                  onAbsentAll={() => actions.absent(chosen)}
+                  onSignInAll={() => actions.signIn(chosen)}
+                  onSignOutAll={() => actions.signOut(chosen)}
                 />
               )}
               <div className="overflow-x-auto max-h-[380px] overflow-y-auto">
@@ -231,12 +171,9 @@ export default function DeptCard({
                     <th className="px-3 py-2.5 text-left w-9">
                       <input
                         type="checkbox"
-                        onChange={(e) => {
-                          const newSet = new Set<number>();
-                          if (e.target.checked) filteredStaff.forEach(s => newSet.add(s.id));
-                          setSelectedStaff(newSet);
-                        }}
-                        checked={filteredStaff.length > 0 && filteredStaff.every(s => selectedStaff.has(s.id))}
+                        aria-label={`Select everyone in ${group.name}`}
+                        onChange={(e) => setSelected(new Set(e.target.checked ? shown.map((s) => s.id) : []))}
+                        checked={chosen.length === shown.length}
                         className="w-3.5 h-3.5 accent-[#4729F4]"
                       />
                     </th>
@@ -270,13 +207,17 @@ export default function DeptCard({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredStaff.map(s => {
-                    const mk = marks[s.id] || {};
+                  {shown.map((s) => {
+                    const mk = marks[s.id] ?? {};
                     const isAbsent = mk.attendance_type === "A";
-                    const hasActiveSignIn = !!mk.sign_in_time && !mk.sign_out_time && !isAbsent;
+                    const hasActiveSignIn = isIn(s);
                     const signedIn = !!mk.sign_in_time;
                     const statusDotClass = hasActiveSignIn ? 'bg-[#0A8C5A]' : 'bg-[#9CA0AE]';
-                    const isSelected = selectedStaff.has(s.id);
+                    const isSelected = selected.has(s.id);
+                    const kind = reasonFor(s);
+                    const { reason, notes } = noteOf(s);
+                    const leave = leaveOf(s);
+                    const tag = MARK_TAGS[mk.attendance_type ?? (leave ? "L" : "")];
 
                     return (
                       <tr key={s.id} className={`group border-b border-[#F4F4F8] transition-colors hover:bg-[#FAFAFD] ${isSelected ? 'bg-[#F4F2FF] border-l-[3px] border-l-[#4729F4]' : 'border-l-[3px] border-l-transparent'}`}>
@@ -285,12 +226,13 @@ export default function DeptCard({
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            onChange={e => {
-                              const newSet = new Set(selectedStaff);
-                              if (e.target.checked) newSet.add(s.id);
-                              else newSet.delete(s.id);
-                              setSelectedStaff(newSet);
-                            }}
+                            aria-label={`Select ${nameOf(s)}`}
+                            onChange={(e) => setSelected((before) => {
+                              const next = new Set(before);
+                              if (e.target.checked) next.add(s.id);
+                              else next.delete(s.id);
+                              return next;
+                            })}
                             className="w-3.5 h-3.5 accent-[#4729F4]"
                           />
                         </td>
@@ -306,14 +248,32 @@ export default function DeptCard({
                             </div>
                             <div className="min-w-0 flex flex-col">
                               <span className="text-[12px] font-semibold text-[#0B0B14] truncate max-w-[140px]">
-                                {s.full_name || s.first_name}
+                                {nameOf(s)}
                               </span>
-                              {dayOffOf?.(s) && <span className="mt-0.5 flex"><DayOffTag off={dayOffOf(s)} /></span>}
-                              {mk.note && (
-                                <div className="text-[10px] flex items-center gap-1 flex-wrap mt-0.5">
-                                  <span className="text-[9px] font-bold text-[#B4721B] bg-[#FDF1DC] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 truncate max-w-[100px]">
-                                    {mk.note}
-                                  </span>
+                              {dayOffOf(s) && <span className="mt-0.5 flex"><DayOffTag off={dayOffOf(s)} /></span>}
+                              {(tag || reason || kind) && (
+                                <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                                  {tag && (
+                                    <span className={`text-[9px] font-bold px-1.5 py-px rounded whitespace-nowrap ${tag.className}`}>
+                                      {tag.label}{tag === MARK_TAGS.L && leave ? ` · ${leave}` : ""}
+                                    </span>
+                                  )}
+                                  {kind === "late" && <span className="text-[9px] font-bold text-[#7A4A0F] bg-[#FDE9C8] px-1.5 py-px rounded whitespace-nowrap">Late</span>}
+                                  {kind && (
+                                    <button
+                                      type="button"
+                                      onClick={() => actions.editReason(s)}
+                                      title={reason ? `${reason} (click to change)` : undefined}
+                                      className={`text-[9px] font-bold px-1.5 py-px rounded truncate max-w-[130px] cursor-pointer ${reason
+                                        ? "text-[#B4721B] bg-[#FDF1DC] border-none hover:bg-[#FBE5BF]"
+                                        : "text-[#C2264E] bg-white border border-dashed border-[#C2264E]/50 hover:bg-[#FCE8EE]"}`}
+                                    >
+                                      {reason ?? "Add reason"}
+                                    </button>
+                                  )}
+                                  {!kind && reason && reason !== leave && (
+                                    <span title={reason} className="text-[9px] font-bold text-[#B4721B] bg-[#FDF1DC] px-1.5 py-px rounded truncate max-w-[130px]">{reason}</span>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -328,29 +288,10 @@ export default function DeptCard({
                         {/* Absent toggle */}
                         <td className="px-3 py-2.5 whitespace-nowrap w-[80px] text-center">
                           <button
-                            onClick={async () => {
-                              if (isAbsent) {
-                                const { ok } = await confirmDialog({
-                                  title: 'Remove absent mark?',
-                                  message: `${s.full_name || s.first_name} will be moved back to the unmarked list. You can sign them in afterwards.`,
-                                  tone: 'warn',
-                                  confirmLabel: 'Yes, remove',
-                                  cancelLabel: 'Keep absent',
-                                });
-                                if (!ok) return;
-                                updateMark(department.id, s.id, { attendance_type: "P", note: "" });
-                              } else {
-                                const { ok } = await confirmDialog({
-                                  title: 'Mark staff absent?',
-                                  message: `Confirm marking ${s.full_name || s.first_name} as absent for today. You'll be asked to add a reason next.`,
-                                  tone: 'danger',
-                                  confirmLabel: 'Mark absent',
-                                });
-                                if (!ok) return;
-                                updateMark(department.id, s.id, { attendance_type: "A" });
-                                setEditingNote({ staffId: s.id, staffName: s.full_name || s.first_name || "", currentReason: mk.note || "" });
-                              }
-                            }}
+                            onClick={() => (isAbsent ? actions.clear([s]) : actions.absent([s]))}
+                            role="switch"
+                            aria-checked={isAbsent}
+                            aria-label={`${nameOf(s)} absent`}
                             disabled={hasActiveSignIn}
                             className="relative w-8 h-[18px] rounded-full border-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed enabled:cursor-pointer"
                             style={{ backgroundColor: isAbsent ? '#C2264E' : '#E6E6EC' }}
@@ -380,10 +321,7 @@ export default function DeptCard({
                             <span className="text-[#9CA0AE] text-[12px]">—</span>
                           ) : (
                             <button
-                              onClick={() => {
-                                const now = new Date().toTimeString().slice(0, 5);
-                                updateMark(department.id, s.id, { sign_in_time: now, arrival_time: mk.arrival_time || now, attendance_type: "P" });
-                              }}
+                              onClick={() => actions.signIn([s])}
                               disabled={isAbsent}
                               className="bg-[#4729F4] text-white h-[28px] px-3 rounded-lg text-[11px] font-bold border-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed enabled:cursor-pointer enabled:hover:bg-[#3a21d4]"
                             >
@@ -400,7 +338,7 @@ export default function DeptCard({
                             </span>
                           ) : signedIn && isToday ? (
                             <button
-                              onClick={() => updateMark(department.id, s.id, { sign_out_time: new Date().toTimeString().slice(0, 5) })}
+                              onClick={() => actions.signOut([s])}
                               className="bg-[#F4F4F8] text-[#3A3A4A] h-[28px] px-3 rounded-lg text-[11px] font-bold border border-[#E6E6EC] cursor-pointer hover:bg-[#E6E6EC] transition-colors"
                             >
                               Sign out
@@ -413,7 +351,10 @@ export default function DeptCard({
                         {/* Lunch toggle */}
                         <td className="px-3 py-2.5 whitespace-nowrap w-[70px] text-center">
                           <button
-                            onClick={() => updateMark(department.id, s.id, { lunch: !mk.lunch })}
+                            onClick={() => actions.change(s, { lunch: !mk.lunch })}
+                            role="switch"
+                            aria-checked={!!mk.lunch}
+                            aria-label={`${nameOf(s)} lunch`}
                             disabled={!signedIn}
                             className="relative w-8 h-[18px] rounded-full border-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed enabled:cursor-pointer inline-block align-middle"
                             style={{ backgroundColor: mk.lunch ? '#4729F4' : '#E6E6EC' }}
@@ -424,9 +365,9 @@ export default function DeptCard({
 
                         {/* Notes count */}
                         <td className="px-3 py-2.5 whitespace-nowrap w-[60px] text-center">
-                          {mk.note ? (
+                          {notes.length > 0 ? (
                             <span className="inline-flex items-center justify-center bg-[#4729F4] text-white text-[9px] font-bold w-5 h-5 rounded-full">
-                              {mk.note.split('|||').length}
+                              {notes.length}
                             </span>
                           ) : (
                             <span className="text-[#9CA0AE] text-[12px]">—</span>
@@ -436,9 +377,9 @@ export default function DeptCard({
                         {/* Actions */}
                         <td className="px-3 py-2.5 whitespace-nowrap w-[100px]">
                           <div className="flex items-center gap-1">
-                            {mk.note && (
+                            {notes.length > 0 && (
                               <button
-                                onClick={() => setViewingNote({ staffId: s.id, staffName: s.full_name || s.first_name || "", note: mk.note || "" })}
+                                onClick={() => setViewingNote(s)}
                                 title="View note"
                                 className="w-6 h-6 rounded-md border-none cursor-pointer bg-[#E6E6EC] text-[#6B6B7B] flex items-center justify-center hover:bg-[#E4F6ED] hover:text-[#0A8C5A] transition-colors"
                               >
@@ -449,19 +390,20 @@ export default function DeptCard({
                               </button>
                             )}
                             <button
-                              onClick={() => setAddingNote({ staffId: s.id, staffName: s.full_name || s.first_name || "", note: "" })}
-                              title="Add note"
-                              className="w-6 h-6 rounded-md border-none cursor-pointer bg-[#E6E6EC] text-[#6B6B7B] flex items-center justify-center hover:bg-[#EEEBFF] hover:text-[#4729F4] transition-colors"
+                              onClick={() => setAddingNote(s)}
+                              disabled={!mk.attendance_type}
+                              title={mk.attendance_type ? "Add note" : "Mark attendance first, then add a note"}
+                              className="w-6 h-6 rounded-md border-none cursor-pointer bg-[#E6E6EC] text-[#6B6B7B] flex items-center justify-center hover:bg-[#EEEBFF] hover:text-[#4729F4] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                                 <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
                                 <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
                               </svg>
                             </button>
-                            {mk.note && (
+                            {notes.length > 0 && (
                               <button
-                                onClick={() => updateMark(department.id, s.id, { note: "" })}
-                                title="Delete note"
+                                onClick={() => saveNotes(s, notes.slice(0, -1))}
+                                title="Delete the last note"
                                 className="w-6 h-6 rounded-md border-none cursor-pointer bg-[#E6E6EC] text-[#6B6B7B] flex items-center justify-center hover:bg-[#FCE8EE] hover:text-[#C2264E] transition-colors"
                               >
                                 <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -487,71 +429,47 @@ export default function DeptCard({
             <div className="flex gap-2.5 flex-wrap items-center">
               <div className="flex items-center gap-1 text-[11px] font-medium text-[#3A3A4A]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#0A8C5A] flex-shrink-0" />
-                {present} present
+                {group.present} present
               </div>
               <div className="flex items-center gap-1 text-[11px] font-medium text-[#3A3A4A]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#C2264E] flex-shrink-0" />
-                {absent} absent
+                {group.absent} absent
               </div>
             </div>
 
             <div className="flex items-center gap-2 flex-shrink-0">
               <button
-                onClick={() => {
-                  const now = new Date().toTimeString().slice(0, 5);
-                  staff.forEach(s => {
-                    const mk = marks[s.id] || {};
-                    if (mk.attendance_type !== "A") {
-                      if (isToday) {
-                        updateMark(department.id, s.id, {
-                          attendance_type: "P",
-                          sign_in_time: mk.sign_in_time || now,
-                          arrival_time: mk.arrival_time || now
-                        });
-                      } else {
-                        updateMark(department.id, s.id, { attendance_type: "P" });
-                      }
-                    }
-                  });
-                }}
+                onClick={() => actions.allHere(shown)}
+                title="Marks everyone present who is not marked yet"
                 className="bg-[#E4F6ED] text-[#0A8C5A] h-8 px-3 text-[11px] font-semibold rounded-lg border border-[#0A8C5A]/20 cursor-pointer hover:bg-[#c8edd8] transition-colors"
               >
                 ✓ All Marked
               </button>
 
-              {signedInCount > 0 && isToday && (
+              {signedIn.length > 0 && isToday && (
                 <button
-                  onClick={() => {
-                    staff.forEach(s => {
-                      const mk = marks[s.id] || {};
-                      if (mk.sign_in_time && !mk.sign_out_time && mk.attendance_type !== "A") {
-                        updateMark(department.id, s.id, { sign_out_time: new Date().toTimeString().slice(0, 5) });
-                      }
-                    });
-                  }}
+                  onClick={() => actions.signOut(signedIn)}
                   className="bg-[#F4F4F8] text-[#3A3A4A] h-8 px-3 text-[11px] font-semibold rounded-lg border border-[#E6E6EC] cursor-pointer hover:bg-[#E6E6EC] transition-colors"
                 >
-                  Sign Out All ({signedInCount})
+                  Sign Out All ({signedIn.length})
                 </button>
               )}
 
               <span className="flex items-center gap-1 text-[11px] text-[#9CA0AE]">
                 <span className="w-1.5 h-1.5 bg-[#0A8C5A] rounded-full animate-pulse inline-block" />
-                Auto-saving
+                {saving ? "Saving…" : "All changes saved"}
               </span>
 
               <button
-                onClick={() => loadDepartment(department.id)}
+                onClick={() => actions.clear(members, group.name)}
+                title="Takes back every mark of this group on this day"
                 className="bg-white border border-[#E6E6EC] h-8 px-3 text-[11px] font-semibold text-[#3A3A4A] rounded-lg cursor-pointer hover:bg-[#F4F4F8] transition-colors"
               >
                 Reset
               </button>
 
               <button
-                onClick={() => {
-                  const idsToSave = Array.from(selectedStaff).length > 0 ? Array.from(selectedStaff) : staff.map(s => s.id);
-                  saveRows(department.id, idsToSave);
-                }}
+                onClick={actions.saved}
                 disabled={saving}
                 className="bg-[#4729F4] text-white h-8 px-4 text-[11px] font-semibold rounded-lg border-none cursor-pointer hover:bg-[#3a21d4] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -562,27 +480,11 @@ export default function DeptCard({
         </div>
       )}
 
-      {editingNote && (
-        <StaffAbsentNoteDialog
-          staff={{ full_name: editingNote.staffName, first_name: editingNote.staffName } as Staff}
-          initialReason={editingNote.currentReason}
-          onConfirm={(reason: string) => {
-            updateMark(department.id, editingNote.staffId, { note: reason });
-            setEditingNote(null);
-          }}
-          onSkip={() => setEditingNote(null)}
-        />
-      )}
-
       {addingNote && (
         <StaffAddNoteDialog
-          staff={{ full_name: addingNote.staffName, first_name: addingNote.staffName } as Staff}
-          initialNote={addingNote.note}
-          onSave={(note: string) => {
-            const mk = marksByDept[department.id]?.[addingNote.staffId] || {};
-            const existingNote = mk.note || "";
-            const finalNote = existingNote ? `${existingNote}|||${note}` : note;
-            updateMark(department.id, addingNote.staffId, { note: finalNote });
+          staff={addingNote}
+          onSave={(text) => {
+            saveNotes(addingNote, [...noteOf(addingNote).notes, { text }]);
             setAddingNote(null);
           }}
           onClose={() => setAddingNote(null)}
@@ -591,25 +493,12 @@ export default function DeptCard({
 
       {viewingNote && (
         <StaffViewNoteDialog
-          staff={{ full_name: viewingNote.staffName, first_name: viewingNote.staffName } as Staff}
-          note={viewingNote.note}
-          onEditNote={(index: number, newText: string) => {
-            const arr = viewingNote.note.split('|||');
-            arr[index] = newText;
-            const newNote = arr.join('|||');
-            updateMark(department.id, viewingNote.staffId, { note: newNote });
-            setViewingNote({ ...viewingNote, note: newNote });
-          }}
-          onDeleteNote={(index: number) => {
-            const arr = viewingNote.note.split('|||');
-            arr.splice(index, 1);
-            const newNote = arr.join('|||');
-            updateMark(department.id, viewingNote.staffId, { note: newNote });
-            if (newNote) {
-              setViewingNote({ ...viewingNote, note: newNote });
-            } else {
-              setViewingNote(null);
-            }
+          staff={viewingNote}
+          notes={viewed.map((note) => note.text)}
+          onEditNote={(index, text) => saveNotes(viewingNote, viewed.map((note, i) => (i === index ? { text } : note)))}
+          onDeleteNote={(index) => {
+            saveNotes(viewingNote, viewed.filter((_, i) => i !== index));
+            if (viewed.length === 1) setViewingNote(null);
           }}
           onClose={() => setViewingNote(null)}
         />

@@ -455,3 +455,43 @@ def test_librarians_notifications_are_scoped_to_the_school(school, other_school,
     assert client_for(User.objects.create_user(username="x_lib", password="x", school=other_school, is_school_admin=True)).post(
         f"{ISSUES}remind/", {"issue_ids": [loan.pk]}, format="json"
     ).status_code == 404
+
+
+# ---- the day before a book goes back ------------------------------------------------------------------------------
+
+
+def test_parents_are_told_the_day_before_which_book_goes_back(school, category, monkeypatch):
+    guardian = make_guardian(school)
+    book = make_book(school, category, title="Atlas", copies=3)
+    tomorrow = overdue_loan(school, book, pupil_member(school, guardian), days=-1)
+    overdue_loan(school, book, pupil_member(school, guardian, card="PU-2"), days=-2)  # not yet
+    overdue_loan(school, book, teacher_member(school), days=-1)  # teachers come when they like
+    queued = []
+    monkeypatch.setattr(notifications, "enqueue_event", lambda *event: queued.append(event))
+    assert tasks.remind_returns() == {"queued": 1}
+    (event,) = queued
+    assert event == (school.pk, "return_tomorrow", {"issue_id": tomorrow.pk, "date": tomorrow.due_date.isoformat()})
+    assert notifications.deliver_event(*event)["status"] == "created"
+    assert notifications.deliver_event(*event)["status"] == "duplicate"
+    note = CommunicationNotification.objects.get(recipient=guardian.user)
+    assert "Please send Atlas to school" in note.body and note.link_url == "/parent/library"
+    BookIssue.objects.filter(pk=tomorrow.pk).update(status="returned")
+    assert notifications.deliver_event(*event) == {"status": "stale"}
+
+
+def test_the_desk_log_names_the_borrower_their_class_and_the_return_date(school, category):
+    from apps.core.models import Class, Section
+    from apps.library.serializers import DeskLogSerializer
+    from apps.library.services.activity import log_event
+
+    member = pupil_member(school)
+    grade = Class.objects.create(school=school, name="Grade 5")
+    type(member.student).objects.filter(pk=member.student_id).update(
+        current_class=grade, current_section=Section.objects.create(school_class=grade, name="A"))
+    loan = overdue_loan(school, make_book(school, category, title="Atlas", copies=1), member, days=-4)
+    log_event(school, None, "issue", "Issued Atlas", book=loan.book, copy=loan.copy, member=member, issue=loan)
+    log_event(school, None, "settings", "Changed the settings")
+    events = LibraryActivityLog.objects.exclude(event_type="accession")
+    rows = DeskLogSerializer(events.select_related(*DeskLogSerializer.related).order_by("id"), many=True).data
+    assert [rows[0][k] for k in ("book_title", "class_section", "due_date")] == ["Atlas", "Grade 5 A", loan.due_date.isoformat()]
+    assert rows[0]["member_name"] and (rows[1]["member_name"], rows[1]["book_title"], rows[1]["due_date"]) == ("", "", None)

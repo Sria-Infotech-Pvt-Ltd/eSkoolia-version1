@@ -13,6 +13,7 @@ import {
   hasFine,
   nextSlotText,
   REGISTRATION_TEXT,
+  returnText,
   suspensionText,
 } from "./parentLibraryHelpers";
 
@@ -129,6 +130,7 @@ export default function ParentLibraryCurrentPage() {
                           <div style={{ fontSize: 14, fontWeight: 700, color: "var(--ink-1)" }}>{loan.book_title}</div>
                           {loan.author ? <div style={{ fontSize: 12.5, color: "var(--ink-3)" }}>{loan.author}</div> : null}
                           <div style={{ fontSize: 11, color: "var(--ink-3)", fontFamily: "var(--font-mono)", marginTop: 2 }}>{loan.copy_code}</div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-1)", marginTop: 6 }}>{returnText(loan)}</div>
                         </div>
                         <Pill tone={late ? "warn" : loan.state === "due_today" ? "warn" : "ok"}>{dueText(loan)}</Pill>
                       </div>

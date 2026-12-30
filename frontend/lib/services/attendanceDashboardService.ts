@@ -1,6 +1,7 @@
 'use client';
 
 import { API_BASE_URL } from '@/lib/api';
+import { apiRequestWithRefresh } from '@/lib/api-auth';
 import { getAccessToken } from '@/lib/auth';
 
 /**
@@ -10,10 +11,11 @@ export interface AttendanceDashboardData {
   attendance_percentage: number;
   present: number;
   absent: number;
-  leave: number;
+  half_day: number;
   late: number;
-  marked_teachers: number;
-  total_teachers: number;
+  /** Sections with school that day, and how many of them are marked. */
+  marked_sections: number;
+  total_sections: number;
   last_updated: string;
   trend: number[];
   pending_classes?: Array<{
@@ -73,10 +75,10 @@ class AttendanceDashboardService {
         typeof data.attendance_percentage !== 'number' ||
         typeof data.present !== 'number' ||
         typeof data.absent !== 'number' ||
-        typeof data.leave !== 'number' ||
+        typeof data.half_day !== 'number' ||
         typeof data.late !== 'number' ||
-        typeof data.marked_teachers !== 'number' ||
-        typeof data.total_teachers !== 'number' ||
+        typeof data.marked_sections !== 'number' ||
+        typeof data.total_sections !== 'number' ||
         typeof data.last_updated !== 'string' ||
         !Array.isArray(data.trend)
       ) {
@@ -91,6 +93,12 @@ class AttendanceDashboardService {
       const message = error instanceof Error ? error.message : 'Failed to fetch attendance data';
       throw new Error(message);
     }
+  }
+
+  /** Bell for the class teachers whose section is not marked today. */
+  remindTeachers() {
+    return apiRequestWithRefresh<{ reminded: number; already_told: number; without_class_teacher: string[] }>(
+      '/api/v1/attendance/dashboard/remind/', { method: 'POST' });
   }
 
   /**

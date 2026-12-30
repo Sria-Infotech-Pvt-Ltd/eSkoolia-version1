@@ -314,3 +314,23 @@ def test_the_endpoints_are_read_only(family):
     for url in URLS:
         assert family.api.post(url, {"child_id": family.kid.pk}, format="json").status_code == 405
         assert family.api.delete(f"{url}?child_id={family.kid.pk}").status_code == 405
+
+
+def test_each_book_says_when_to_send_it_back(school, category, family):
+    """In the library period of the return date; a late book goes with the class's next period."""
+    period = ClassPeriod.objects.create(school=school, period="Period 3", start_time=time(10, 0), end_time=time(10, 40))
+    due = today() + timedelta(days=1 if (today() + timedelta(days=1)).weekday() != 6 else 2)
+    PeriodSlot.objects.create(school=school, school_class=family.grade, section=family.section, day=due.strftime("%a"), period=period)
+    member = registered(school, family.kid)
+    copies = list(make_book(school, category, title="Atlas", copies=2).copies.all())
+    lend(loan(school, copies[0].book, member, due_in=(due - today()).days, copy=copies[0]))
+    lend(loan(school, copies[0].book, member, due_in=-3, copy=copies[1]))
+    late, soon = current(family).json()["loans"]
+    assert (soon["due_date"], soon["return_on"]["date"], soon["return_on"]["period_name"]) == (due.isoformat(), due.isoformat(), "Period 3")
+    assert late["return_on"]["date"] == due.isoformat()
+
+
+def test_without_a_library_period_only_the_date_is_given(school, category, family):
+    member = registered(school, family.kid)
+    lend(loan(school, make_book(school, category, title="Atlas", copies=1), member, due_in=3))
+    assert current(family).json()["loans"][0]["return_on"] is None

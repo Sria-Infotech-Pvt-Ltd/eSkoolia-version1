@@ -1,6 +1,7 @@
 "use client";
 
 import { UpcomingEvents } from "@/components/calendar/UpcomingEvents";
+import { BooksToReturn } from "@/components/parent/library/BooksToReturn";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -255,6 +256,7 @@ export default function ParentHomePage() {
   const [detail, setDetail] = useState<ChildDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const { isEnabled } = useWidgetStore();
+  const libraryOpen = useVisiblePages().some((p) => p.path === "/parent/library");
 
   useEffect(() => {
     if (!selectedChild) return;
@@ -308,6 +310,7 @@ export default function ParentHomePage() {
         {showRight && (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {isEnabled("parent-calendar") && selectedChild && <UpcomingEvents href="/parent/calendar" childId={selectedChild.id} />}
+            {libraryOpen && selectedChild && <BooksToReturn childId={selectedChild.id} childName={selectedChild.name.split(" ")[0]} />}
             {isEnabled("parent-notices") && <ParentNoticesWidget />}
             {isEnabled("parent-fees")    && <ParentFeesWidget />}
           </div>

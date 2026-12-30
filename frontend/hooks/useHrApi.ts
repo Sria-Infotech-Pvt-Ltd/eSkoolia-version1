@@ -584,6 +584,8 @@ export interface SubstituteOption {
   department: string;
   same_department: boolean;
   on_leave: boolean;
+  /** First names of the colleagues this person already stands in for on those days. */
+  covering: string[];
   /** Periods the person on leave teaches on those days, and how many of them this colleague has free. */
   periods: number;
   free_periods: number;
@@ -591,6 +593,7 @@ export interface SubstituteOption {
 
 export function substituteNote(c: SubstituteOption) {
   if (c.on_leave) return "on leave";
+  if (c.covering.length) return `already covers for ${c.covering.join(", ")}`;
   if (!c.periods) return c.designation || c.department;
   return c.free_periods === c.periods ? "free in all these periods" : `free in ${c.free_periods} of ${c.periods} periods`;
 }
@@ -798,7 +801,9 @@ export interface StaffAttendanceRow {
 export interface StaffAttendanceMark {
   staff: number;
   attendance_date: string;
-  attendance_type: string;
+  /** Not needed when `clear` takes the mark back. */
+  attendance_type?: string;
+  clear?: boolean;
   note?: string;
   arrival_time?: string | null;
   sign_in_time?: string | null;
@@ -821,11 +826,24 @@ export async function saveStaffAttendanceBulk(rows: StaffAttendanceMark[]) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ rows }),
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json() as Promise<{ detail: string; count: number }>;
+  return res.json() as Promise<{ detail: string; count: number; rows: { staff: number; attendance_type: StaffAttCode; note: string }[] }>;
 }
 
 // ─── Staff Attendance: summaries & reports ──────────────────────────────────
+/** How many of one group are here, away or not marked yet. */
+export interface StaffGroupCounts {
+  key: string;
+  name: string;
+  total: number;
+  present: number;
+  absent: number;
+  leave: number;
+  half_day: number;
+  holiday: number;
+  unmarked: number;
+  present_pct: number;
+}
+
 export interface StaffDailySummary {
   total_staff: number;
   present: number;
@@ -835,6 +853,15 @@ export interface StaffDailySummary {
   holiday: number;
   marked: number;
   present_pct: number;
+  late_arrivals: number;
+  /** Shift start plus grace, "HH:MM", for everyone and for the roles with their own rules. "" without a rule. */
+  late_after: { usual: string; roles: Record<string, string> };
+  absent_with_reason: number;
+  low_attendance: number;
+  positions: StaffGroupCounts[];
+  departments: StaffGroupCounts[];
+  /** Approved full-day leave: the leave type by staff id. */
+  on_leave: Record<string, string>;
 }
 
 /** KPI counts for a single date (optionally scoped to a department). */
@@ -856,6 +883,7 @@ export interface StaffMonthlyRow {
   name: string;
   staff_no: string;
   department_name: string;
+  position: string;
   present: number;
   absent: number;
   leave: number;
@@ -871,10 +899,11 @@ export interface StaffMonthlyReport {
 
 /** Fetch the monthly report payload (records + per-staff rows + reason insights). */
 export async function fetchStaffMonthlyReport(params: {
-  month: number; year: number; department?: number | string; staff?: number | string;
+  month: number; year: number; department?: number | string; position?: string; staff?: number | string;
 }): Promise<StaffMonthlyReport> {
   const q = new URLSearchParams({ month: String(params.month), year: String(params.year) });
   if (params.department) q.set("department", String(params.department));
+  if (params.position) q.set("position", params.position);
   if (params.staff) q.set("staff", String(params.staff));
   return apiRequestWithRefresh<StaffMonthlyReport>(
     `/api/v1/hr/staff-attendance/monthly-report/?${q.toString()}`,

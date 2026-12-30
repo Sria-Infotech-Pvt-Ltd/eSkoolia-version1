@@ -26,6 +26,17 @@ def away_staff_ids(school_id, from_date, to_date):
     ).values_list("staff_id", flat=True))
 
 
+def covering(school_id, from_date, to_date, leave_out=None):
+    """{substitute's staff id: approved requests they already stand in for on these days}"""
+    found = {}
+    for leave in LeaveRequest.objects.filter(
+        school_id=school_id, status=LeaveRequest.STATUS_APPROVED, substitute_staff__isnull=False,
+        from_date__lte=to_date, to_date__gte=from_date,
+    ).exclude(staff_id=leave_out).select_related("staff"):
+        found.setdefault(leave.substitute_staff_id, []).append(leave)
+    return found
+
+
 def _periods(school, user_ids, weekdays):
     """{user_id: [(day, start, end)]} from this year's timetable."""
     from apps.academics.models import ClassRoutineSlot
@@ -52,13 +63,17 @@ def substitute_options(staff, from_date, to_date):
         school_id=staff.school_id, status=Staff.STATUS_ACTIVE, department_id=staff.department_id,
     )
     colleagues = list(colleagues.exclude(pk=staff.pk).select_related("designation", "department"))
-    periods = _periods(staff.school, [s.user_id for s in [staff, *colleagues] if s.user_id], weekdays)
+    covers = covering(staff.school_id, from_date, to_date, leave_out=staff.pk)
+    people = [staff, *colleagues, *(leave.staff for leaves in covers.values() for leave in leaves)]
+    periods = _periods(staff.school, {s.user_id for s in people if s.user_id}, weekdays)
     mine = periods.get(staff.user_id, []) if staff.user_id else []
     away = away_staff_ids(staff.school_id, from_date, to_date)
 
     rows = []
     for person in colleagues:
-        theirs = periods.get(person.user_id, []) if person.user_id else []
+        busy_with = covers.get(person.pk, [])
+        # Their own periods, and those of a colleague they already stand in for.
+        theirs = [p for user_id in {person.user_id, *(leave.staff.user_id for leave in busy_with)} - {None} for p in periods.get(user_id, [])]
         clashes = sum(1 for day, start, end in mine if any(d == day and s < end and e > start for d, s, e in theirs))
         rows.append({
             "staff_id": person.pk,
@@ -67,8 +82,9 @@ def substitute_options(staff, from_date, to_date):
             "department": person.department.name if person.department_id else "",
             "same_department": bool(staff.department_id) and person.department_id == staff.department_id,
             "on_leave": person.pk in away,
+            "covering": sorted({leave.staff.first_name for leave in busy_with}),
             "periods": len(mine),
             "free_periods": len(mine) - clashes,
         })
-    rows.sort(key=lambda r: (r["on_leave"], -r["free_periods"], not r["same_department"], r["name"]))
+    rows.sort(key=lambda r: (r["on_leave"], bool(r["covering"]), -r["free_periods"], not r["same_department"], r["name"]))
     return rows

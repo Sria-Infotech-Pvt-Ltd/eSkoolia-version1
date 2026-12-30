@@ -17,6 +17,7 @@ from apps.library.models import BookCopy, BookIssue, Hold, LibraryMember, Period
 from apps.library.models.periods import DAYS
 from apps.students.models import Student
 
+from .due_dates import LOOK_AHEAD_DAYS, class_days_off
 from .dues import days_overdue
 from .members import person_name, suspended_member_ids
 from .settings import get_settings
@@ -267,12 +268,15 @@ def person_name_of(staff) -> str:
 
 
 def next_slot(school, now=None):
-    """(slot, date) of the next active slot that has not started yet, looking a week ahead. (None, None) if there is none."""
+    """(slot, date) of the next active slot that has not started yet, on a day the school works. (None, None) if there is none."""
     now = now or local_now()
-    for offset in range(8):
+    if not PeriodSlot.objects.filter(school=school, is_active=True).exists():
+        return None, None
+    off = class_days_off(school.pk, None, now.date())
+    for offset in range(LOOK_AHEAD_DAYS + 1):
         day = now.date() + timedelta(days=offset)
         name = day_name(day)
-        if name is None:
+        if name is None or day in off:
             continue
         slots = base_slots(school).filter(is_active=True, day=name)
         if offset == 0:

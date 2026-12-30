@@ -97,15 +97,36 @@ class IssueRowSerializer(serializers.ModelSerializer):
         return obj.renew_count > 0
 
 
+def class_section(member):
+    """"Grade 5 A" for a student, "" for staff or when nobody is named."""
+    student = member.student if member else None
+    parts = (student.current_class, student.current_section) if student else ()
+    return " ".join(part.name for part in parts if part)
+
+
 class DeskLogSerializer(serializers.ModelSerializer):
-    """One line of the Today at the Desk log. Needs select_related("actor")."""
+    """One line of the desk log: which book, whose, and when it comes back. Needs select_related(*related)."""
+
+    related = ("actor", "book", "issue", "member__staff", "member__student__current_class", "member__student__current_section")
 
     actor_name = serializers.SerializerMethodField()
+    book_title = serializers.CharField(source="book.title", default="", read_only=True)
+    member_name = serializers.SerializerMethodField()
+    class_section = serializers.SerializerMethodField()
+    due_date = serializers.DateField(source="issue.due_date", default=None, read_only=True)
 
     class Meta:
         model = LibraryActivityLog
-        fields = ["id", "event_type", "summary", "created_at", "actor_name", "issue"]
+        fields = [
+            "id", "event_type", "summary", "created_at", "actor_name", "issue", "book_title", "member_name", "class_section", "due_date",
+        ]
         read_only_fields = fields
+
+    def get_member_name(self, obj):
+        return person_name(obj.member) if obj.member_id else ""
+
+    def get_class_section(self, obj):
+        return class_section(obj.member)
 
     def get_actor_name(self, obj):
         if not obj.actor_id:

@@ -15,6 +15,7 @@ from apps.core.exceptions import ResourceNotFound
 from apps.library.models import BookIssue, BookRequest, Hold, LibraryMember, PeriodSlot
 from apps.library.serializers.loans import loan_state
 
+from .due_dates import LOOK_AHEAD_DAYS, class_days_off
 from .dues import days_overdue, loan_fine
 from .members import person_name
 from .periods import day_name, local_now
@@ -120,13 +121,13 @@ def loan_in_scope(school, pairs, issue_id):
     return loan
 
 
-def next_slot_for(slots, class_id, section_id, now):
-    """(slot, date) of the next active slot for the class (and section) that has not started, within a week."""
+def next_slot_for(slots, class_id, section_id, now, off=()):
+    """(slot, date) of the next active slot for the class (and section) that has not started, passing over days in `off`."""
     mine = [s for s in slots if s.school_class_id == class_id and (s.section_id is None or s.section_id == section_id)]
-    for offset in range(8):
+    for offset in range(LOOK_AHEAD_DAYS + 1 if mine else 0):
         day = now.date() + timedelta(days=offset)
         name = day_name(day)
-        if name is None:
+        if name is None or day in off:
             continue
         today_slots = [s for s in mine if s.day == name and (offset > 0 or s.period.start_time > now.time())]
         if today_slots:
@@ -168,7 +169,9 @@ def class_groups(school, pairs, settings, reminded, today=None, now=None, limit=
     )
     class_ids = {c for c, _ in pairs}
     slots = list(PeriodSlot.objects.filter(school=school, is_active=True, school_class_id__in=class_ids).select_related("period"))
-    classes = {c.pk: c.name for c in Class.objects.filter(school=school, pk__in=class_ids)}
+    found = list(Class.objects.filter(school=school, pk__in=class_ids))
+    classes = {c.pk: c.name for c in found}
+    off = {c.pk: class_days_off(school.pk, c, now.date()) for c in found}
     sections = {s.pk: s.name for s in Section.objects.filter(pk__in={s for _, s in pairs if s is not None})}
 
     groups = []
@@ -190,7 +193,7 @@ def class_groups(school, pairs, settings, reminded, today=None, now=None, limit=
                 "state": loan_state(loan, today),
                 "reminded_today": loan.pk in reminded,
             })
-        slot, day = next_slot_for(slots, class_id, section_id, now)
+        slot, day = next_slot_for(slots, class_id, section_id, now, off.get(class_id, ()))
         groups.append({
             "school_class": class_id,
             "class_name": classes.get(class_id, ""),

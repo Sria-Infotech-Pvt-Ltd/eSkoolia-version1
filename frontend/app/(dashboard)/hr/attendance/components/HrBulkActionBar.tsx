@@ -4,12 +4,12 @@ import React from "react";
 interface Props {
   count: number;
   onClear: () => void;
-  onMarkAll: (status: "P" | "A") => void;
+  onAbsentAll: () => void;
   onSignInAll: () => void;
   onSignOutAll?: () => void;
 }
 
-export default function HrBulkActionBar({ count, onClear, onMarkAll, onSignInAll, onSignOutAll }: Props) {
+export default function HrBulkActionBar({ count, onClear, onAbsentAll, onSignInAll, onSignOutAll }: Props) {
   if (count === 0) return null;
 
   return (
@@ -28,7 +28,7 @@ export default function HrBulkActionBar({ count, onClear, onMarkAll, onSignInAll
           Sign in & mark present
         </button>
         <button
-          onClick={() => onMarkAll("A")}
+          onClick={onAbsentAll}
           className="h-[28px] px-3 text-[11px] font-bold rounded-lg bg-[#C2264E] border border-[#C2264E] text-white hover:opacity-90 transition-opacity cursor-pointer"
         >
           Mark absent

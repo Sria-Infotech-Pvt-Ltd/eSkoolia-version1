@@ -28,6 +28,8 @@ app.conf.beat_schedule = {
         "task": "admissions.compute_lead_scores",
         "schedule": crontab(hour=7, minute=45),
     },
+    # The day before a class's library period, parents are told which book goes back.
+    "library-remind-returns": {"task": "library.remind_returns", "schedule": crontab(hour=16, minute=0)},
     # Library: flag students who have not checked in to a library period (every minute).
     # `manage.py library_register_periodic_tasks` writes the same entry for a DatabaseScheduler.
     "library-flag-unscanned-students": {

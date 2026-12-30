@@ -95,9 +95,18 @@ export default function AttendanceTableRow({
                 </span>
               )}
               {student.absent_reason && (student.status === 'absent' || student.status === 'late') && (
-                <span className="text-[9px] font-bold text-[#B4721B] bg-[#FDF1DC] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 truncate max-w-[100px]">
+                <span className="text-[9px] font-bold text-[#B4721B] bg-[#FDF1DC] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 truncate max-w-[100px]" title={student.absent_reason}>
                   {student.absent_reason}
                 </span>
+              )}
+              {!student.absent_reason && !readOnly && (student.status === 'absent' || student.status === 'late') && (
+                <button
+                  type="button"
+                  onClick={() => onEditStatusPrompt(student)}
+                  className="text-[9px] font-bold text-[#C2264E] bg-white border border-dashed border-[#C2264E]/50 px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 cursor-pointer hover:bg-[#FCE8EE]"
+                >
+                  Add reason
+                </button>
               )}
               {student.is_school_approved_late && student.absent_reason && (
                 <span className="text-[9px] font-bold text-[#0A8C5A] bg-[#E4F6ED] px-1.5 py-px rounded whitespace-nowrap flex-shrink-0 truncate max-w-[120px]" title={student.absent_reason}>
@@ -263,7 +272,7 @@ export default function AttendanceTableRow({
           {!readOnly && (student.status === 'absent' || student.status === 'late') && (
             <button
               onClick={() => onEditStatusPrompt(student)}
-              title={student.status === 'absent' ? 'Update absent reason' : 'Update late prompt'}
+              title={student.status === 'absent' ? 'Change the reason for absence' : 'Change the reason for coming late'}
               className={`w-6 h-6 rounded-md border-none cursor-pointer flex items-center justify-center transition-colors ${
                 student.status === 'absent'
                   ? 'bg-[#FCE8EE] text-[#C2264E] hover:bg-[#f8d9e3]'

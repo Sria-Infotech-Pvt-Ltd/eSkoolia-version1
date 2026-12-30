@@ -41,6 +41,7 @@ from .forms import StudentValidationModelForm
 from .leaving import come_back
 from .overview import overview_of
 from .papers import docs_pending, files_pending, missing_of, with_missing
+from .overview import overview_of
 from .models import (
     Guardian,
     PromotionAuditLog,
@@ -1565,6 +1566,12 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
         except ValueError as problem:
             raise ValidationError({"detail": str(problem)}) from problem
         return Response({"success": True, "message": f"Sign-in details are on their way to {user.email}."})
+
+    @action(detail=True, methods=["get"], url_path="overview")
+    def overview(self, request, pk=None):
+        """Subjects, brothers and sisters, house and marks for the student's profile."""
+        with_marks = user_may(request, "examination.add_marks.view")
+        return Response(overview_of(self.get_object(), with_marks=with_marks))
 
     @action(detail=True, methods=["get"], url_path="overview")
     def overview(self, request, pk=None):
