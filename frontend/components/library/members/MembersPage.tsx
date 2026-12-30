@@ -1,6 +1,8 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { listMembers } from "@/hooks/useLibraryApi";
 import { ExportButton } from "@/components/common/ExportButton";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -33,8 +35,11 @@ export function MembersPage() {
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [registering, setRegistering] = useState(false);
-  const [openId, setOpenId] = useState<number | null>(null);
+  // Search results on other pages open a member here (?open=id).
+  const params = useSearchParams();
+  const linked = Number(params.get("open")) || null;
+  const [openId, setOpenId] = useState<number | null>(linked);
+  const [registering, setRegistering] = useState(params.get("new") === "1");
   const { show, node: toastNode } = useToast();
   const latest = useRef(0);
   const canView = can("library.library_members.view");
@@ -103,6 +108,7 @@ export function MembersPage() {
       actions={
         <>
           <ExportButton<Member>
+            className="erp-btn"
             name="library-members"
             load={() => allPages((p) => listMembers({ ...filterParams, page: p, page_size: 100 }))}
             columns={[
@@ -157,7 +163,7 @@ export function MembersPage() {
           {error} <Btn small onClick={load}>Retry</Btn>
         </StateBox>
       ) : (
-        <div style={{ overflowX: "auto", background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: "4px 8px" }}>
+        <div className="erp-table-wrap">
           {loading ? (
             <SkeletonRows rows={8} columns={7} />
           ) : (
@@ -240,7 +246,7 @@ export function MembersPage() {
         </div>
       ) : null}
 
-      {registering ? (
+      {registering && can("library.library_members.create") ? (
         <RegisterMemberModal
           canCollect={can("library.charges.collect")}
           onClose={() => setRegistering(false)}
@@ -259,15 +265,8 @@ export function MembersPage() {
 
 function Shell({ children, actions }: { children: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Library members</h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Students, teachers and staff who can borrow, with their fees and standing</p>
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>{actions}</div>
-      </div>
+    <ErpPage title="Library" accent="members" sub="Students, teachers and staff who can borrow, with their fees and standing" actions={actions}>
       {children}
-    </div>
+    </ErpPage>
   );
 }

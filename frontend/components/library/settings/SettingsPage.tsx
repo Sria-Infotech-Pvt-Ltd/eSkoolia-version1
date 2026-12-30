@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
+import { useUnsavedTab } from "@/components/common/erpTabsContext";
 import { getLibrarySettings, listSchoolClasses, updateLibrarySettings } from "@/hooks/useLibraryApi";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { LibrarySettings, SchoolClassOption } from "@/types/library";
@@ -107,6 +109,8 @@ export function SettingsPage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
+  useUnsavedTab(dirty);
+
   if (!me) {
     return (
       <Shell>
@@ -192,10 +196,11 @@ export function SettingsPage() {
         </div>
       ) : null}
 
+      <div style={{ columns: "380px 3", columnGap: 14 }}>
       {SECTIONS.map((section) => (
-        <section key={section.title} style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16, marginBottom: 14 }}>
-          <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "var(--ink-1)" }}>{section.title}</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+        <section key={section.title} style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 16, marginBottom: 14, breakInside: "avoid" }}>
+          <h2 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>{section.title}</h2>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 12 }}>
             {section.fields.map((field) => (
               <Field key={field.name} label={field.label} hint={field.hint} error={errors[field.name]}>
                 <input style={inputStyle} value={form[field.name]} disabled={readOnly} inputMode="decimal" onChange={(e) => set(field.name, e.target.value)} />
@@ -225,8 +230,8 @@ export function SettingsPage() {
         </section>
       ))}
 
-      <section style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16, marginBottom: 14 }}>
-        <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "var(--ink-1)" }}>Notifications and numbering</h2>
+      <section style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 16, marginBottom: 14, breakInside: "avoid" }}>
+        <h2 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>Notifications and numbering</h2>
         <label style={{ fontSize: 13, color: "var(--ink-1)" }}>
           <input type="checkbox" checked={form.notify_sms_email_enabled} disabled={readOnly} onChange={(e) => set("notify_sms_email_enabled", e.target.checked)} /> Also send SMS and email reminders (in-app notifications are always on)
         </label>
@@ -234,6 +239,7 @@ export function SettingsPage() {
           Counters (set by the system): purchase orders issued {saved.po_sequence}, donation receipts issued {saved.donation_receipt_sequence}.
         </p>
       </section>
+      </div>
       {toastNode}
     </Shell>
   );
@@ -241,15 +247,8 @@ export function SettingsPage() {
 
 function Shell({ children, actions }: { children: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1000, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Library settings</h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Fines, limits, loan periods and fees for your school</p>
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>{actions}</div>
-      </div>
+    <ErpPage title="Library" accent="settings" sub="Fines, limits, loan periods and fees for your school" actions={actions}>
       {children}
-    </div>
+    </ErpPage>
   );
 }

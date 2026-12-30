@@ -7,7 +7,7 @@ import { Btn, inputStyle, Pill } from "../catalogue/ui";
 import { formatDate, refusalMessage } from "../issue-desk/deskHelpers";
 import { barWidth, occupancyPercent, slotLabel, startsInText } from "./periodsHelpers";
 
-export const panelStyle = { background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16 } as const;
+export const panelStyle = { background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 16 } as const;
 const headingStyle = { margin: "0 0 8px", fontSize: 15, color: "var(--ink-1)" } as const;
 const mutedStyle = { fontSize: 13, color: "var(--ink-3)", margin: 0 } as const;
 

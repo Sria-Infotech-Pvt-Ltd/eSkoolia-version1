@@ -59,7 +59,7 @@ export function BudgetCard({ canManage, refreshKey, onSaved }: { canManage: bool
   ];
 
   return (
-    <div style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 18 }}>
+    <div style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: "14px 16px", marginBottom: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <div style={{ fontWeight: 600, color: "var(--ink-1)" }}>
           Annual budget <span style={{ color: "var(--ink-3)", fontWeight: 400 }}>{summary.academic_year_name}</span>

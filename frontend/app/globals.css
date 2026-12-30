@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../styles/tokens.css";
+@import "../styles/erp-page.css";
 
 @keyframes shimmer {
   0%   { background-position: 200% 0; }

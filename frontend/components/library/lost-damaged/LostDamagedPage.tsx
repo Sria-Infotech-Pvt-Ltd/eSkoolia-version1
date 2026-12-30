@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { listReports, markReportFeePaid, resolveReport, updateReportNotes } from "@/hooks/useLibraryApi";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePersistentPagination } from "@/hooks/usePersistentPagination";
@@ -123,7 +124,7 @@ export function LostDamagedPage() {
           {error} <Btn small onClick={load}>Retry</Btn>
         </StateBox>
       ) : (
-        <div style={{ overflowX: "auto", background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: "4px 8px" }}>
+        <div className="erp-table-wrap">
           {loading ? (
             <SkeletonRows rows={6} columns={8} />
           ) : (
@@ -286,15 +287,8 @@ export function LostDamagedPage() {
 
 function Shell({ children, actions }: { children: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Lost and damaged</h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Copies that did not come back whole, and what is owed for them</p>
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>{actions}</div>
-      </div>
+    <ErpPage title="Lost and" accent="damaged" sub="Copies that did not come back whole, and what is owed for them" actions={actions}>
       {children}
-    </div>
+    </ErpPage>
   );
 }

@@ -1,5 +1,10 @@
-import { IssueDeskPage } from "@/components/library/issue-desk/IssueDeskPage";
+import { Suspense } from "react";
+import { LibraryDesk } from "@/components/library/LibraryPages";
 
 export default function LibraryIssueDeskPage() {
-  return <IssueDeskPage />;
+  return (
+    <Suspense fallback={null}>
+      <LibraryDesk />
+    </Suspense>
+  );
 }

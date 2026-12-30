@@ -1,5 +1,10 @@
-import { CataloguePage } from "@/components/library/catalogue/CataloguePage";
+import { Suspense } from "react";
+import { LibraryBooks } from "@/components/library/LibraryPages";
 
 export default function LibraryCataloguePage() {
-  return <CataloguePage />;
+  return (
+    <Suspense fallback={null}>
+      <LibraryBooks />
+    </Suspense>
+  );
 }

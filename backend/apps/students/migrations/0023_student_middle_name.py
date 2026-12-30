@@ -3,6 +3,15 @@
 from django.db import migrations, models
 
 
+def add_column_if_missing(apps, schema_editor):
+    """The live database already had this column; a new, empty database does not."""
+    table = "students"
+    with schema_editor.connection.cursor() as cursor:
+        columns = {c.name for c in schema_editor.connection.introspection.get_table_description(cursor, table)}
+    if "middle_name" not in columns:
+        schema_editor.execute("ALTER TABLE students ADD COLUMN middle_name varchar(80) NOT NULL DEFAULT ''")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -13,9 +22,9 @@ class Migration(migrations.Migration):
         # The `middle_name` column already exists in the live `students` table
         # (a pre-existing DB column that had been dropped from the Django
         # model without a matching migration, left NOT NULL with no default —
-        # the root cause of every student-enrollment INSERT failing). Only
-        # Django's migration state needs to catch up; the database itself was
-        # already patched directly (DEFAULT '' added) to unblock enrollment.
+        # the root cause of every student-enrollment INSERT failing). There,
+        # only Django's migration state needs to catch up. A new database has
+        # never had the column, so it is created when missing.
         migrations.SeparateDatabaseAndState(
             state_operations=[
                 migrations.AddField(
@@ -24,6 +33,6 @@ class Migration(migrations.Migration):
                     field=models.CharField(blank=True, default='', max_length=80),
                 ),
             ],
-            database_operations=[],
+            database_operations=[migrations.RunPython(add_column_if_missing, migrations.RunPython.noop)],
         ),
     ]

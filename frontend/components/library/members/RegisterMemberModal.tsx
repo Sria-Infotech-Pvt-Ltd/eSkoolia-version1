@@ -138,7 +138,7 @@ export function RegisterMemberModal({ canCollect, onClose, onRegistered }: Props
             autoFocus
             onChange={(e) => setQuery(e.target.value)}
           />
-          <div style={{ marginTop: 10, maxHeight: 280, overflowY: "auto", border: "1px solid var(--bd)", borderRadius: 8 }}>
+          <div style={{ marginTop: 10, maxHeight: 280, overflowY: "auto", border: "1px solid var(--erp-field)", borderRadius: 8 }}>
             {loading ? <SkeletonRows rows={4} columns={2} /> : null}
             {loadError ? <div role="alert" style={{ padding: 14, color: "var(--danger)", fontSize: 13 }}>{loadError}</div> : null}
             {!loading && !loadError && candidates.length === 0 ? (
@@ -152,7 +152,7 @@ export function RegisterMemberModal({ canCollect, onClose, onRegistered }: Props
                     key={candidate.id}
                     type="button"
                     onClick={() => choose(candidate)}
-                    style={{ display: "flex", width: "100%", justifyContent: "space-between", padding: "9px 12px", border: "none", borderBottom: "1px solid var(--bd)", background: "var(--bg-1)", cursor: "pointer", textAlign: "left", color: "var(--ink-1)" }}
+                    style={{ display: "flex", width: "100%", justifyContent: "space-between", padding: "9px 12px", border: "none", borderBottom: "1px solid var(--erp-row)", background: "var(--bg-1)", cursor: "pointer", textAlign: "left", color: "var(--ink-1)" }}
                   >
                     <span>
                       <strong style={{ fontSize: 13 }}>{candidate.name}</strong>

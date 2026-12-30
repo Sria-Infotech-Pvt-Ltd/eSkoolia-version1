@@ -37,7 +37,7 @@ export function ScannerSetupPanel({ canLookup, onClose }: Props) {
   return (
     <Modal title="Scanner setup" onClose={onClose} width={620} footer={<Btn variant="primary" onClick={onClose}>Done</Btn>}>
       {options.map((option) => (
-        <div key={option.name} style={{ padding: "10px 0", borderBottom: "1px solid var(--bd)" }}>
+        <div key={option.name} style={{ padding: "10px 0", borderBottom: "1px solid var(--erp-row)" }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <strong style={{ fontSize: 14, color: "var(--ink-1)" }}>{option.name}</strong>
             <Pill tone={option.tag === "Recommended" ? "ok" : "neutral"}>{option.tag}</Pill>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { ReportRangeParams } from "@/types/library";
 import { Btn, inputStyle, SkeletonRows, StateBox } from "../catalogue/ui";
@@ -44,7 +45,7 @@ export function ReportsPage() {
         {from || to ? <Btn variant="ghost" onClick={() => { setFrom(""); setTo(""); }}>Use the current academic year</Btn> : <span style={{ fontSize: 12, color: "var(--ink-3)", paddingBottom: 10 }}>Showing the current academic year. Pick dates to change it.</span>}
       </div>
       {backwards ? <div role="alert" style={{ color: "var(--danger)", fontSize: 13, marginBottom: 10 }}>The end date is before the start date, so the current academic year is shown.</div> : null}
-      <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))" }}>
+      <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(480px, 1fr))" }}>
         <CirculationPanel params={params} />
         <TrendPanel params={params} />
         <FeesPanel params={params} />
@@ -58,12 +59,8 @@ const labelText = { display: "grid", gap: 3, fontSize: 12, fontWeight: 600, colo
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Reports</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Worked out from real loans, charges and orders</p>
-      </div>
+    <ErpPage title="Library" accent="reports" sub="Worked out from real loans, charges and orders">
       {children}
-    </div>
+    </ErpPage>
   );
 }

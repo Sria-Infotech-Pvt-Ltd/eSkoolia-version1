@@ -166,7 +166,7 @@ export function SlotManager({ slots, periods, onClose, onChanged }: Props) {
         <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "0 0 10px" }}>No class periods are set up yet. Add them in the school timetable settings first.</p>
       ) : null}
 
-      <div style={{ overflowX: "auto", border: "1px solid var(--bd)", borderRadius: 10, padding: "2px 8px" }}>
+      <div className="erp-table-wrap">
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
           <thead>
             <tr>

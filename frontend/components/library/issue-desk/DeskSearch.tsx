@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, RefObject } from "react";
+import { KeyboardEvent, ReactNode, RefObject } from "react";
 import { inputStyle } from "../catalogue/ui";
 
 interface Props {
@@ -19,7 +19,7 @@ interface Props {
 /** The one search box of a desk tab. The parent refocuses it after every action. */
 export function DeskSearch({ value, onChange, onSubmit, inputRef, placeholder, label, loading, children }: Props) {
   return (
-    <div style={{ marginBottom: 12 }}>
+    <div style={{ display: "grid", gap: 8 }}>
       <input
         ref={inputRef}
         aria-label={label}
@@ -36,7 +36,7 @@ export function DeskSearch({ value, onChange, onSubmit, inputRef, placeholder, l
           }
         }}
       />
-      <div aria-live="polite" style={{ fontSize: 11, color: "var(--ink-3)", minHeight: 14, marginTop: 2 }}>
+      <div aria-live="polite" style={{ fontSize: 11, color: "var(--ink-3)" }} hidden={!loading}>
         {loading ? "Searching..." : ""}
       </div>
       {children}
@@ -44,9 +44,14 @@ export function DeskSearch({ value, onChange, onSubmit, inputRef, placeholder, l
   );
 }
 
+/** A scanner types into whatever has focus. On a button, send its characters to the search box so the scan's Enter cannot press the button. */
+export function typeInto(event: KeyboardEvent, inputRef: RefObject<HTMLInputElement>) {
+  if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) inputRef.current?.focus();
+}
+
 export function SuggestionList({ children }: { children: ReactNode }) {
   return (
-    <div role="listbox" style={{ border: "1px solid var(--bd)", borderRadius: 10, background: "var(--bg-1)", overflow: "hidden" }}>
+    <div role="listbox" style={{ border: "1px solid var(--erp-line)", borderRadius: 10, background: "var(--bg-1)", overflow: "hidden" }}>
       {children}
     </div>
   );
@@ -61,7 +66,7 @@ export function SuggestionRow({ onPick, children }: { onPick: () => void; childr
       onClick={onPick}
       style={{
         display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "9px 12px",
-        border: "none", borderBottom: "1px solid var(--bd)", background: "var(--bg-1)", cursor: "pointer", textAlign: "left",
+        border: "none", borderBottom: "1px solid var(--erp-row)", background: "var(--bg-1)", cursor: "pointer", textAlign: "left",
         color: "var(--ink-1)", fontSize: 13,
       }}
     >

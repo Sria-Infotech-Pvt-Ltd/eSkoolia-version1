@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { getFootfall, getOccupancy, getPrepBriefing, getWeekGrid } from "@/hooks/useLibraryApi";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { Footfall, Occupancy, PrepBriefing, WeekGrid } from "@/types/library";
@@ -95,7 +96,7 @@ export function PeriodsPage() {
             {can("library.visits.check_in") ? <CheckInBox onCheckedIn={() => void load(true)} /> : null}
           </div>
           <section style={{ ...panelStyle, padding: 8 }} aria-label="Weekly grid">
-            <h2 style={{ margin: "8px 8px 4px", fontSize: 15, color: "var(--ink-1)" }}>This week</h2>
+            <h2 style={{ margin: "8px 8px 4px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>This week</h2>
             {grid.slots.filter((s) => s.is_active).length === 0 ? (
               <p style={{ fontSize: 13, color: "var(--ink-3)", margin: "4px 8px 12px" }}>No library periods are set up yet.{can("library.periods.manage") ? " Use Manage periods to add the first one." : ""}</p>
             ) : null}
@@ -125,15 +126,8 @@ export function PeriodsPage() {
 
 function Shell({ children, actions }: { children: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Periods and occupancy</h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>When each class visits the library, and who is here now</p>
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>{actions}</div>
-      </div>
+    <ErpPage title="Periods and" accent="occupancy" sub="When each class visits the library, and who is here now" actions={actions}>
       {children}
-    </div>
+    </ErpPage>
   );
 }

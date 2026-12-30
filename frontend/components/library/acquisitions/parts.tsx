@@ -5,17 +5,16 @@ import { Btn, inputStyle } from "../catalogue/ui";
 
 export const cardStyle = {
   background: "var(--bg-1)",
-  border: "1px solid var(--bd)",
-  borderRadius: 12,
-  padding: "4px 8px",
+  border: "1px solid var(--erp-line)",
+  borderRadius: 14,
   overflowX: "auto",
 } as const;
 
 export function SectionHeader({ title, hint, actions }: { title: string; hint?: string; actions?: ReactNode }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", margin: "28px 0 10px" }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", margin: "0 0 12px" }}>
       <div>
-        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: "var(--ink-1)" }}>{title}</h2>
+        <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, fontWeight: 600, color: "var(--ink-1)" }}>{title}</h2>
         {hint ? <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--ink-3)" }}>{hint}</p> : null}
       </div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>{actions}</div>

@@ -1,5 +1,7 @@
-import { StockCheckPage } from "@/components/library/stock-check/StockCheckPage";
+import { redirect } from "next/navigation";
+import { tabHref } from "@/lib/tab-link";
 
-export default function LibraryStockCheckPage() {
-  return <StockCheckPage />;
+/** Now a tab of /library/catalogue. Old links and bookmarks still open it. */
+export default function LibraryStockCheckRedirect({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
+  redirect(tabHref("/library/catalogue", "stock-check", searchParams));
 }

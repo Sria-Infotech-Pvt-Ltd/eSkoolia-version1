@@ -1,6 +1,8 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { listBookCategories, listBooks } from "@/hooks/useLibraryApi";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePersistentPagination } from "@/hooks/usePersistentPagination";
@@ -63,7 +65,7 @@ export function CataloguePage() {
   const [categories, setCategories] = useState<BookCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [wizard, setWizard] = useState<{ bookId?: number } | null>(null);
+  const [wizard, setWizard] = useState<{ bookId?: number } | null>(useSearchParams().get("new") === "1" ? {} : null);
   const [showCategories, setShowCategories] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
@@ -158,6 +160,7 @@ export function CataloguePage() {
         <>
           {can("library.book_categories.view") ? <Btn onClick={() => setShowCategories(true)}>Manage categories</Btn> : null}
           <ExportButton<Book>
+            className="erp-btn"
             name="library-books"
             load={() => allPages((p) => listBooks(toListParams({ ...filters, search: debouncedSearch }, p, 100)))}
             columns={[
@@ -173,7 +176,7 @@ export function CataloguePage() {
           <Btn onClick={() => setShowScanner(true)}>Scanner setup</Btn>
           {can("library.books.create") ? (
             <Btn variant="primary" onClick={() => setWizard({})}>
-              New accession
+              Add a book
             </Btn>
           ) : null}
         </>
@@ -230,7 +233,7 @@ export function CataloguePage() {
           {error} <Btn small onClick={load}>Retry</Btn>
         </StateBox>
       ) : (
-        <div style={{ overflowX: "auto", background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: "4px 8px" }}>
+        <div className="erp-table-wrap">
           {loading ? (
             <SkeletonRows rows={8} columns={7} />
           ) : (
@@ -318,7 +321,7 @@ export function CataloguePage() {
                           No titles match this filter. <Btn small variant="ghost" onClick={() => { setFilters(NO_FILTERS); setPage(1); }}>Clear filters</Btn>
                         </>
                       ) : (
-                        "The catalogue is empty. Add the first title with New accession."
+                        "The catalogue is empty. Add the first title with Add a book."
                       )}
                     </td>
                   </tr>
@@ -356,7 +359,7 @@ export function CataloguePage() {
         </div>
       ) : null}
 
-      {wizard ? (
+      {wizard && (wizard.bookId || can("library.books.create")) ? (
         <AccessionWizard
           key={wizard.bookId ?? "new"}
           categories={categories}
@@ -391,15 +394,8 @@ export function CataloguePage() {
 
 function Shell({ children, actions }: { children: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Catalogue</h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Titles, copies and accession codes</p>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>
-      </div>
+    <ErpPage title="Library" accent="books" sub="Titles, copies and accession codes" actions={actions}>
       {children}
-    </div>
+    </ErpPage>
   );
 }

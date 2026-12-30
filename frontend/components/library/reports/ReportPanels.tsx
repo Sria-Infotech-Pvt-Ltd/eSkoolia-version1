@@ -20,8 +20,8 @@ import {
 import { useReport, type ReportState } from "./useReport";
 
 const AXIS = { fill: "var(--ink-3)", fontSize: 11 } as const;
-const TOOLTIP = { background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 8, color: "var(--ink-1)", fontSize: 12 } as const;
-const panel = { background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16 } as const;
+const TOOLTIP = { background: "var(--bg-1)", border: "1px solid var(--erp-field)", borderRadius: 8, color: "var(--ink-1)", fontSize: 12 } as const;
+const panel = { background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 16 } as const;
 
 function Panel<T>({
   title, caption, state, empty, isEmpty, emptyText, children,
@@ -31,7 +31,7 @@ function Panel<T>({
 }) {
   return (
     <section style={panel} aria-label={title}>
-      <h2 style={{ margin: 0, fontSize: 15, color: "var(--ink-1)" }}>{title}</h2>
+      <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>{title}</h2>
       {caption ? <p style={{ margin: "2px 0 10px", fontSize: 12, color: "var(--ink-3)" }}>{caption}</p> : <div style={{ height: 10 }} />}
       {state.loading ? (
         <SkeletonRows rows={4} columns={3} />

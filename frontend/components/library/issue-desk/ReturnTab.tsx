@@ -1,20 +1,22 @@
 "use client";
 
-import { RefObject, useState } from "react";
-import { lookupOpenLoans, returnLoan } from "@/hooks/useLibraryApi";
+import { RefObject, useEffect, useRef, useState } from "react";
+import { getLoan, lookupOpenLoans, returnLoan } from "@/hooks/useLibraryApi";
 import type { CopyCondition, Loan, ReportType, ReturnResult } from "@/types/library";
 import { Btn, Field, inputStyle, Pill } from "../catalogue/ui";
 import {
   buildReturnInput,
   formatDate,
+  dueNoteText,
   hasFine,
   refusalMessage,
   returnActions,
   returnDraftError,
   type ReturnAction,
 } from "./deskHelpers";
-import { DeskSearch, SuggestionList, SuggestionRow } from "./DeskSearch";
+import { DeskSearch, SuggestionList, SuggestionRow, typeInto } from "./DeskSearch";
 import { OverdueNotice } from "./OverdueNotice";
+import { RenewAction, type Renewed } from "./RenewAction";
 import { resolveNow, useSuggest } from "./useSuggest";
 
 interface Props {
@@ -24,6 +26,8 @@ interface Props {
   onActed: () => void;
   /** Tells the page a return happened so it can offer the undo toast. */
   onReturned: (loan: Loan, result: ReturnResult) => void;
+  /** Opens with this loan already chosen. */
+  startLoan?: number | null;
 }
 
 const CONDITIONS: CopyCondition[] = ["new", "good", "fair", "worn", "damaged"];
@@ -61,7 +65,7 @@ export function LoanSummary({ loan }: { loan: Loan }) {
   );
 }
 
-export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props) {
+export function ReturnTab({ can, searchRef, notify, onActed, onReturned, startLoan = null }: Props) {
   const canReturn = can("library.book_issues.return");
   const canWaive = can("library.book_issues.waive_fine");
   const [query, setQuery] = useState("");
@@ -75,7 +79,29 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
   const [waiveReason, setWaiveReason] = useState("");
   const [waiving, setWaiving] = useState(false);
   const [result, setResult] = useState<{ loan: Loan; outcome: ReturnResult } | null>(null);
+  const [renewed, setRenewed] = useState<Renewed | null>(null);
   const [notice, setNotice] = useState<Loan | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!startLoan) return;
+    let cancelled = false;
+    getLoan(startLoan, { silent401: true })
+      .then((row) => {
+        if (cancelled) return;
+        if (row.status === "issued") setLoan(row);
+        else setProblem("This book has already been returned.");
+      })
+      .catch((err) => !cancelled && setProblem(refusalMessage(err, "Could not open this loan.")));
+    return () => {
+      cancelled = true;
+    };
+  }, [startLoan]);
+
+  // Scan, then Enter: the button is ready as soon as a loan is chosen. Not when money is due, so nobody collects a fine by accident.
+  useEffect(() => {
+    if (loan && !hasFine(loan)) actionsRef.current?.querySelector("button")?.focus();
+  }, [loan]);
 
   const refocus = () => setTimeout(() => searchRef.current?.focus(), 0);
 
@@ -84,6 +110,7 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
     setQuery("");
     setProblem("");
     setResult(null);
+    setRenewed(null);
     setMode("ok");
     setNotes("");
     setCondition("");
@@ -131,7 +158,7 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
   const lost = mode === "lost";
 
   return (
-    <div>
+    <div style={{ display: "grid", gap: 12 }}>
       <DeskSearch
         value={query}
         onChange={(v) => {
@@ -140,7 +167,7 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
         }}
         onSubmit={onSubmit}
         inputRef={searchRef}
-        label="Find a loan to return"
+        label="Find a loan to return or renew"
         placeholder="Scan the copy code, or type a title or borrower"
         loading={suggest.loading}
       >
@@ -163,13 +190,13 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
       </DeskSearch>
 
       {problem ? (
-        <div role="alert" style={{ background: "var(--danger-soft)", color: "var(--danger)", padding: "9px 12px", borderRadius: 8, fontSize: 13, marginBottom: 12 }}>
+        <div role="alert" style={{ background: "var(--danger-soft)", color: "var(--danger)", padding: "9px 12px", borderRadius: 8, fontSize: 13 }}>
           {problem}
         </div>
       ) : null}
 
       {result ? (
-        <section style={{ background: "var(--ok-soft)", borderRadius: 12, padding: 14, marginBottom: 12 }} aria-label="Returned">
+        <section style={{ background: "var(--ok-soft)", borderRadius: 14, padding: 14 }} aria-label="Returned">
           <strong style={{ color: "var(--ok)" }}>
             {result.outcome.loan.status === "lost" ? `${result.loan.book_title} recorded as lost` : `${result.loan.book_title} returned`}
           </strong>
@@ -194,8 +221,24 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
         </section>
       ) : null}
 
+      {renewed ? (
+        <section style={{ background: "var(--ok-soft)", borderRadius: 14, padding: 14 }} aria-label="Renewed">
+          <strong style={{ color: "var(--ok)" }}>Renewed {renewed.title}</strong>
+          <div style={{ fontSize: 13, color: "var(--ink-1)", marginTop: 4 }}>
+            {dueNoteText(renewed.due)} Renewal {renewed.count}{renewed.max !== null ? ` of ${renewed.max}` : ""}.
+          </div>
+        </section>
+      ) : null}
+
+      {!loan && !query && !result && !renewed && !problem ? (
+        <div className="erp-empty">
+          <strong>Scan the book that came back</strong>
+          <span>Its borrower, due date and any fine appear here. You can also type the title or the borrower&apos;s name.</span>
+        </div>
+      ) : null}
+
       {loan ? (
-        <section style={{ border: "1px solid var(--bd)", borderRadius: 12, padding: 14, background: "var(--bg-1)" }} aria-label="Loan to return">
+        <section style={{ border: "1px solid var(--erp-line)", borderRadius: 14, padding: 14, background: "var(--bg-1)" }} aria-label="Loan to return">
           <LoanSummary loan={loan} />
           {loan.state === "overdue" && can("library.book_issues.view") ? (
             <div style={{ marginTop: 8 }}>
@@ -241,7 +284,7 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
                   <input style={inputStyle} value={waiveReason} maxLength={500} autoFocus onChange={(e) => setWaiveReason(e.target.value)} />
                 </Field>
               ) : null}
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <div ref={actionsRef} onKeyDown={(e) => typeInto(e, searchRef)} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {lost ? (
                   <Btn variant="danger" disabled={busy} onClick={() => submit("return")}>
                     {busy ? "Saving..." : "Record as lost"}
@@ -275,6 +318,24 @@ export function ReturnTab({ can, searchRef, notify, onActed, onReturned }: Props
           ) : (
             <p style={{ fontSize: 12, color: "var(--ink-3)" }}>You can look up loans but not return books.</p>
           )}
+          {can("library.book_issues.renew") ? (
+            <RenewAction
+              loan={loan}
+              disabled={busy}
+              onRenewed={(done) => {
+                setRenewed(done);
+                setLoan(null);
+                setProblem("");
+                notify(`Renewed ${done.title}`);
+                onActed();
+                refocus();
+              }}
+              onRefused={(text) => {
+                setProblem(text);
+                suggest.refresh();
+              }}
+            />
+          ) : null}
         </section>
       ) : null}
 

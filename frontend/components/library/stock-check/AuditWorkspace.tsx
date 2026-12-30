@@ -134,7 +134,7 @@ export function AuditWorkspace({ auditId, can, onBack, onChanged }: Props) {
         ) : null}
       </div>
 
-      <div style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16, marginBottom: 14 }}>
+      <div style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 16, marginBottom: 14 }}>
         {completed ? (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14 }}>
             <Figure label="In scope" value={String(audit.total_in_scope)} />
@@ -169,7 +169,7 @@ export function AuditWorkspace({ auditId, can, onBack, onChanged }: Props) {
       ) : (
         <div style={{ display: "grid", gap: 10 }}>
           {groups.map((group) => (
-            <section key={group.book} aria-label={group.title} style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: "4px 12px 8px" }}>
+            <section key={group.book} aria-label={group.title} style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: "4px 12px 8px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0" }}>
                 <div>
                   <strong style={{ color: "var(--ink-1)" }}>{group.title}</strong>{" "}

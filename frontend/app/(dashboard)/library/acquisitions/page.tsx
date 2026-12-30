@@ -1,5 +1,7 @@
-import { AcquisitionsPage } from "@/components/library/acquisitions/AcquisitionsPage";
+import { redirect } from "next/navigation";
+import { tabHref } from "@/lib/tab-link";
 
-export default function LibraryAcquisitionsPage() {
-  return <AcquisitionsPage />;
+/** Now a tab of /library/catalogue. Old links and bookmarks still open it. */
+export default function LibraryAcquisitionsRedirect({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
+  redirect(tabHref("/library/catalogue", "orders", searchParams));
 }

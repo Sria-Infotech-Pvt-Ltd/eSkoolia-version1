@@ -1,11 +1,11 @@
 "use client";
 
-import { RefObject, useCallback, useEffect, useMemo, useState } from "react";
+import { RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bulkIssue, getMemberDues, issueBook, listEligibleMembers, listSchoolClasses, lookupBooks } from "@/hooks/useLibraryApi";
 import type { BookLookupRow, BulkIssueResult, CopyBrief, EligibleMember, IssueResult, SchoolClassOption } from "@/types/library";
 import { Btn, inputStyle, Pill, SkeletonRows, StateBox } from "../catalogue/ui";
 import { blockReasonText, dueNoteText, refusalMessage } from "./deskHelpers";
-import { DeskSearch, SuggestionList, SuggestionRow } from "./DeskSearch";
+import { DeskSearch, SuggestionList, SuggestionRow, typeInto } from "./DeskSearch";
 import { HoldsPanel } from "./HoldsPanel";
 import { resolveNow, useSuggest } from "./useSuggest";
 
@@ -15,6 +15,8 @@ interface Props {
   notify: (text: string, tone?: "ok" | "danger") => void;
   /** Called after anything changed at the desk (refreshes the log). */
   onActed: () => void;
+  /** Opens with this code or title already searched. */
+  start?: string;
 }
 
 interface Target {
@@ -24,9 +26,9 @@ interface Target {
 
 const fetchBooks = (q: string, signal: AbortSignal) => lookupBooks(q, 10, { silent401: true, signal });
 
-export function IssueTab({ can, searchRef, notify, onActed }: Props) {
+export function IssueTab({ can, searchRef, notify, onActed, start = "" }: Props) {
   const canIssue = can("library.book_issues.issue");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(start);
   const [target, setTarget] = useState<Target | null>(null);
   const suggest = useSuggest(query, fetchBooks);
 
@@ -42,6 +44,7 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [done, setDone] = useState<(IssueResult & { title: string; who: string }) | null>(null);
+  const [lastMember, setLastMember] = useState<EligibleMember | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkPick, setBulkPick] = useState<Set<number>>(new Set());
   const [bulkResult, setBulkResult] = useState<BulkIssueResult | null>(null);
@@ -51,28 +54,41 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
   }, []);
 
   const classId = group.startsWith("class:") ? Number(group.slice(6)) : null;
+  // With no class chosen, the name or card is searched across the whole school.
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const handle = setTimeout(() => setTerm(group ? "" : filter.trim()), 200);
+    return () => clearTimeout(handle);
+  }, [filter, group]);
+  const schoolwide = !group && term.length >= 2 ? term : "";
 
   useEffect(() => {
-    if (!group) {
+    if (!group && !schoolwide) {
       setRoster(null);
+      setRosterError("");
       return;
     }
     let cancelled = false;
     setRosterError("");
     listEligibleMembers(
       {
-        ...(classId ? { school_class: classId } : { member_type: group.slice(12) as "teacher" | "staff" }),
+        ...(schoolwide ? { search: schoolwide } : classId ? { school_class: classId } : { member_type: group.slice(12) as "teacher" | "staff" }),
         ...(target ? { book: target.book.id } : {}),
-        page_size: 500,
+        page_size: schoolwide ? 20 : 500,
       },
       { silent401: true },
     )
-      .then((page) => !cancelled && setRoster(page.results))
+      .then((page) => {
+        if (cancelled) return;
+        setRoster(page.results);
+        // The chosen borrower may be blocked for this particular book: show the current answer.
+        setMember((current) => (current ? page.results.find((m) => m.id === current.id) ?? current : current));
+      })
       .catch((err) => !cancelled && setRosterError(refusalMessage(err, "Could not load the roster.")));
     return () => {
       cancelled = true;
     };
-  }, [group, classId, target, rosterTick]);
+  }, [group, classId, schoolwide, target, rosterTick]);
 
   // A blocked member is still selectable so the librarian can see why; the amount owed comes from the dues endpoint.
   useEffect(() => {
@@ -111,6 +127,42 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
 
   const refocus = () => setTimeout(() => searchRef.current?.focus(), 0);
 
+  // A link that names a book: look it up once.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || !start) return;
+    started.current = true;
+    void onSubmit(start);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Book, then borrower, then Enter: the cursor moves to whatever is still missing.
+  const memberRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  const targetId = target?.book.id;
+  const readyId = member?.eligible ? member.id : null;
+  useEffect(() => {
+    if (!targetId) return;
+    if (readyId) confirmRef.current?.querySelector("button")?.focus();
+    else memberRef.current?.focus();
+  }, [targetId, readyId]);
+
+  /** A scanned card, or the only person who matches. */
+  const onMemberEnter = async () => {
+    const text = filter.trim().toLowerCase();
+    if (!text) return;
+    try {
+      const people = group
+        ? shown
+        : (await listEligibleMembers({ search: filter.trim(), ...(target ? { book: target.book.id } : {}), page_size: 20 }, { silent401: true })).results;
+      const match = people.find((m) => m.card_no.toLowerCase() === text) ?? (people.length === 1 ? people[0] : null);
+      if (match) setMember(match);
+      else if (people.length === 0) setProblem("No library member matches that name or card.");
+    } catch (err) {
+      setProblem(refusalMessage(err, "Search is unavailable. Try again in a moment."));
+    }
+  };
+
   const issue = async () => {
     if (!target || !member) return;
     setBusy(true);
@@ -119,8 +171,10 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
       const result = await issueBook({ member: member.id, ...(target.copy ? { copy: target.copy.id } : { book: target.book.id }) });
       setDone({ ...result, title: target.book.title, who: member.display_name });
       notify(`Issued ${target.book.title} to ${member.display_name}`);
+      setLastMember(member);
       setTarget(null);
       setMember(null);
+      if (!group) setFilter("");
       setRosterTick((n) => n + 1);
       onActed();
       refocus();
@@ -170,6 +224,39 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
 
   return (
     <div>
+      {problem ? (
+        <div role="alert" style={{ background: "var(--danger-soft)", color: "var(--danger)", padding: "9px 12px", borderRadius: 8, fontSize: 13, marginBottom: 12 }}>
+          {problem}
+        </div>
+      ) : null}
+      {done ? (
+        <section style={{ background: "var(--ok-soft)", borderRadius: 14, padding: 14, marginBottom: 12 }} aria-label="Issued">
+          <strong style={{ color: "var(--ok)" }}>
+            Issued {done.title} to {done.who}
+          </strong>
+          <div style={{ fontSize: 13, color: "var(--ink-1)", marginTop: 4 }}>
+            Copy <code style={{ fontFamily: "var(--font-mono)" }}>{done.loan.copy_code}</code>. {dueNoteText(done.due)}
+          </div>
+          {lastMember && !member ? (
+            <div style={{ marginTop: 8 }}>
+              <Btn
+                small
+                onClick={() => {
+                  setMember({ ...lastMember, active_loans: lastMember.active_loans + 1 });
+                  setRosterTick((n) => n + 1);
+                  refocus();
+                }}
+              >
+                Give {done.who} another book
+              </Btn>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, alignItems: "start" }}>
+      <section className="erp-panel erp-panel--pad" aria-label="Book">
+      <StepTitle number={1} done={Boolean(target)}>Which book?</StepTitle>
       <DeskSearch
         value={query}
         onChange={(value) => {
@@ -203,25 +290,8 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
         ) : null}
       </DeskSearch>
 
-      {problem ? (
-        <div role="alert" style={{ background: "var(--danger-soft)", color: "var(--danger)", padding: "9px 12px", borderRadius: 8, fontSize: 13, marginBottom: 12 }}>
-          {problem}
-        </div>
-      ) : null}
-
-      {done ? (
-        <section style={{ background: "var(--ok-soft)", borderRadius: 12, padding: 14, marginBottom: 12 }} aria-label="Issued">
-          <strong style={{ color: "var(--ok)" }}>
-            Issued {done.title} to {done.who}
-          </strong>
-          <div style={{ fontSize: 13, color: "var(--ink-1)", marginTop: 4 }}>
-            Copy <code style={{ fontFamily: "var(--font-mono)" }}>{done.loan.copy_code}</code>. {dueNoteText(done.due)}
-          </div>
-        </section>
-      ) : null}
-
       {target ? (
-        <section style={{ border: "1px solid var(--bd)", borderRadius: 12, padding: 14, marginBottom: 12, background: "var(--bg-1)" }} aria-label="Selected book">
+        <section style={{ border: "1px solid var(--erp-line)", borderRadius: 14, padding: 14, marginTop: 8, background: "var(--bg-1)" }} aria-label="Selected book">
           <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
             <div>
               <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ink-1)" }}>{target.book.title}</div>
@@ -253,11 +323,27 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
         />
       ) : null}
 
-      <section style={{ marginTop: 14 }} aria-label="Who is borrowing">
-        <label style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-2)", display: "block", marginBottom: 4 }}>
-          Who is borrowing?
-          <select aria-label="Class or member group" style={{ ...inputStyle, marginTop: 4 }} value={group} onChange={(e) => { setGroup(e.target.value); setMember(null); setFilter(""); setBulkOpen(false); }}>
-            <option value="">Choose a class, teachers or staff</option>
+      </section>
+      <section className="erp-panel erp-panel--pad" aria-label="Who is borrowing">
+      <StepTitle number={2} done={Boolean(member)}>Who is borrowing?</StepTitle>
+        <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+          <input
+            ref={memberRef}
+            aria-label="Find a borrower"
+            autoComplete="off"
+            style={{ ...inputStyle, height: 42, fontSize: 15, flex: "2 1 0", minWidth: 0 }}
+            placeholder={group ? "Name or card in this group" : "Scan the card or type a name"}
+            value={filter}
+            onChange={(e) => { setFilter(e.target.value); setProblem(""); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void onMemberEnter();
+              }
+            }}
+          />
+          <select aria-label="Class or member group" style={{ ...inputStyle, height: 42, flex: "1 1 0", minWidth: 0 }} value={group} onChange={(e) => { setGroup(e.target.value); setMember(null); setFilter(""); setBulkOpen(false); }}>
+            <option value="">Whole school</option>
             {classes.map((c) => (
               <option key={c.id} value={`class:${c.id}`}>
                 {c.name}
@@ -266,15 +352,17 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
             <option value="member_type:teacher">Teachers</option>
             <option value="member_type:staff">Staff</option>
           </select>
-        </label>
-        {group ? (
+        </div>
+        {!group && !schoolwide && !member ? (
+          <p style={{ fontSize: 12.5, color: "var(--ink-3)", margin: 0 }}>Choose a class instead to see its list, or to give this book to everyone in it.</p>
+        ) : null}
+        {group || schoolwide ? (
           <>
-            <input aria-label="Filter members" style={{ ...inputStyle, margin: "8px 0" }} placeholder="Filter by name or card" value={filter} onChange={(e) => setFilter(e.target.value)} />
             {!roster && !rosterError ? <SkeletonRows rows={4} columns={2} /> : null}
             {rosterError ? <StateBox tone="danger" title={rosterError}><Btn small onClick={() => setRosterTick((n) => n + 1)}>Retry</Btn></StateBox> : null}
-            {roster && roster.length === 0 ? <StateBox title="No members here">Nobody in this group is registered as a library member yet.</StateBox> : null}
+            {roster && roster.length === 0 ? <StateBox title="No members here">{group ? "Nobody in this group is registered as a library member yet." : "No library member matches. Register them on the Members page first."}</StateBox> : null}
             {roster && roster.length ? (
-              <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid var(--bd)", borderRadius: 10 }}>
+              <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid var(--erp-line)", borderRadius: 10 }}>
                 {shown.map((m) => (
                   <button
                     key={m.id}
@@ -283,7 +371,7 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
                     onClick={() => setMember(m)}
                     style={{
                       display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 12px", border: "none",
-                      borderBottom: "1px solid var(--bd)", cursor: "pointer", textAlign: "left", fontSize: 13, color: "var(--ink-1)",
+                      borderBottom: "1px solid var(--erp-row)", cursor: "pointer", textAlign: "left", fontSize: 13, color: "var(--ink-1)",
                       background: member?.id === m.id ? "var(--pu-soft)" : "var(--bg-1)", opacity: m.eligible ? 1 : 0.75,
                     }}
                   >
@@ -303,14 +391,15 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
           </>
         ) : null}
       </section>
+      </div>
 
       {member ? (
-        <section style={{ marginTop: 12, padding: 14, borderRadius: 12, background: member.eligible ? "var(--bg-2)" : "var(--danger-soft)" }} aria-label="Confirm">
+        <section style={{ marginTop: 16, padding: "14px 16px", borderRadius: 14, border: "1px solid var(--erp-line)", background: member.eligible ? "var(--bg-1)" : "var(--danger-soft)" }} aria-label="Confirm">
           <div style={{ fontSize: 13, color: "var(--ink-1)" }}>
             <strong>{member.display_name}</strong> ({member.card_no}) has {member.active_loans} of {member.borrowing_limit} books out.
           </div>
           {blocked ? <div role="alert" style={{ color: "var(--danger)", fontSize: 13, marginTop: 4 }}>{blocked}</div> : null}
-          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+          <div ref={confirmRef} onKeyDown={(e) => typeInto(e, searchRef)} style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
             {canIssue ? (
               <Btn variant="primary" onClick={issue} disabled={busy || !target || !member.eligible || target.book.is_reference_only || noCopies}>
                 {busy ? "Issuing..." : target ? `Issue to ${member.display_name}` : "Find a book first"}
@@ -334,7 +423,7 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
       ) : null}
 
       {bulkOpen && target && classId ? (
-        <section style={{ marginTop: 12, padding: 14, border: "1px solid var(--bd-2)", borderRadius: 12, background: "var(--bg-1)" }} aria-label="Bulk issue">
+        <section style={{ marginTop: 12, padding: 14, border: "1px solid var(--erp-line)", borderRadius: 14, background: "var(--bg-1)" }} aria-label="Bulk issue">
           <h3 style={{ margin: "0 0 4px", fontSize: 14, color: "var(--ink-1)" }}>Issue {target.book.title} to the class</h3>
           <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "0 0 8px" }}>
             Ticked members get a copy until the {target.book.copies_available} available copies run out. The server checks every member again.
@@ -382,5 +471,14 @@ export function IssueTab({ can, searchRef, notify, onActed }: Props) {
         </section>
       ) : null}
     </div>
+  );
+}
+
+function StepTitle({ number, done, children }: { number: number; done: boolean; children: React.ReactNode }) {
+  return (
+    <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 10px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>
+      <span className={done ? "erp-step erp-step--done" : "erp-step"}>{done ? "\u2713" : number}</span>
+      {children}
+    </h2>
   );
 }

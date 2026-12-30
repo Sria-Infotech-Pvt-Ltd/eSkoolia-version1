@@ -1,5 +1,10 @@
-import { ReportsPage } from "@/components/library/reports/ReportsPage";
+import { Suspense } from "react";
+import { LibraryRecords } from "@/components/library/LibraryPages";
 
 export default function LibraryReportsPage() {
-  return <ReportsPage />;
+  return (
+    <Suspense fallback={null}>
+      <LibraryRecords />
+    </Suspense>
+  );
 }

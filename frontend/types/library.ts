@@ -738,6 +738,8 @@ export interface EligibleMember {
 }
 
 export interface EligibleMemberParams {
+  /** Name or card number. Needed when neither a class nor a member type is given. */
+  search?: string;
   school_class?: number;
   member_type?: MemberType;
   book?: number;

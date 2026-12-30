@@ -42,8 +42,8 @@ export function DeskLog({ refreshKey }: { refreshKey: number }) {
   }, [load]);
 
   return (
-    <aside aria-label="Today at the desk" style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 14 }}>
-      <h2 style={{ margin: "0 0 4px", fontSize: 15, color: "var(--ink-1)" }}>Today at the Desk</h2>
+    <aside aria-label="Today at the desk" style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 14, maxHeight: "calc(100vh - 330px)", minHeight: 260, overflowY: "auto" }}>
+      <h2 style={{ margin: "0 0 4px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>Today at the Desk</h2>
       {log ? (
         <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 10 }}>
           {log.counts.issue} issued, {log.counts.return} returned, {log.counts.renewal} renewed
@@ -59,7 +59,7 @@ export function DeskLog({ refreshKey }: { refreshKey: number }) {
       {log && log.results.length === 0 ? <p style={{ fontSize: 13, color: "var(--ink-3)", margin: 0 }}>Nothing has happened at the desk today.</p> : null}
       {log
         ? log.results.map((entry) => (
-            <div key={entry.id} style={{ padding: "7px 0", borderBottom: "1px solid var(--bd)", fontSize: 12 }}>
+            <div key={entry.id} style={{ padding: "7px 0", borderBottom: "1px solid var(--erp-row)", fontSize: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", marginBottom: 2 }}>
                 <Pill tone={TONE[entry.event_type]}>{LABEL[entry.event_type]}</Pill>
                 <span style={{ color: "var(--ink-3)" }}>

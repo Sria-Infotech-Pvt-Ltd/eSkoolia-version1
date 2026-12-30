@@ -1,5 +1,10 @@
-import { ConsolePage } from "@/components/library/console/ConsolePage";
+import { Suspense } from "react";
+import { LibraryOverview } from "@/components/library/LibraryPages";
 
 export default function LibraryConsolePage() {
-  return <ConsolePage />;
+  return (
+    <Suspense fallback={null}>
+      <LibraryOverview />
+    </Suspense>
+  );
 }

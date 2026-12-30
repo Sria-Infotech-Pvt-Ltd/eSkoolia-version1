@@ -47,6 +47,19 @@
   --cat-violet:  #7A4AE0;
   --cat-slate:   #6B7288;
 
+  /* Page layout shared by every ERP page (styles/erp-page.css). Values of Students > Student List. */
+  --erp-frame-bg:      #F8F8FC;
+  --erp-line:          #DFDFEA;
+  --erp-title:         #0F172A;
+  --erp-accent:        #6C3CE1;
+  --erp-primary:       #5B4FCF;
+  --erp-primary-hover: #4A3FB8;
+  --erp-field:         #DFE0EB;
+  --erp-th-bg:         #FBFBFF;
+  --erp-th:            #6D7086;
+  --erp-row:           #EBEBF3;
+  --erp-row-hover:     #FAF9FF;
+
   /* Modal backdrop */
   --overlay: rgba(15, 18, 34, 0.45);
 

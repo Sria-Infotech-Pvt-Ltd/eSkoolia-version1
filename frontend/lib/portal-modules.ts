@@ -60,7 +60,8 @@ function hasModuleAccess(module: ModuleRoute, me: MeData): boolean {
 
 /** Keep only the pages this person may open, and land on the first of them. */
 function withAllowedPages(module: ModuleRoute, me: MeData): ModuleRoute {
-  const sub = module.sub.filter((page) => !page.permission || hasPermission(page.permission, me));
+  const allowed = (page: { permission?: string | string[] }) => !page.permission || hasPermission(page.permission, me);
+  const sub = module.sub.filter(allowed).map((page) => (page.tabs ? { ...page, tabs: page.tabs.filter(allowed) } : page));
   const landingBlocked = module.sub.some((page) => page.path === module.path) && !sub.some((page) => page.path === module.path);
   return { ...module, sub, path: landingBlocked && sub[0] ? sub[0].path : module.path };
 }

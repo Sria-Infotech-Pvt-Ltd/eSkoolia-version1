@@ -27,14 +27,14 @@ export function WeekGridCard({ grid }: { grid: WeekGrid }) {
         <tbody>
           {grid.periods.map((period) => (
             <tr key={period.id}>
-              <td style={{ padding: "8px", borderBottom: "1px solid var(--bd)", fontSize: 12, color: "var(--ink-2)", whiteSpace: "nowrap" }}>
+              <td style={{ padding: "8px", borderBottom: "1px solid var(--erp-row)", fontSize: 12, color: "var(--ink-2)", whiteSpace: "nowrap" }}>
                 <strong>{period.name}</strong>
                 <div style={{ color: "var(--ink-3)", fontSize: 11 }}>{period.start_time} to {period.end_time}</div>
               </td>
               {grid.days.map((day) => {
                 const here = cells.get(`${day}|${period.id}`) ?? [];
                 return (
-                  <td key={day} style={{ padding: 4, borderBottom: "1px solid var(--bd)", verticalAlign: "top", minWidth: 110 }}>
+                  <td key={day} style={{ padding: 4, borderBottom: "1px solid var(--erp-row)", verticalAlign: "top", minWidth: 110 }}>
                     {here.map((slot) => (
                       <div
                         key={slot.id}

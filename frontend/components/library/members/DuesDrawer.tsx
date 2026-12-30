@@ -138,7 +138,7 @@ export function DuesDrawer({ memberId, can, onClose, onChanged, notify }: Props)
               <>
                 <h3 style={{ margin: "10px 0 6px", fontSize: 13, color: "var(--ink-3)" }}>PENDING CHARGES</h3>
                 {dues.pending_charges.map((charge) => (
-                  <div key={charge.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: "1px solid var(--bd)", fontSize: 13 }}>
+                  <div key={charge.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: "1px solid var(--erp-row)", fontSize: 13 }}>
                     <span>
                       {CHARGE_LABEL[charge.charge_type]}: <strong>{charge.amount}</strong>
                     </span>
@@ -162,7 +162,7 @@ export function DuesDrawer({ memberId, can, onClose, onChanged, notify }: Props)
             <h3 style={{ margin: "14px 0 6px", fontSize: 13, color: "var(--ink-3)" }}>BOOKS OUT</h3>
             {member.open_loans.length === 0 ? <p style={{ fontSize: 13, color: "var(--ink-3)", margin: 0 }}>No books out.</p> : null}
             {member.open_loans.map((loan) => (
-              <div key={loan.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--bd)", fontSize: 13 }}>
+              <div key={loan.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--erp-row)", fontSize: 13 }}>
                 <span>
                   {loan.title}
                   <span style={{ color: "var(--ink-3)" }}> due {loan.due_date}</span>

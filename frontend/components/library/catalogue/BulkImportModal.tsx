@@ -125,7 +125,7 @@ export function BulkImportModal({ onClose, onImported }: Props) {
             <Pill tone="ok">{preview.valid_count} valid</Pill>
             <Pill tone={preview.invalid_count ? "danger" : "neutral"}>{preview.invalid_count} invalid</Pill>
           </div>
-          <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid var(--bd)", borderRadius: 8 }}>
+          <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid var(--erp-field)", borderRadius: 8 }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr>

@@ -2,6 +2,7 @@ from django.db.models import Exists, OuterRef, Q
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from apps.core.name_search import full_name_q
@@ -225,11 +226,14 @@ class LibraryMemberViewSet(LibraryViewSet):
 
     @action(detail=False, methods=["get"], url_path="eligible")
     def eligible(self, request):
-        """Issue-desk roster: active members of a class or type, each with `eligible` and a reason code."""
+        """Issue-desk roster: active members of a class or type, or found by name or card, each with `eligible` and a reason code."""
         params = request.query_params
-        if not params.get("school_class") and not params.get("member_type"):
-            raise ValidationError({"school_class": "Give school_class or member_type."})
+        search = params.get("search", "").strip()
+        if not params.get("school_class") and not params.get("member_type") and len(search) < 2:
+            raise ValidationError({"school_class": "Give school_class, member_type or a search of at least 2 characters."})
         queryset = self.get_queryset().filter(is_active=True)
+        if search:
+            queryset = SearchFilter().filter_queryset(request, queryset, self)
         if params.get("school_class"):
             queryset = queryset.filter(student__current_class_id=self._int("school_class"))
         if params.get("member_type"):

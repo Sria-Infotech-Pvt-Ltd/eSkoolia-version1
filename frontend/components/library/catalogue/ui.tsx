@@ -8,7 +8,7 @@ import { LibraryApiError } from "@/hooks/useLibraryApi";
 export const inputStyle = {
   width: "100%",
   height: 36,
-  border: "1px solid var(--bd-2)",
+  border: "1px solid var(--erp-field)",
   borderRadius: 8,
   padding: "0 10px",
   background: "var(--bg-1)",
@@ -34,7 +34,7 @@ export function Pill({ tone = "neutral", children }: { tone?: Tone; children: Re
   return (
     <span
       style={{
-        display: "inline-block", padding: "2px 9px", borderRadius: 999, background: bg, color: fg,
+        display: "inline-block", padding: "3px 8px", borderRadius: 999, background: bg, color: fg,
         fontSize: 11, fontWeight: 600, whiteSpace: "nowrap",
       }}
     >
@@ -48,30 +48,8 @@ export function Btn({
   small,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "danger" | "ghost"; small?: boolean }) {
-  const styles = {
-    primary: { background: "var(--pu)", color: "var(--bg-1)", border: "1px solid var(--pu)" },
-    secondary: { background: "var(--bg-1)", color: "var(--ink-1)", border: "1px solid var(--bd-3)" },
-    danger: { background: "var(--danger)", color: "var(--bg-1)", border: "1px solid var(--danger)" },
-    ghost: { background: "transparent", color: "var(--pu-deep)", border: "1px solid transparent" },
-  }[variant];
-  return (
-    <button
-      type="button"
-      {...props}
-      style={{
-        ...styles,
-        height: small ? 28 : 36,
-        padding: small ? "0 10px" : "0 14px",
-        borderRadius: 8,
-        fontSize: small ? 12 : 13,
-        fontWeight: 600,
-        cursor: props.disabled ? "not-allowed" : "pointer",
-        opacity: props.disabled ? 0.55 : 1,
-        whiteSpace: "nowrap",
-        ...props.style,
-      }}
-    />
-  );
+  const look = variant === "secondary" ? "" : ` erp-btn--${variant}`;
+  return <button type="button" {...props} className={`erp-btn${look}${small ? " erp-btn--small" : ""}${props.className ? ` ${props.className}` : ""}`} />;
 }
 
 export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
@@ -127,10 +105,10 @@ export function Modal({
       <div
         style={{
           width: "100%", maxWidth: width, background: "var(--bg-1)", borderRadius: 14, boxShadow: "var(--sh-3)",
-          border: "1px solid var(--bd)",
+          border: "1px solid var(--erp-line)",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 18px", borderBottom: "1px solid var(--bd)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 18px", borderBottom: "1px solid var(--erp-row)" }}>
           <h2 style={{ margin: 0, fontSize: 16, color: "var(--ink-1)" }}>{title}</h2>
           <Btn variant="ghost" small onClick={onClose} aria-label="Close">
             Close
@@ -138,7 +116,7 @@ export function Modal({
         </div>
         <div style={{ padding: 18 }}>{children}</div>
         {footer ? (
-          <div style={{ padding: "12px 18px", borderTop: "1px solid var(--bd)", display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <div style={{ padding: "12px 18px", borderTop: "1px solid var(--erp-row)", display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
             {footer}
           </div>
         ) : null}
@@ -201,7 +179,7 @@ export function SkeletonRows({ rows = 6, columns = 6 }: { rows?: number; columns
     <div aria-busy="true" aria-label="Loading">
       <style>{"@keyframes libpulse{0%,100%{opacity:.55}50%{opacity:1}}"}</style>
       {Array.from({ length: rows }, (_, r) => (
-        <div key={r} style={{ display: "grid", gridTemplateColumns: `repeat(${columns}, 1fr)`, gap: 12, padding: "12px 8px", borderBottom: "1px solid var(--bd)" }}>
+        <div key={r} style={{ display: "grid", gridTemplateColumns: `repeat(${columns}, 1fr)`, gap: 12, padding: "12px 8px", borderBottom: "1px solid var(--erp-row)" }}>
           {Array.from({ length: columns }, (_, c) => (
             <div key={c} style={{ height: 14, borderRadius: 6, background: "var(--bg-3)", animation: "libpulse 1.2s ease-in-out infinite" }} />
           ))}
@@ -266,5 +244,5 @@ export function Dot({ color }: { color: string }) {
   return <span aria-hidden="true" style={{ display: "inline-block", width: 10, height: 10, borderRadius: 999, background: color, marginRight: 6 }} />;
 }
 
-export const thStyle = { textAlign: "left", padding: "8px 8px", fontSize: 11, color: "var(--ink-3)", fontWeight: 700, borderBottom: "1px solid var(--bd-2)", whiteSpace: "nowrap" } as const;
-export const tdStyle = { padding: "10px 8px", fontSize: 13, color: "var(--ink-1)", borderBottom: "1px solid var(--bd)", verticalAlign: "middle" } as const;
+export const thStyle = { textAlign: "left", padding: "10px", fontSize: 11, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", background: "var(--erp-th-bg)", color: "var(--erp-th)", borderBottom: "1px solid var(--erp-row)", whiteSpace: "nowrap" } as const;
+export const tdStyle = { padding: "10px", fontSize: 12.5, color: "var(--ink-1)", borderBottom: "1px solid var(--erp-row)", verticalAlign: "middle" } as const;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErpPage } from "@/components/common/ErpPage";
 import { LibraryApiError, listStockAudits, startStockAudit } from "@/hooks/useLibraryApi";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { StockAudit } from "@/types/library";
@@ -106,8 +107,8 @@ export function StockCheckPage() {
   return (
     <Shell>
       {can("library.stock_audits.run") ? (
-        <section style={{ background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: 16, marginBottom: 16 }} aria-label="Start a stock check">
-          <h2 style={{ margin: "0 0 8px", fontSize: 15, color: "var(--ink-1)" }}>Start a stock check</h2>
+        <section style={{ background: "var(--bg-1)", border: "1px solid var(--erp-line)", borderRadius: 14, padding: 16, marginBottom: 16 }} aria-label="Start a stock check">
+          <h2 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 600, color: "var(--ink-1)" }}>Start a stock check</h2>
           <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--ink-3)" }}>Only copies on the shelf are checked. Issued, lost, damaged and withdrawn copies are left out.</p>
           <div style={{ display: "flex", gap: 10, alignItems: "end", flexWrap: "wrap" }}>
             <RackPicker value={rack} onChange={setRack} />
@@ -134,7 +135,7 @@ export function StockCheckPage() {
               ))}
             </div>
           ) : null}
-          <div style={{ overflowX: "auto", background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 12, padding: "4px 8px" }}>
+          <div className="erp-table-wrap">
             <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 720 }}>
               <thead>
                 <tr>
@@ -182,13 +183,8 @@ export function StockCheckPage() {
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto", padding: "20px 24px 40px" }}>
-      <div style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, color: "var(--ink-1)" }}>Stock check</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Walk the shelves, tick what you find, and see what is missing</p>
-      </div>
+    <ErpPage title="Stock" accent="check" sub="Walk the shelves, tick what you find, and see what is missing">
       {children}
-    </div>
+    </ErpPage>
   );
 }
-

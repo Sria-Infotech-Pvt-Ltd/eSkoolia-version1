@@ -465,6 +465,23 @@ def test_eligible_needs_a_filter_and_a_valid_book_and_stays_in_school(librarian_
     assert librarian_client.get(f"{MEMBERS}eligible/?member_type=alien").status_code == 400
 
 
+def test_eligible_finds_a_borrower_by_name_or_card_without_a_class(librarian_client, school, other_school):
+    asha = _student(school, "S-ASHA")
+    asha.first_name, asha.last_name = "Asha", "Rao"
+    asha.save()
+    LibraryMember.objects.create(school=school, member_type="student", card_no="CARD-77", student=asha)
+    outsider = _student(other_school, "S-OUT")
+    outsider.first_name, outsider.last_name = "Asha", "Rao"
+    outsider.save()
+    LibraryMember.objects.create(school=other_school, member_type="student", card_no="CARD-78", student=outsider)
+
+    def found(term):
+        return [r["card_no"] for r in librarian_client.get(f"{MEMBERS}eligible/", {"search": term}).json()["results"]]
+
+    assert found("asha rao") == ["CARD-77"] and found("card-7") == ["CARD-77"] and found("nobody") == []
+    assert librarian_client.get(f"{MEMBERS}eligible/", {"search": " a "}).status_code == 400
+
+
 def test_eligible_roster_uses_the_issue_view_code(school, member):
     assert client_for(make_user(school, ["library.book_issues.view"])).get(f"{MEMBERS}eligible/?member_type=staff").status_code == 200
     assert client_for(make_user(school, ["library.library_members.view"])).get(f"{MEMBERS}eligible/?member_type=staff").status_code == 403

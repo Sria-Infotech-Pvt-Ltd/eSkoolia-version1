@@ -56,7 +56,7 @@ export function HoldsPanel({ bookId, bookTitle, member, can, notify, onChanged, 
   };
 
   return (
-    <section style={{ background: "var(--warn-soft)", borderRadius: 12, padding: 14, marginTop: 12 }}>
+    <section style={{ background: "var(--warn-soft)", borderRadius: 14, padding: 14, marginTop: 12 }}>
       <h3 style={{ margin: "0 0 6px", fontSize: 14, color: "var(--warn)" }}>{heading ?? `No copy of ${bookTitle} is on the shelf`}</h3>
       {can("library.holds.create") ? (
         <div style={{ marginBottom: 8 }}>

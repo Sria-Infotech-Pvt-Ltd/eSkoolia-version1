@@ -187,7 +187,7 @@ export function ModuleSubNav() {
               >
                 {!mod.cleanTabs && <SubIcon size={12} strokeWidth={1.8} />}
                 {s.label}
-                {s.path === '/library/lost-damaged' && lostPending > 0 && (
+                {s.path === '/library/issue-desk' && lostPending > 0 && (
                   <span
                     aria-label={`${lostPending} pending`}
                     style={{

@@ -68,6 +68,8 @@ export interface SubRoute {
   icon?: LucideIcon;
   /** One code or module prefix, or several of which any one is enough. */
   permission?: string | string[];
+  /** Screens shown as tabs of this page. They have no menu item, but search and the assistant find them. Each path redirects to its tab. */
+  tabs?: { label: string; path: string; permission?: string | string[] }[];
 }
 
 export interface ModuleRoute {
@@ -294,17 +296,30 @@ export const MODULES: ModuleRoute[] = [
     ic: '#BE185D',
     permission: 'library',
     sub: [
-      { label: 'Console', path: '/library/console', icon: LayoutGrid, permission: 'library.console.view' },
-      { label: 'Catalogue', path: '/library/catalogue', icon: BookOpen },
-      { label: 'Acquisitions', path: '/library/acquisitions', icon: Package },
-      { label: 'Periods and Occupancy', path: '/library/periods', icon: Calendar, permission: 'library.periods.view' },
-      { label: 'Issue Desk', path: '/library/issue-desk', icon: BookmarkCheck, permission: 'library.book_issues.view' },
-      { label: 'Lost and Damaged', path: '/library/lost-damaged', icon: AlertTriangle, permission: 'library.lost_damaged.view' },
-      { label: 'Members', path: '/library/members', icon: Users },
-      { label: 'Transactions and Logs', path: '/library/transactions', icon: FileText, permission: 'library.activity_logs.view' },
-      { label: 'Reports', path: '/library/reports', icon: BarChart2, permission: 'library.reports.view' },
-      { label: 'Stock Check', path: '/library/stock-check', icon: ClipboardList, permission: 'library.stock_audits.view' },
-      { label: 'Settings', path: '/library/settings', icon: Settings, permission: 'library.settings.view' },
+      {
+        label: 'Overview', path: '/library/console', icon: LayoutGrid, permission: ['library.console.view', 'library.periods.view'],
+        tabs: [{ label: 'Class Visits', path: '/library/periods', permission: 'library.periods.view' }],
+      },
+      {
+        label: 'Issue & Return', path: '/library/issue-desk', icon: BookmarkCheck, permission: ['library.book_issues.view', 'library.lost_damaged.view'],
+        tabs: [{ label: 'Lost and Damaged', path: '/library/lost-damaged', permission: 'library.lost_damaged.view' }],
+      },
+      {
+        label: 'Books', path: '/library/catalogue', icon: BookOpen,
+        permission: ['library.books.view', 'library.budgets.view', 'library.purchase_orders.view', 'library.donations', 'library.book_requests.view', 'library.stock_audits.view'],
+        tabs: [
+          { label: 'Acquisitions', path: '/library/acquisitions', permission: ['library.budgets.view', 'library.purchase_orders.view', 'library.donations', 'library.book_requests.view'] },
+          { label: 'Stock Check', path: '/library/stock-check', permission: 'library.stock_audits.view' },
+        ],
+      },
+      { label: 'Members', path: '/library/members', icon: Users, permission: 'library.library_members.view' },
+      {
+        label: 'Reports & Settings', path: '/library/reports', icon: BarChart2, permission: ['library.reports.view', 'library.activity_logs.view', 'library.settings.view'],
+        tabs: [
+          { label: 'Activity Log', path: '/library/transactions', permission: 'library.activity_logs.view' },
+          { label: 'Settings', path: '/library/settings', permission: 'library.settings.view' },
+        ],
+      },
     ],
   },
   {
@@ -440,15 +455,15 @@ export const MODULES: ModuleRoute[] = [
 /** Every module and page as one flat list, for search. */
 export const flattenModules = (modules: ModuleRoute[]) => modules.flatMap((m) => [
   { modId: m.id, label: m.name, path: m.path, icon: m.icon, bg: m.bg, ic: m.ic, permission: m.permission },
-  ...m.sub.map((s) => ({
+  ...m.sub.flatMap((s) => [s, ...(s.tabs ?? [])].map((page) => ({
     modId: m.id,
-    label: s.label,
-    path: s.path,
+    label: page.label,
+    path: page.path,
     icon: s.icon ?? m.icon,
     bg: m.bg,
     ic: m.ic,
-    permission: s.permission ?? m.permission,
-  })),
+    permission: page.permission ?? m.permission,
+  }))),
 ]);
 
 export const FLAT_INDEX = flattenModules(MODULES);
