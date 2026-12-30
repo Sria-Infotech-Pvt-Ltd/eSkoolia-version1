@@ -121,3 +121,55 @@ body:has(#main-content) { --primary: var(--erp-primary); --primary-soft: var(--p
 @media print {
   .erp-page, .erp-frame { padding: 0; border: 0; background: none; }
 }
+
+/* Absences reported by parents (Student Attendance, office and teacher) */
+.absences { margin-bottom: 16px; overflow: hidden; container-type: inline-size; }
+.absences__head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 20px; }
+.absences__icon {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px;
+  background: var(--pu-soft); color: var(--pu-deep); flex-shrink: 0;
+}
+.absences__title { flex: 1 1 260px; min-width: 0; }
+.absences__title h2 { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink-1); }
+.absences__title p { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.absences__counts { display: flex; gap: 8px; }
+.absences__pill {
+  display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  background: var(--pu-soft); color: var(--pu-deep);
+}
+.absences__pill--today { background: var(--danger-soft); color: var(--danger-ink, var(--danger)); }
+.absences__table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; color: var(--ink-1); }
+.absences__table th {
+  padding: 9px 12px; text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--ink-2); background: var(--bg-2); white-space: nowrap;
+}
+.absences__table td { padding: 10px 12px; border-top: 1px solid var(--erp-line); vertical-align: middle; overflow-wrap: anywhere; }
+.absences__table :is(th, td):first-child { padding-left: 20px; }
+.absences__table :is(th, td):last-child { padding-right: 20px; text-align: right; }
+.absences__table tbody tr:hover > td { background: var(--erp-row-hover); }
+.absences__table small { display: block; margin-top: 1px; font-size: 12px; color: var(--ink-2); }
+.absences__student { display: flex; align-items: center; gap: 10px; }
+.absences__avatar {
+  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--pu-soft); color: var(--pu-deep); font-size: 11.5px; font-weight: 700; flex-shrink: 0;
+}
+.absences__dates { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.absences__more {
+  display: block; width: 100%; padding: 10px; border: 0; border-top: 1px solid var(--erp-line); background: none;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--pu-deep); cursor: pointer;
+}
+.absences__more:hover { background: var(--erp-row-hover); }
+.absences__table th:nth-child(1) { width: 21%; }
+.absences__table th:nth-child(2) { width: 12%; }
+.absences__table th:nth-child(4) { width: 15%; }
+.absences__table th:nth-child(5) { width: 194px; }
+.absences__table th:nth-child(6) { width: 112px; }
+/* Narrow screens: each student becomes a small card, nothing scrolls sideways. */
+@container (max-width: 760px) {
+  .absences__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .absences__table, .absences__table tbody, .absences__table tr, .absences__table td { display: block; }
+  .absences__table tr { padding: 12px 16px; border-top: 1px solid var(--erp-line); }
+  .absences__table tbody tr:hover > td { background: none; }
+  .absences__table tr > td, .absences__table tr > td:first-child, .absences__table tr > td:last-child { display: flex; gap: 12px; padding: 3px 0; border: 0; text-align: left; }
+  .absences__table td[data-label]::before { content: attr(data-label); flex: 0 0 92px; font-size: 12px; color: var(--ink-2); }
+}
