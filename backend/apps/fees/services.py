@@ -3,6 +3,7 @@ from decimal import ROUND_DOWN, Decimal
 from zoneinfo import ZoneInfo
 
 from django.db import models, transaction
+from django.db.models.functions import Coalesce
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AbstractBaseUser
 from django.utils import timezone
@@ -52,6 +53,23 @@ def schedule_total(schedule):
 
 def school_today():
     return timezone.now().astimezone(SCHOOL_TZ).date()
+
+
+def overdue_fees(school_id, today=None):
+    """Every fee of the school past its due date with money still owed: `total_posted` is paid, `net_due_val` is owed."""
+    money = models.DecimalField(max_digits=12, decimal_places=2)
+    posted = (
+        Payment.objects.filter(assignment=models.OuterRef("pk"), status="posted").order_by()
+        .values("assignment").annotate(s=models.Sum("amount_paid")).values("s")
+    )
+    net = models.F("amount") - models.F("discount_amount") - models.F("concession_amount")
+    return (
+        FeeAssignment.objects.filter(student__school_id=school_id, due_date__lt=today or school_today())
+        .annotate(total_posted=Coalesce(models.Subquery(posted), Decimal("0.00")))
+        .annotate(net_due_val=models.ExpressionWrapper(net - models.F("total_posted"), output_field=money))
+        .filter(net_due_val__gt=0)
+        .select_related("student", "fees_type", "student__current_class")
+    )
 
 
 def paid_between(start, end) -> models.Q:

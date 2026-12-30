@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
-from django.db.models import Avg, Count, F, Q, Sum
+from django.db.models import Avg, Count, F, Min, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 
 from apps.attendance.models import StudentAttendance
 from apps.behaviour.models import AssignedIncident
-from apps.core.models import Item
+from apps.core.models import Class, Item, Section
 from apps.exams.models import ExamMarkRegister
 from apps.fees.models import Payment
-from apps.fees.services import paid_between
+from apps.fees.services import PENDING_PAYMENT_STATUSES, overdue_fees, paid_between, school_today
 from apps.finance.models import LedgerEntry
 from apps.hr.models import StaffAttendance
 from apps.library.models import BookIssue
@@ -69,7 +70,8 @@ class ReportQueryService:
         if filters.get("method"):
             queryset = queryset.filter(method=filters["method"])
         # Reversed and failed payments are not money collected; ask for them by status.
-        queryset = queryset.filter(status=filters.get("status") or "posted")
+        wanted = filters.get("status") or "posted"
+        queryset = queryset.filter(status__in=PENDING_PAYMENT_STATUSES) if wanted == "waiting" else queryset.filter(status=wanted)
         if filters.get("keyword"):
             keyword = filters["keyword"]
             queryset = queryset.filter(
@@ -79,6 +81,37 @@ class ReportQueryService:
             )
 
         return queryset.order_by("-paid_at", "-id")
+
+    @staticmethod
+    def fees_due(school_id: int, filters: dict):
+        today = school_today()
+        queryset = overdue_fees(school_id, today).select_related("student__current_section", "student__guardian")
+        queryset = ReportQueryService._apply_date_range(queryset, "due_date", filters.get("start_date"), filters.get("end_date"))
+        if filters.get("student_id"):
+            queryset = queryset.filter(student_id=filters["student_id"])
+        if filters.get("class_id"):
+            queryset = queryset.filter(student__current_class_id=filters["class_id"])
+        if filters.get("section_id"):
+            queryset = queryset.filter(student__current_section_id=filters["section_id"])
+        if filters.get("overdue"):
+            first, _, last = filters["overdue"].rstrip("+").partition("-")
+            queryset = queryset.filter(due_date__lte=today - timedelta(days=int(first)))
+            if last:
+                queryset = queryset.filter(due_date__gte=today - timedelta(days=int(last)))
+        if filters.get("tier"):  # as on Dues & Reminders: by the student's oldest unpaid fee, all of the student's fees together
+            late = {"1": (1, 15), "2": (16, 30), "3": (31, None)}[filters["tier"]]
+            oldest = overdue_fees(school_id, today).order_by().values("student_id").annotate(oldest=Min("due_date")).filter(
+                oldest__lte=today - timedelta(days=late[0]))
+            if late[1]:
+                oldest = oldest.filter(oldest__gte=today - timedelta(days=late[1]))
+            queryset = queryset.filter(student_id__in=[student for student, _ in oldest.values_list("student_id", "oldest")])
+        if filters.get("keyword"):
+            keyword = filters["keyword"]
+            queryset = queryset.filter(
+                Q(student__admission_no__icontains=keyword) | _by_name("student__first_name", "student__last_name", keyword)
+                | Q(fees_type__name__icontains=keyword)
+            )
+        return queryset.order_by("due_date", "student__first_name", "id")
 
     @staticmethod
     def accounts_expense(school_id: int, filters: dict):
@@ -113,6 +146,7 @@ class ReportQueryService:
                 Q(account__name__icontains=keyword)
                 | Q(account__code__icontains=keyword)
                 | Q(reference_no__icontains=keyword)
+                | Q(description__icontains=keyword)
             )
 
         return queryset.order_by("-entry_date", "-id")
@@ -162,11 +196,14 @@ class ReportQueryService:
 
     @staticmethod
     def student_attendance(school_id: int, filters: dict):
-        queryset = StudentAttendance.objects.select_related(
-            "student",
-            "student__current_class",
-            "student__current_section",
-        ).filter(school_id=school_id).only(
+        # The class the child was in on that day, not the one they are in now. Old rows without it use today's class.
+        def then(model, field, name):
+            return Coalesce(Subquery(model.objects.filter(pk=OuterRef(field)).values(name)[:1]), F(f"student__current_{field[:-3]}__{name}"))
+
+        queryset = StudentAttendance.objects.select_related("student").filter(school_id=school_id).annotate(
+            class_then=then(Class, "class_id", "name"), section_then=then(Section, "section_id", "name"),
+            class_order=then(Class, "class_id", "numeric_order"),
+        ).only(
             "id",
             "attendance_date",
             "attendance_type",
@@ -174,8 +211,6 @@ class ReportQueryService:
             "student__admission_no",
             "student__first_name",
             "student__last_name",
-            "student__current_class__name",
-            "student__current_section__name",
         )
 
         queryset = ReportQueryService._apply_date_range(
@@ -188,9 +223,9 @@ class ReportQueryService:
         if filters.get("student_id"):
             queryset = queryset.filter(student_id=filters["student_id"])
         if filters.get("class_id"):
-            queryset = queryset.filter(class_id=filters["class_id"])
+            queryset = queryset.filter(Q(class_id=filters["class_id"]) | Q(class_id=None, student__current_class_id=filters["class_id"]))
         if filters.get("section_id"):
-            queryset = queryset.filter(section_id=filters["section_id"])
+            queryset = queryset.filter(Q(section_id=filters["section_id"]) | Q(section_id=None, student__current_section_id=filters["section_id"]))
         if filters.get("attendance_type"):
             queryset = queryset.filter(attendance_type=filters["attendance_type"])
 
@@ -242,8 +277,15 @@ class ReportQueryService:
                 Q(student__admission_no__icontains=keyword) | _by_name("student__first_name", "student__last_name", keyword)
                 | Q(subject__name__icontains=keyword) | Q(exam_term__title__icontains=keyword)
             )
+        if filters.get("result") == "absent":
+            queryset = queryset.filter(is_absent=True)
+        elif filters.get("result"):
+            queryset = queryset.filter(is_absent=False, **{f"total_gpa_point__{'gt' if filters['result'] == 'pass' else 'lte'}": 0})
 
-        return queryset.order_by("student_id", "id")
+        return queryset.order_by(
+            "exam_term_id", "school_class__numeric_order", "school_class__name", "section__name",
+            "student__first_name", "student__last_name", "student_id", "subject__name", "id",
+        )
 
     @staticmethod
     def exam_result_summary(school_id: int, filters: dict):
@@ -266,18 +308,19 @@ class ReportQueryService:
         # One row per student first: a child passes only when every paper is passed,
         # and is absent only when every paper was missed.
         papers = queryset.values(
-            "student_id", exam_term_name=F("exam_term__title"), class_name=F("school_class__name"), section_name=F("section__name"),
+            "student_id", "exam_term_id", exam_term_name=F("exam_term__title"), class_order=F("school_class__numeric_order"),
+            class_name=F("school_class__name"), section_name=F("section__name"),
         ).annotate(
             sat=Count("id", filter=Q(is_absent=False)),
             missed=Count("id", filter=Q(is_absent=True)),
             failed=Count("id", filter=Q(is_absent=False, total_gpa_point__lte=0)),
-            marks=Sum("total_marks"), points=Sum("total_gpa_point"), count=Count("id"),
+            marks=Sum("total_marks", filter=Q(is_absent=False)), points=Sum("total_gpa_point", filter=Q(is_absent=False)),
         ).order_by()
         rows = {}
         for paper in papers:
-            key = (paper["exam_term_name"] or "", paper["class_name"] or "", paper["section_name"] or "")
+            key = (paper["exam_term_id"], paper["class_order"], paper["class_name"] or "", paper["section_name"] or "")
             row = rows.setdefault(key, {
-                "exam_term_name": key[0], "class_name": key[1], "section_name": key[2],
+                "exam_term_name": paper["exam_term_name"] or "", "class_name": key[2], "section_name": key[3],
                 "total_students": 0, "absent_students": 0, "pass_students": 0, "fail_students": 0,
                 "marks": 0, "points": 0, "count": 0,
             })
@@ -290,10 +333,11 @@ class ReportQueryService:
                 row["pass_students"] += 1
             row["marks"] += paper["marks"] or 0
             row["points"] += paper["points"] or 0
-            row["count"] += paper["count"]
+            row["count"] += paper["sat"]
         for row in rows.values():
-            row["avg_marks"] = row["marks"] / row["count"]
-            row["avg_gpa"] = row["points"] / row["count"]
+            # A paper that was missed has no marks. It is not a zero in the average.
+            row["avg_marks"] = row["marks"] / row["count"] if row["count"] else None
+            row["avg_gpa"] = row["points"] / row["count"] if row["count"] else None
         return [rows[key] for key in sorted(rows)]
 
     @staticmethod
@@ -328,7 +372,9 @@ class ReportQueryService:
             filters.get("end_date"),
         )
 
-        if filters.get("status"):
+        if filters.get("status") == "overdue":
+            queryset = queryset.filter(status="issued", due_date__lt=school_today())
+        elif filters.get("status"):
             queryset = queryset.filter(status=filters["status"])
         if filters.get("member_type"):
             queryset = queryset.filter(member__member_type=filters["member_type"])
@@ -375,10 +421,10 @@ class ReportQueryService:
             )
             .annotate(
                 students_count=Count("student_id", distinct=True),
-                avg_marks=Avg("total_marks"),
-                avg_gpa=Avg("total_gpa_point"),
+                avg_marks=Avg("total_marks", filter=Q(is_absent=False)),
+                avg_gpa=Avg("total_gpa_point", filter=Q(is_absent=False)),
             )
-            .order_by("class_name", "section_name", "subject_name")
+            .order_by("school_class__numeric_order", "class_name", "section_name", "subject_name")
         )
 
     @staticmethod
@@ -456,9 +502,10 @@ class ReportQueryService:
             queryset = queryset.filter(
                 Q(admission_no__icontains=keyword)
                 | _by_name("first_name", "last_name", keyword)
+                | Q(transport_route__title__icontains=keyword) | Q(vehicle__vehicle_no__icontains=keyword)
             )
 
-        return queryset.order_by("first_name", "last_name")
+        return queryset.order_by("first_name", "last_name", "id")
 
     @staticmethod
     def inventory_stock(school_id: int, filters: dict):

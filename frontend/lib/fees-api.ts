@@ -533,10 +533,7 @@ export const feesApi = {
       pct_collected: number;
     }>("/api/v1/fees/dues/summary/"),
 
-  getDuesByClass: (tier?: string) =>
-    apiRequestWithRefresh<DuesClassGroup[]>(
-      `/api/v1/fees/dues/by-class/${tier ? `?tier=${tier}` : ""}`
-    ),
+  getDuesByClass: () => apiRequestWithRefresh<DuesClassGroup[]>("/api/v1/fees/dues/by-class/"),
 
   getDueInteractions: (studentId: string) =>
     apiRequestWithRefresh<DueInteraction[]>(
@@ -556,15 +553,16 @@ export const feesApi = {
       body: JSON.stringify(data),
     }),
 
-  resolveStudentDue: (studentId: string, note?: string) =>
-    apiRequestWithRefresh<DueInteraction>("/api/v1/fees/dues/resolve/", {
+  /** Takes what is overdue off the student's fees. The money is given up for good. */
+  writeOffDues: (studentId: string, note: string) =>
+    apiRequestWithRefresh<DueInteraction & { waived: string }>("/api/v1/fees/dues/resolve/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ student_id: studentId, note }),
+      body: JSON.stringify({ student_id: studentId, note, write_off: true }),
     }),
 
   sendDueReminders: (studentIds: string[], message: string) =>
-    apiRequestWithRefresh<{ sent: number; interaction_ids: number[] }>(
+    apiRequestWithRefresh<{ sent: number; interaction_ids: number[]; not_reached: { id: string; name: string; phone: string }[] }>(
       "/api/v1/fees/dues/send-reminder/",
       {
         method: "POST",
@@ -572,11 +570,6 @@ export const feesApi = {
         body: JSON.stringify({ student_ids: studentIds, message }),
       }
     ),
-
-  exportDuesCSV: () =>
-    fetch(`${API_BASE_URL}/api/v1/fees/dues/export-csv/`, {
-      headers: { Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("school_erp_access_token") || "" : ""}` },
-    }),
 
   yearEndReportCSV: (reportType: string) =>
     fetch(`${API_BASE_URL}/api/v1/fees/year-end/report/?report_type=${reportType}`, {
@@ -622,9 +615,11 @@ export type YearEndFeeAmountRow = {
 };
 
 export type DuesClassGroup = {
+  id: number | null;
   cls: string;
   total_students: number;
   assigned_students: number;
+  amount_due: string;
   students: DueStudent[];
 };
 
@@ -633,10 +628,23 @@ export type DueStudent = {
   name: string;
   admNo: string;
   cls: string;
+  section: string;
+  guardian: string;
+  phone: string;
+  /** False: the parents have no login, so a reminder cannot reach them. */
+  has_login: boolean;
   amount_due: string;
   days_overdue: number;
+  /** By the oldest unpaid fee: 1 up to 15 days late, 2 up to 30, 3 more. */
+  tier: 1 | 2 | 3;
+  fees: { id: number; name: string; due_date: string; amount: string; paid: string; days_overdue: number }[];
+  /** What the school's late-fee rule comes to. Null without a rule; amount is null when the rule is not a plain amount per day. */
+  late_fee: { rule: string; grace_days: number; cap: string | null; chargeable_days: number; amount: string | null } | null;
   last_reminder: string | null;
-  status: "Overdue" | "Payment Watch" | "Escalated" | "Defaulter";
+  last_contact: string | null;
+  last_note: string;
+  agreed_amount: string | null;
+  agreed_date: string | null;
   is_resolved: boolean;
 };
 

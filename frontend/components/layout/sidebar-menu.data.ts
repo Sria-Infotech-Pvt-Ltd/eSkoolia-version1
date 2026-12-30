@@ -107,7 +107,7 @@ export const sidebarMenu: SidebarItem[] = [
       { id: "staff-report", name: "Staff Report", route: "/hr/directory" },
       { id: "staff-attendance-report", name: "Staff Attendance", route: "/reports/hr/staff-attendance" },
       { id: "fees-report", name: "Fees Report", route: "/reports/accounts/fee-collection" },
-      { id: "fees-due-report", name: "Fees Due", route: "/fees/dues-reminders" },
+      { id: "fees-due-report", name: "Fees Due", route: "/reports/accounts/fees-due" },
       { id: "library-issue-report", name: "Library Issue", route: "/reports/library/issue-return" },
       { id: "transport-report", name: "Transport Report", route: "/reports/transport/student" },
       { id: "inventory-stock-report", name: "Inventory Stock", route: "/reports/inventory/stock" },

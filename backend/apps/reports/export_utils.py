@@ -57,7 +57,7 @@ def export_csv(rows: Iterable[dict], columns: Sequence[tuple[str, str]], filenam
     response["Content-Disposition"] = f'attachment; filename="{filename}.csv"'
     return response
 
-def export_excel(rows: Iterable[dict], columns: Sequence[tuple[str, str]], filename: str) -> HttpResponse:
+def export_excel(rows: Iterable[dict], columns: Sequence[tuple[str, str]], filename: str, title="Report", about=()) -> HttpResponse:
     try:
         from openpyxl import Workbook
         from openpyxl.styles import Font
@@ -87,6 +87,14 @@ def export_excel(rows: Iterable[dict], columns: Sequence[tuple[str, str]], filen
             widths[i] = max(widths[i], 16 if isinstance(cell.value, datetime) else len(str(cell.value or "")))
     for i, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(i)].width = min(width, 48) + 2
+
+    if about:  # what was asked for, on a page of its own so the list stays clean
+        notes = workbook.create_sheet("About")
+        for line in (("Report", title), *about):
+            notes.append([_cell(part) for part in line])
+        for cell in notes["A"]:
+            cell.font = Font(bold=True)
+        notes.column_dimensions["A"].width, notes.column_dimensions["B"].width = 20, 48
 
     output = BytesIO()
     workbook.save(output)
@@ -137,7 +145,7 @@ def _fit_to_page(table_rows, page_width):
 
 
 def export_pdf(
-    rows: Iterable[dict], columns: Sequence[tuple[str, str]], filename: str, title: str, school=None,
+    rows: Iterable[dict], columns: Sequence[tuple[str, str]], filename: str, title: str, school=None, about=(),
 ) -> HttpResponse:
     try:
         from reportlab.lib import colors
@@ -179,7 +187,9 @@ def export_pdf(
 
     story = [
         *reportlab_header(school, document.width),
-        Paragraph(title, styles["Heading2"]), Spacer(1, 12), table,
+        Paragraph(escape(title), styles["Heading2"]),
+        *([Paragraph(" &nbsp;|&nbsp; ".join(f"<b>{escape(label)}:</b> {escape(text)}" for label, text in about), styles["BodyText"])] if about else []),
+        Spacer(1, 12), table,
     ]
     document.build(story)
 
@@ -197,14 +207,15 @@ def build_export_response(
     title: str,
     school=None,
     total=None,
+    about=(),
 ) -> HttpResponse:
-    """`school` puts that school's document header on the PDF; `total` is (column key, amount)."""
+    """`school` puts that school's document header on the PDF; `total` is (column key, amount); `about` says what was asked for."""
     if total and rows:
         rows = [*rows, _total_row(columns, total)]
     if export_format == "csv":
         return export_csv(rows, columns, filename)
     if export_format == "excel":
-        return export_excel(rows, columns, filename)
+        return export_excel(rows, columns, filename, title, about)
     if export_format == "pdf":
-        return export_pdf(rows, columns, filename, title, school)
+        return export_pdf(rows, columns, filename, title, school, about)
     raise ValueError(f"Unsupported export format: {export_format}")

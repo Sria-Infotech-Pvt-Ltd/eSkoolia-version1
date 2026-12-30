@@ -2,6 +2,7 @@
 import { ErpPage } from "@/components/common/ErpPage";
 import { toLocalISODate } from "@/lib/local-date";
 import { useState, useEffect, useCallback, useMemo, type CSSProperties } from 'react';
+import { STAGES } from '@/components/fees/dues/stages';
 import { feesApi, listData, DueStudent, DuesClassGroup, FeesSummary, FeesGroup, YearEndFeeAmountRow, AcademicYear } from '@/lib/fees-api';
 import { ConfirmationModal } from '@/components/common/ConfirmationModal';
 import { drawPdfHeader, loadPrintBranding } from '@/lib/document-branding';
@@ -144,31 +145,12 @@ export default function YearEndPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [t1, t2, t3, sum] = await Promise.allSettled([
-        feesApi.getDuesByClass('1'),
-        feesApi.getDuesByClass('2'),
-        feesApi.getDuesByClass('3'),
-        feesApi.assignmentsSummary(),
-      ] as const);
+      const [due, sum] = await Promise.allSettled([feesApi.getDuesByClass(), feesApi.assignmentsSummary()] as const);
 
-      const seen   = new Set<string>();
-      const clsMap = new Map<string, DueStudent[]>();
-      for (const res of [t1, t2, t3]) {
-        if (res.status !== 'fulfilled') continue;
-        for (const g of (res.value as DuesClassGroup[])) {
-          for (const st of g.students) {
-            if (seen.has(st.id)) continue;
-            seen.add(st.id);
-            if (!clsMap.has(g.cls)) clsMap.set(g.cls, []);
-            clsMap.get(g.cls)!.push(st);
-          }
-        }
+      // One call for everyone: each student comes once, with all that they owe.
+      if (due.status === 'fulfilled') {
+        setGroups(due.value.map(g => ({ ...g, total_students: g.students.length, assigned_students: g.students.length })));
       }
-      const merged: DuesClassGroup[] = [];
-      clsMap.forEach((students, cls) =>
-        merged.push({ cls, total_students: students.length, assigned_students: students.length, students })
-      );
-      setGroups(merged);
       if (sum.status === 'fulfilled') setSummary(sum.value as FeesSummary);
     } catch {}
     finally { setLoading(false); }
@@ -335,7 +317,7 @@ export default function YearEndPage() {
             [st.cls, 80],
             [`Rs.${Number(st.amount_due).toLocaleString('en-IN')}`, 110],
             [`${st.days_overdue} days`, 110],
-            [st.status, 110],
+            [STAGES[st.tier].label, 110],
           ];
           let vx = 36;
           vals.forEach(([txt, w]) => { doc.text(txt, vx, y + 11); vx += w; });

@@ -579,6 +579,7 @@ class StaffAttendance(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["school", "staff", "attendance_date"], name="uq_hr_staff_attendance"),
         ]
+        indexes = [models.Index(fields=["school", "attendance_date"], name="idx_hr_att_school_date")]
 
 
 class LeaveRequest(models.Model):

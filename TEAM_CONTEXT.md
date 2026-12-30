@@ -43,6 +43,12 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - Teachers: leave against the balance with a substitute and one or two approval levels, class updates, messages, remarks suggested from the marks.
 - Parents: absence reports, messages to the class teacher, calendar with exams, events and holidays, report cards after publishing only.
 
+**Reports**
+- One page (`components/reports/`) and one server class (`backend/apps/reports/base.py`) for all 13 reports. A new report is a list of columns, groups and headline figures.
+- Every report sorts, groups, hides columns, keeps its filters in the address and saves the same list as Excel, PDF or CSV.
+- Dues & Reminders: a student stands once, by the oldest unpaid fee. A write-off takes the money off the fees and needs the Carry Forward (add) permission. Parents without
+  a login cannot get a reminder and are listed for a call.
+
 **Library**: the team's five new pages (commit `ca5bd6b1`). **Look and motion**: `faef059c`; use `components/common/ErpPage.tsx` for new pages.
 
 **Safety**
@@ -56,9 +62,9 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 |---|---|
 | access_control | 0024_seed_sick_bay, 0025_private_details |
 | admissions | 0020_admission_waitlist_documents_visit |
-| admissions | 0020_admission_waitlist_documents_visit |
 | core | 0030_calendar_events |
 | exams | 0015_report_card_comments |
+| hr | 0046_attendance_by_school_and_date |
 | inbox (new app) | 0001_requests |
 | students | 0030_sick_bay |
 
