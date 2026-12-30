@@ -28,6 +28,12 @@ jest.mock('@/lib/api-auth', () => {
   };
 });
 
+const push = jest.fn();
+jest.mock('next/navigation', () => ({
+  ...jest.requireActual('next/navigation'),
+  useRouter: () => ({ push: (to: string) => push(to), replace: jest.fn(), back: jest.fn() }),
+}));
+
 const openStep = (name: string) =>
   fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.includes(name) && !b.textContent.includes('→'))!);
 
@@ -56,6 +62,8 @@ test('saving keeps the photo: its address is not sent back as a new photo', asyn
   await waitFor(() => expect(patched).not.toBeNull());
   expect(patched).not.toHaveProperty('staff_photo');
   expect(patched).toMatchObject({ first_name: 'Ravi', probation_value: '6' });
+  // and it goes back to the profile the edit was opened from
+  await waitFor(() => expect(push).toHaveBeenCalledWith('/hr/directory?staff=5'));
 });
 
 test('a wrong PAN stops the save', async () => {

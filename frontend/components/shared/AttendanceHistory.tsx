@@ -17,7 +17,7 @@ const LOOK: Record<Kind, { bg: string; color: string; dot: string }> = {
 };
 const kinds: Kind[] = ['P', 'A', 'L', 'F', 'H'];
 
-const currentYear = () => { const now = new Date(); return now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1; };
+export const currentYear = () => { const now = new Date(); return now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1; };
 const count = (rows: AttendanceRow[], kind: Kind) => rows.filter(r => r.attendance_type === kind).length;
 
 /** The same rule as the server (attendance/rates.py). A late student attended; staff "L" is leave. -1 when nothing was marked. */

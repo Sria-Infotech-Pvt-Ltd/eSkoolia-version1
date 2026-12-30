@@ -4101,7 +4101,7 @@ export function StudentAddPanel() {
         await persistFeePlan(studentId);
         setSuccess("Student updated successfully.");
         window.sessionStorage.setItem("students:list:flash", "Student updated successfully.");
-        goOn(Number(studentId), response?.credentials, "/students/list", 800);
+        goOn(Number(studentId), response?.credentials, `/students/list?student=${studentId}`, 800);
       } else {
         // Uploading a document already saved a DRAFT row with this admission
         // number: finish that one (a second POST would collide). Otherwise create.

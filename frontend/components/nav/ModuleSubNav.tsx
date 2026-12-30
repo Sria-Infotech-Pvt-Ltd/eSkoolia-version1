@@ -16,7 +16,10 @@ const FEES_SOON_BADGE_PATHS = new Set<string>([]);
 function findOwnerModule(pathname: string) {
   let match = MODULES.find(m => m.path === pathname);
   if (match) return match;
-  match = MODULES.find(m => m.sub.some(s => s.path === pathname));
+  // Reports also links to pages of other modules (the staff list, fees due): those belong to their own module.
+  const listed = MODULES.filter(m => m.sub.some(s => s.path === pathname));
+  const section = pathname.split('/')[1];
+  match = listed.find(m => m.path.split('/')[1] === section) ?? listed[0];
   if (match) return match;
   const byLength = [...MODULES]
     .filter(m => pathname.startsWith(m.path) && m.path !== '/')

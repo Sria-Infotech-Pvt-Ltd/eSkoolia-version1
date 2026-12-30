@@ -4,7 +4,7 @@ import { AdminSetupPanel } from '@/components/administration/AdminSetupPanel';
 import { PhoneCallLogPanel } from '@/components/administration/PhoneCallLogPanel';
 import HolidayCalendarCard from '@/components/academics/foundation/panes/HolidayCalendarCard';
 import FeeConfigurationPanel from '@/components/fees/FeeConfigurationPanel';
-import { StaffProfilePanel } from '@/components/settings/StaffProfilePanel';
+import { StaffProfile } from '@/components/hr/StaffProfile';
 import TeacherPortalLayout from '@/app/(teacher-portal)/layout';
 
 let api: (path: string, options?: RequestInit) => unknown;
@@ -100,8 +100,10 @@ test.each([
   [{ current_pin: '506343', join_date: '2026-12-28', date_of_birth: null }, ['506343', 'Not available', '28/12/2026']],
   [{ join_date: null, date_of_birth: '1990-01-05' }, ['Not available', '05/01/1990']],
 ])('BUG-46/47: PIN codes and DD/MM/YYYY dates %#', async (staff, expected) => {
-  api = () => ({ id: 1, full_name: 'Test Teacher', first_name: 'Test', last_name: 'Teacher', ...staff });
-  const { container } = render(<StaffProfilePanel />);
+  api = (path) => (path.includes('/profile/')
+    ? { classes: [], timetable: [], attendance: [], leave: null, documents: [], document_requests: [] }
+    : { id: 1, full_name: 'Test Teacher', first_name: 'Test', last_name: 'Teacher', ...staff });
+  const { container } = render(<StaffProfile />);
   await screen.findByText('PIN Code (Current Address)');
   expected.forEach((text) => expect(screen.getAllByText(text).length).toBeGreaterThan(0));
   expect(container.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}|Invalid/);

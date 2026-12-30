@@ -2,6 +2,8 @@
 
 /** The papers on file for one student, each opened with a click, and what is still to be handed in. */
 import { useEffect, useState } from "react";
+import { FileCheck2, FileWarning } from "lucide-react";
+import { ProCard, ProRow, ProRows } from "@/components/common/ProfilePanel";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { extractListData, type ListApiResponse } from "@/lib/pagination";
 import { openUploadedFile } from "@/lib/open-uploaded-file";
@@ -34,29 +36,29 @@ export function StudentPapers({ studentId, missing }: { studentId: number; missi
   };
 
   return (
-    <>
-      <div className="drawer-section">
-        <p className="drawer-section-title">On file</p>
-        {error && <p className="drawer-error" role="alert">{error}</p>}
-        {!papers && !error && <p className="drawer-note">Loading…</p>}
-        {papers?.length === 0 && <p className="drawer-note">No documents have been uploaded yet.</p>}
-        {papers?.map((p) => (
-          <div className="drawer-row" key={p.id}>
-            <span>{p.title || NAMES[p.document_type] || "Document"}{p.uploaded_at ? ` · ${day(p.uploaded_at)}` : ""}</span>
-            {p.file_url
-              ? <button type="button" className="btn btn-ghost" aria-label={`Open ${p.title || NAMES[p.document_type]}`} onClick={() => void open(p)}>Open</button>
-              : <strong>File missing</strong>}
-          </div>
-        ))}
-      </div>
+    <div className="pro-grid">
+      <ProCard title="On file" icon={FileCheck2}>
+        {error && <p className="pro-note pro-note--bad" role="alert">{error}</p>}
+        {!papers && !error && <p className="pro-note">Loading…</p>}
+        {papers?.length === 0 && <p className="pro-note">No documents have been uploaded yet.</p>}
+        {!!papers?.length && (
+          <ProRows>
+            {papers.map((p) => {
+              const name = p.title || NAMES[p.document_type] || "Document";
+              return (
+                <ProRow key={p.id} label={`${name}${p.uploaded_at ? ` · ${day(p.uploaded_at)}` : ""}`}>
+                  {p.file_url ? <button type="button" className="erp-btn" aria-label={`Open ${name}`} onClick={() => void open(p)}>Open</button> : "File missing"}
+                </ProRow>
+              );
+            })}
+          </ProRows>
+        )}
+      </ProCard>
       {missing.length > 0 && (
-        <div className="drawer-section">
-          <p className="drawer-section-title">Still to hand in</p>
-          {missing.map((d) => (
-            <div className="drawer-row" key={d.type}><span>{d.label}</span><strong>{d.due ? `Promised by ${day(d.due)}` : "No date given"}</strong></div>
-          ))}
-        </div>
+        <ProCard title="Still to hand in" icon={FileWarning}>
+          <ProRows>{missing.map((d) => <ProRow key={d.type} label={d.label}>{d.due ? `Promised by ${day(d.due)}` : "No date given"}</ProRow>)}</ProRows>
+        </ProCard>
       )}
-    </>
+    </div>
   );
 }

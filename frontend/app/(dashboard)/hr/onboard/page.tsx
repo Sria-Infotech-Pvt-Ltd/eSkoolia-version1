@@ -4573,7 +4573,8 @@ export default function HrOnboardPage(props: any) {
       } else if (onClose) {
         onClose();
       } else {
-        router.push("/hr/directory");
+        // After an edit, back to the profile it was opened from.
+        router.push(editingStaffId ? `/hr/directory?staff=${editingStaffId}` : "/hr/directory");
       }
     } catch (err) {
       let msg = err instanceof Error ? err.message : "Failed to save staff. Please check the form.";

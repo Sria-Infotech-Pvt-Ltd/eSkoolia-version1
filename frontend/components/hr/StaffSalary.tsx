@@ -2,7 +2,11 @@
 
 /** The salary structure set at onboarding, and the bank account it goes to. */
 import { salaryLines, type PayLine } from "@/lib/staff-pay";
-import { Card, Field, GRID, cardStyle, quiet, rowStyle } from "./staffProfileParts";
+import { Landmark } from "lucide-react";
+import { ProCard, ProRow, ProRows } from "@/components/common/ProfilePanel";
+import { Card, quiet, rowStyle } from "./staffProfileParts";
+
+const text = (v: unknown) => String(v ?? "").trim();
 
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -18,7 +22,7 @@ function Lines({ lines, total, value }: { lines: PayLine[]; total: string; value
 export function StaffSalary({ person }: { person: Record<string, unknown> }) {
   const { earnings, deductions, gross, net } = salaryLines(person);
   return (
-    <>
+    <div className="pro-grid">
       <Card title="Earnings each month" empty={!earnings.length && "No salary has been entered yet."}>
         <Lines lines={earnings} total="Gross" value={gross} />
       </Card>
@@ -28,19 +32,17 @@ export function StaffSalary({ person }: { person: Record<string, unknown> }) {
           <div style={quiet}>Worked out from the salary set when joining. The payslip shows what was really paid.</div>
         </Card>
       )}
-      <div style={{ ...cardStyle, borderColor: "var(--danger-soft)" }}>
-        <h3 style={{ margin: "0 0 14px", fontSize: 14.5, fontWeight: 650, color: "var(--ink-1)" }}>
-          Bank account <span style={{ ...quiet, fontWeight: 400 }}>· seen only by this person and the office</span>
-        </h3>
-        <div style={{ display: "grid", gridTemplateColumns: GRID, gap: "16px 20px" }}>
-          <Field label="Account Holder" value={person.bank_account_name} />
-          <Field label="Account Number" value={person.bank_account_no} />
-          <Field label="Bank Name" value={person.bank_name} />
-          <Field label="Branch" value={person.bank_branch} />
-          <Field label="IFSC" value={person.ifsc_code} />
-          <Field label="Paid" value={person.salary_mode} />
-        </div>
-      </div>
-    </>
+      <ProCard title="Bank account" icon={Landmark}>
+        <p className="pro-note">Seen only by this person and the office.</p>
+        <ProRows>
+          <ProRow label="Account holder">{text(person.bank_account_name)}</ProRow>
+          <ProRow label="Account number">{text(person.bank_account_no)}</ProRow>
+          <ProRow label="Bank name">{text(person.bank_name)}</ProRow>
+          <ProRow label="Branch">{text(person.bank_branch)}</ProRow>
+          <ProRow label="IFSC">{text(person.ifsc_code)}</ProRow>
+          <ProRow label="Paid by">{text(person.salary_mode)}</ProRow>
+        </ProRows>
+      </ProCard>
+    </div>
   );
 }
