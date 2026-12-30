@@ -55,6 +55,8 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - Messages are conversations with a reply box, quick replies, unread counts and "Seen", for both portals (`apps/communication/conversations.py`, `components/messages`).
   A teacher writes only to parents of their own students, a parent only to their child's teachers.
 - Teachers see allergies, conditions and medicines in the class list, the register and the student's Medical tab, and get a bell when they change. They cannot edit them.
+- The teacher's home page counts only what really waits: homework nobody has looked at, drafts, unread messages and today's register until it is marked. The office
+  count leaves out homework that is not due yet. Code: `count_waiting` in `apps/teacher_portal/utils.py`.
 - Teachers: leave against the balance with a substitute and one or two approval levels, class updates, messages, remarks suggested from the marks.
 - Parents: absence reports, messages to the class teacher, calendar with exams, events and holidays, report cards after publishing only.
 

@@ -30,13 +30,13 @@ from apps.users.authentication import SchoolJWTAuthentication as JWTAuthenticati
 
 from apps.attendance.holiday_utils import get_calendar_holiday
 from apps.attendance.reasons import student_reason
-from apps.attendance.to_mark import sections_to_mark
 
 from apps.students.health import BRIEF, health_brief
 
 from .permissions import IsTeacherPortalUser
 from .utils import (
     assert_can_create_homework,
+    attendance_waits,
     build_my_classes,
     build_pending_items,
     build_student_credentials,
@@ -97,11 +97,9 @@ class TeacherMeView(APIView):
         # Today's periods from ClassRoutineSlot
         todays_periods = build_todays_periods(user)
 
-        own = summary['class_teacher_for']
         pending_items = {
             **build_pending_items(user),
-            'attendance_pending': bool(own) and any(
-                s['section_id'] == own['section_id'] and not s['marked'] for s in sections_to_mark(user.school_id, timezone.localdate())),
+            'attendance_pending': attendance_waits(user, summary['class_teacher_for']),
         }
 
         # Safe photo URL — only if file actually exists

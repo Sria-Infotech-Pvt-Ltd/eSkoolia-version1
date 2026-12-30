@@ -263,13 +263,30 @@ def build_student_results(user, student_pk: int) -> dict:
     return _build_academic(student, user)
 
 
+def attendance_waits(user, class_teacher_for) -> bool:
+    """True while the class this teacher is class teacher of still has to be marked today."""
+    from apps.attendance.to_mark import sections_to_mark
+
+    return bool(class_teacher_for) and any(
+        s['section_id'] == class_teacher_for['section_id'] and not s['marked']
+        for s in sections_to_mark(user.school_id, timezone.localdate())
+    )
+
+
+def count_waiting(user) -> int:
+    """How many things wait for this teacher: the same ones the home page shows as chips."""
+    own = build_teaching_summary(user)['class_teacher_for']
+    return sum(build_pending_items(user).values()) + attendance_waits(user, own)
+
+
 def build_pending_items(user) -> dict:
     """
     Extra notification-chip counts for TeacherMeView.pending_items, beyond
-    attendance_pending (computed inline there from the class-teacher check).
+    attendance_pending (see attendance_waits).
 
-    homework_to_review  — submissions not yet marked complete, across every
-                           homework in the teacher's subject scope.
+    homework_to_review  — handed-in work nobody has looked at yet, across every
+                           homework in the teacher's subject scope. Work marked
+                           Incomplete has been looked at.
     lesson_plans_pending — this teacher's own lesson plans still in Draft.
     unread_messages      — unread in-app messages addressed to this teacher.
     """
@@ -285,8 +302,8 @@ def build_pending_items(user) -> dict:
         'homework__class_id_ref_id', 'homework__section_id_ref_id', 'homework__subject_id_ref_id',
     )
     homework_to_review = HomeworkSubmission.objects.filter(
-        scope_q, homework__school=school
-    ).exclude(complete_status='C').count()
+        scope_q, homework__school=school, homework__active_status=True, complete_status='P',
+    ).count()
 
     lesson_plans_pending = LessonPlanner.objects.filter(
         teacher=user, school=school, workflow_status=LessonPlanner.WORKFLOW_DRAFT,

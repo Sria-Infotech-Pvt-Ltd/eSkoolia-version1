@@ -179,3 +179,41 @@ def test_the_class_teacher_is_reminded_of_attendance_only_until_it_is_marked(pla
     assert (waiting(place.teacher), waiting(place.maths)) == (True, False)  # only the class teacher marks it
     StudentAttendance.objects.create(school=place.school, student=child, class_id=place.room.pk, section_id=place.section.pk, attendance_date=day, attendance_type="P")
     assert waiting(place.teacher) is False
+
+
+def test_the_teachers_headline_counts_what_the_chips_show(place):
+    """Homework still being done, and work already marked Incomplete, wait for nobody."""
+    from apps.academics.models import Homework, HomeworkSubmission
+
+    today, subject = date.today(), Subject.objects.get(school=place.school)
+    given = lambda due: Homework.objects.create(  # noqa: E731
+        school=place.school, academic_year=place.year, class_id_ref=place.room, subject_id_ref=subject, homework_date=today - timedelta(days=3),
+        submission_date=due, description="Sums", created_by=place.maths)
+    child = lambda n: Student.objects.create(school=place.school, admission_no=f"H{n}", first_name=f"Child{n}", status="active", current_class=place.room)  # noqa: E731
+    headline = lambda user: client(user).get("/api/dashboard/attention-count/").data["count"]  # noqa: E731
+    chips = lambda: client(place.maths).get("/api/v1/teacher/me/").data["pending_items"]  # noqa: E731
+
+    given(today + timedelta(days=3))
+    office = headline(place.admin)
+    assert (headline(place.maths), chips()["homework_to_review"]) == (0, 0)
+
+    due = given(today - timedelta(days=1))
+    HomeworkSubmission.objects.create(homework=due, student=child(1), complete_status="C")
+    HomeworkSubmission.objects.create(homework=due, student=child(2), complete_status="I")
+    waiting = HomeworkSubmission.objects.create(homework=due, student=child(3), complete_status="P")
+    assert (headline(place.maths), chips()["homework_to_review"]) == (1, 1)
+    assert headline(place.admin) == office + 1  # the office sees the homework that was due, not the one still being done
+    assert headline(place.stranger) == 0
+
+    assert client(place.maths).patch(f"/api/v1/teacher/homework/submissions/{waiting.pk}/grade/", {"complete_status": "I"}, format="json").status_code == 200
+    assert (headline(place.maths), chips()["homework_to_review"], headline(place.admin)) == (0, 0, office)
+
+
+def test_the_teachers_headline_includes_the_class_still_to_mark(place, monkeypatch):
+    day = date.today()
+    while day.weekday() > 4:
+        day -= timedelta(days=1)
+    monkeypatch.setattr("django.utils.timezone.localdate", lambda *_: day)
+    Student.objects.create(school=place.school, admission_no="C2", first_name="Asha", status="active", current_class=place.room, current_section=place.section)
+    answer = client(place.teacher).get("/api/dashboard/attention-count/").data["count"]
+    assert answer == sum(client(place.teacher).get("/api/v1/teacher/me/").data["pending_items"].values()) == 1

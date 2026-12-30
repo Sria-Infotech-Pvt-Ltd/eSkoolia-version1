@@ -143,7 +143,7 @@ export default function TeacherHomeworkPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {visibleItems.map((h) => {
             const names = resolveScopeName(scope, h.class_id, h.section_id, h.subject_id);
-            const graded = h.evaluations.filter((s) => s.complete_status === 'C').length;
+            const graded = h.evaluations.filter((s) => s.complete_status !== 'P').length;
             return (
               <div key={h.id} style={{ border: '1px solid var(--bd)', borderRadius: 14, padding: '16px 18px', display: 'flex', gap: 16, alignItems: 'flex-start' }}>
                 <div style={{ width: 40, height: 40, borderRadius: 10, background: '#F0FDF4', display: 'grid', placeItems: 'center', flex: 'none' }}>

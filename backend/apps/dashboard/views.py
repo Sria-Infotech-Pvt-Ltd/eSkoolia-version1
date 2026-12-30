@@ -23,6 +23,13 @@ def _indian_commas(amount) -> str:
     return ",".join(groups + [tail])
 
 
+def homework_to_evaluate(school, today):
+    """Homework that was due and is not evaluated yet. Homework still being done waits for nobody."""
+    from apps.academics.models import Homework
+
+    return Homework.objects.filter(school=school, active_status=True, evaluation_date__isnull=True, submission_date__lte=today)
+
+
 class DashboardKPIView(APIView):
     permission_classes = [IsAuthenticated, CodeByMethod]
     read_code = write_code = "dashboard.view"
@@ -35,7 +42,6 @@ class DashboardKPIView(APIView):
         today = timezone.now().astimezone(SCHOOL_TZ).date()
         week_end = today + timedelta(days=(6 - today.weekday()))
 
-        from apps.academics.models import Homework
         from apps.admissions.models import AdmissionInquiry
         from apps.attendance.models import StudentAttendance
         from apps.exams.models import ExamSchedule
@@ -67,7 +73,7 @@ class DashboardKPIView(APIView):
         open_admissions = AdmissionInquiry.objects.filter(school=school, active_status=1).count()
         total_staff = Staff.objects.filter(school=school, status="active").count()
         library_books = Book.objects.filter(school=school).count()
-        pending_homework = Homework.objects.filter(school=school, active_status=True, evaluation_date__isnull=True).count()
+        pending_homework = homework_to_evaluate(school, today).count()
         exams_this_week = ExamSchedule.objects.filter(
             school=school,
             exam_date__gte=today,
@@ -95,11 +101,11 @@ class AttentionCountView(APIView):
     Reuses the same real, already-established "pending" signals as
     DashboardKPIView / AIBriefView — no invented metric:
     - open admission inquiries awaiting a decision
-    - homework submitted but not yet evaluated
+    - homework that was due and is not yet evaluated
     - students with a fee past its due date and not fully paid
 
-    Each part is counted only for people who work on it: a teacher sees their own homework,
-    not the school's unpaid fees.
+    Each part is counted only for people who work on it: a teacher sees what waits for them
+    (the chips on their home page), not the school's unpaid fees.
     """
 
     permission_classes = [IsAuthenticated]
@@ -111,18 +117,21 @@ class AttentionCountView(APIView):
 
         today = timezone.now().astimezone(SCHOOL_TZ).date()
 
-        from apps.academics.models import Homework
         from apps.admissions.models import AdmissionInquiry
         from apps.fees.models import FeeAssignment
+        from apps.teacher_portal.utils import count_waiting
 
         count = 0
         if user_may(request, "admin_section.admission_query.view"):
             count += AdmissionInquiry.objects.filter(school=school, active_status=1).count()
 
-        homework = Homework.objects.filter(school=school, active_status=True, evaluation_date__isnull=True)
-        if not user_may(request, "academics.homework_list.view") or request.user.resolve_portal_type() == "teacher":
-            homework = homework.filter(created_by=request.user)
-        count += homework.count()
+        if request.user.resolve_portal_type() == "teacher":
+            count += count_waiting(request.user)
+        else:
+            homework = homework_to_evaluate(school, today)
+            if not user_may(request, "academics.homework_list.view"):
+                homework = homework.filter(created_by=request.user)
+            count += homework.count()
 
         if user_may(request, ("fees.fees_collection.view", "fees.fees_due.view")):
             overdue = FeeAssignment.objects.filter(academic_year__school=school, due_date__lt=today).prefetch_related("payments")
@@ -160,7 +169,6 @@ class AIBriefView(APIView):
         now_ist = timezone.now().astimezone(SCHOOL_TZ)
         today = now_ist.date()
 
-        from apps.academics.models import Homework
         from apps.admissions.models import AdmissionInquiry
         from apps.attendance.models import StudentAttendance
         from apps.exams.models import ExamSchedule
@@ -186,9 +194,7 @@ class AIBriefView(APIView):
             .first()
         )
 
-        pending_homework = Homework.objects.filter(
-            school=school, active_status=True, evaluation_date__isnull=True
-        ).count()
+        pending_homework = homework_to_evaluate(school, today).count()
 
         open_admissions = AdmissionInquiry.objects.filter(school=school, active_status=1).count()
 
@@ -211,7 +217,7 @@ class AIBriefView(APIView):
             bullets.append(f"{next_exam.exam.name} — next paper {when} ({next_exam.exam_date:%d %b})")
 
         if pending_homework > 0:
-            bullets.append(f"{pending_homework} homework submission(s) awaiting evaluation")
+            bullets.append(f"{pending_homework} homework(s) awaiting evaluation")
 
         if open_admissions > 0:
             bullets.append(f"{open_admissions} open admission inquiries")
