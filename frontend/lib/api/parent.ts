@@ -6,6 +6,8 @@
  * all scoping is enforced server-side via Guardian.user.
  */
 
+import type { AdmitCardChoices, AdmitCardStudent } from "@/lib/admit-card-pdf";
+import type { ExamPaperDay } from "@/types/exams";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -354,11 +356,29 @@ export interface ReportCardRow {
   pass_marks: number;
   grade: string;
   pass_fail: "Pass" | "Fail" | "Absent";
+  remarks: string;
+}
+
+/** The parts of a report card besides the marks; null when the school left the part out in Report Card Setup. */
+export interface ReportCardExtras {
+  template: string;
+  photo: string | null;
+  comments: boolean;
+  attendance: { days: number; attended: number; percent: number; until: string } | null;
+  activities: string[] | null;
+  notes: string | null;
+  improvement: string[] | null;
 }
 
 export interface ChildReportCard {
   child_id: number;
+  name: string;
+  admission_no: string;
+  roll_no: string;
+  class_name: string;
   rows: ReportCardRow[];
+  /** By the name of the exam, as in rows. */
+  cards: Record<string, ReportCardExtras>;
 }
 
 /**
@@ -601,4 +621,18 @@ export function reportAbsence(childId: number, payload: { from_date: string; to_
 export async function withdrawAbsence(id: number): Promise<void> {
   const res = await apiRequestWithRefreshResponse(`/api/v1/parent/absences/${id}/`, { method: "DELETE" });
   if (!res.ok) throw new Error("Could not withdraw this. Please try again.");
+}
+
+// ── Exams ─────────────────────────────────────────────────────────────────────
+
+export interface ChildExam {
+  exam_id: number; exam: string; papers: ExamPaperDay[]; first: string; last: string; over: boolean; admit_card: boolean;
+  /** Why there is no admit card to download, when there is none. */
+  note: string;
+}
+export interface ChildExams { exams: ChildExam[]; student: AdmitCardStudent; setting: AdmitCardChoices | null }
+
+/** GET /api/v1/parent/exams/?child_id=<id>: exam days, and the admit card once the school has made it. */
+export function fetchChildExams(childId: number): Promise<ChildExams> {
+  return parentGet<ChildExams>(`/exams/?child_id=${childId}`);
 }

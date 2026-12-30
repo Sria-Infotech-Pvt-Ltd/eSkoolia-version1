@@ -4,7 +4,7 @@
 import {
   Award, BookOpen, Briefcase, CalendarClock, GraduationCap, HeartPulse, History, Hourglass, IdCard, Phone, Plane, School, User, UserCheck, Users,
 } from "lucide-react";
-import { Badge, ProCard, ProChips, ProFact, ProFeature, ProRow, ProRows } from "@/components/common/ProfilePanel";
+import { Badge, ProCard, ProChips, ProFact, ProFeature, ProHidden, ProRow, ProRows } from "@/components/common/ProfilePanel";
 import { attendedPercent, type AttendanceRow } from "@/components/shared/AttendanceHistory";
 import { ageOf, timeSince } from "@/lib/profile-facts";
 import { employmentType } from "@/lib/staff-pay";
@@ -60,6 +60,7 @@ export function StaffRecord({ person, work }: { person: Row; work: StaffWork }) 
 
   return (
     <>
+      {Boolean(person.private_hidden) && <ProHidden />}
       <div className="pro-facts">
         {work.classes.length > 0 && <ProFact icon={School} value={work.classes.length} label={work.classes.length === 1 ? "Class" : "Classes"} />}
         {periods > 0 && <ProFact icon={CalendarClock} value={periods} label="Periods a week" />}

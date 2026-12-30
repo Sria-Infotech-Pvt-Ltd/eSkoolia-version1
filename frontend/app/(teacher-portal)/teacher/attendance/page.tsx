@@ -18,6 +18,7 @@ import { AbsenceReports } from "@/components/attendance/AbsenceReports";
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Users, CalendarOff } from 'lucide-react';
+import { refreshAccessToken } from '@/lib/api-auth';
 import { fetchTeacherMe, type TeacherMe } from '@/lib/api/teacher';
 import { getAccessToken } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/api';
@@ -55,37 +56,15 @@ function typeToStatus(t: string | null): AttendanceStatus {
   return 'unmarked';
 }
 
-// ── localStorage runtime meta (sign-in/out times survive hot-reload) ─────────
-
-const LS_KEY = (date: string) => `teacher-att-meta:${date}`;
-
-function readMeta(date: string): Record<number, Partial<Student>> {
-  try { return JSON.parse(localStorage.getItem(LS_KEY(date)) || '{}'); } catch { return {}; }
-}
-function writeMeta(date: string, id: number, patch: Partial<Student>) {
-  const m = readMeta(date);
-  m[id] = { ...m[id], ...patch };
-  localStorage.setItem(LS_KEY(date), JSON.stringify(m));
-}
-
 // ── API helpers ───────────────────────────────────────────────────────────────
 
 async function fetchWithRefresh(url: string, opts: RequestInit): Promise<Response> {
   const token = getAccessToken();
   const res = await fetch(url, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${token}` } });
   if (res.status !== 401) return res;
-  // Try refresh
-  const refresh = typeof window !== 'undefined' ? localStorage.getItem('school_erp_refresh_token') : null;
-  if (!refresh) return res;
-  const rr = await fetch(`${API_BASE_URL}/api/v1/auth/refresh/`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh }),
-  });
-  if (!rr.ok) return res;
-  const rd = await rr.json();
-  if (rd.access) localStorage.setItem('school_erp_access_token', rd.access);
-  return fetch(url, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${rd.access}` } });
+  const renewed = await refreshAccessToken(true);
+  if (!renewed) return res;
+  return fetch(url, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${renewed}` } });
 }
 
 interface RawStudent {
@@ -104,10 +83,9 @@ interface RawStudent {
   lunch?: boolean;
 }
 
-function mapRaw(raw: RawStudent, date: string): Student {
+function mapRaw(raw: RawStudent): Student {
   const full_name = `${raw.first_name} ${raw.last_name}`.trim();
   const initials = [raw.first_name[0], raw.last_name[0]].filter(Boolean).join('').toUpperCase();
-  const meta = readMeta(date)[raw.id] ?? {};
   return {
     id: raw.id,
     admission_no: raw.admission_no ?? '',
@@ -120,14 +98,14 @@ function mapRaw(raw: RawStudent, date: string): Student {
     rte_pct: null,
     status: typeToStatus(raw.attendance_type ?? null),
     absent_reason: raw.attendance_note ?? null,
-    arrival_time: (meta.arrival_time !== undefined ? meta.arrival_time : raw.arrival_time) ?? null,
+    arrival_time: raw.arrival_time ?? null,
     is_late: raw.attendance_type === 'L',
     late_minutes: 0,
-    sign_in_time: (meta.sign_in_time !== undefined ? meta.sign_in_time : raw.sign_in_time) ?? null,
-    sign_out_time: (meta.sign_out_time !== undefined ? meta.sign_out_time : raw.sign_out_time) ?? null,
-    pickup_time: (meta.pickup_time !== undefined ? meta.pickup_time : raw.pickup_time) ?? null,
+    sign_in_time: raw.sign_in_time ?? null,
+    sign_out_time: raw.sign_out_time ?? null,
+    pickup_time: raw.pickup_time ?? null,
     pickup_by: raw.pickup_by ?? null,
-    lunch: meta.lunch !== undefined ? (meta.lunch as boolean) : (raw.lunch ?? false),
+    lunch: raw.lunch ?? false,
     notes_count: raw.attendance_note ? raw.attendance_note.split('|||').filter(Boolean).length : 0,
     notes: raw.attendance_note
       ? raw.attendance_note.split('|||').filter(Boolean).map((t, i) => ({ id: `n${i}`, text: t.trim(), created_at: '' }))
@@ -190,11 +168,8 @@ export default function TeacherAttendancePage() {
   const [viewNotesModal, setViewNotesModal] = useState<Student | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Refs so autoSave always reads the latest values without re-creating the callback
-  const viewClassRef = useRef<ViewClass | null>(null);
-  const canEditRef = useRef(false);
-  useEffect(() => { viewClassRef.current = viewClass; }, [viewClass]);
-  useEffect(() => { canEditRef.current = canEdit; }, [canEdit]);
+  // Marks waiting to be saved, with the class and day they belong to.
+  const pendingRef = useRef<{ students: Student[]; date: string; vc: ViewClass } | null>(null);
 
   // Load teacher profile
   useEffect(() => {
@@ -243,7 +218,7 @@ export default function TeacherAttendancePage() {
       if (res.status === 401) { router.push('/login'); return; }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setStudents((data.students ?? []).map((r: RawStudent) => mapRaw(r, date)));
+      setStudents((data.students ?? []).map((r: RawStudent) => mapRaw(r)));
       setIsLocked(data.is_locked ?? false);
       setCanEdit(data.can_edit ?? false);
       setHolidayName(data.is_holiday ? (data.holiday_name ?? 'Holiday') : null);
@@ -259,10 +234,7 @@ export default function TeacherAttendancePage() {
     if (viewClass) loadStudents(selectedDate, viewClass);
   }, [viewClass, selectedDate, loadStudents]);
 
-  // Auto-save (debounced 800ms) — reads viewClass/canEdit via refs to stay stable
-  const autoSave = useCallback(async (currentStudents: Student[], date: string) => {
-    const vc = viewClassRef.current;
-    if (!vc || !canEditRef.current) return;
+  const autoSave = useCallback(async (currentStudents: Student[], date: string, vc: ViewClass) => {
     if (date !== fmt(new Date())) return;
     const marked = currentStudents.filter((s) => s.status !== 'unmarked');
     if (marked.length === 0) return;
@@ -279,7 +251,7 @@ export default function TeacherAttendancePage() {
       for (const s of marked) {
         const k = String(s.id);
         attendance[k] = statusToType(s.status);
-        if (s.absent_reason) note[k] = s.absent_reason;
+        note[k] = s.absent_reason ?? ''; // empty clears a deleted note
         lunch[k] = s.lunch;
         if (s.arrival_time) arrival_time[k] = s.arrival_time;
         if (s.sign_in_time) sign_in_time[k] = s.sign_in_time;
@@ -288,6 +260,7 @@ export default function TeacherAttendancePage() {
 
       const res = await fetchWithRefresh(`${API_BASE_URL}/api/v1/teacher/attendance/store/`, {
         method: 'POST',
+        keepalive: true, // finishes even if the teacher leaves the page
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           class_id: vc.class_id,
@@ -312,21 +285,33 @@ export default function TeacherAttendancePage() {
     } finally {
       setSaving(false);
     }
-  }, []); // stable — reads fresh values via refs
+  }, []);
 
-  const scheduleAutoSave = useCallback((updatedStudents: Student[], date: string) => {
+  const flushAutoSave = useCallback(() => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => autoSave(updatedStudents, date), 800);
+    const waiting = pendingRef.current;
+    pendingRef.current = null;
+    if (waiting) void autoSave(waiting.students, waiting.date, waiting.vc);
   }, [autoSave]);
 
-  // Update a single student (optimistic) + persist to localStorage meta + schedule auto-save
+  // Changing class or day, closing the tab and leaving the page all save what is waiting first.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushAutoSave);
+    return () => {
+      window.removeEventListener('pagehide', flushAutoSave);
+      flushAutoSave();
+    };
+  }, [viewClass, selectedDate, flushAutoSave]);
+
+  const scheduleAutoSave = useCallback((updatedStudents: Student[], date: string) => {
+    if (!viewClass) return;
+    pendingRef.current = { students: updatedStudents, date, vc: viewClass };
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(flushAutoSave, 800);
+  }, [viewClass, flushAutoSave]);
+
+  // Update a single student (optimistic) + schedule auto-save
   const updateStudent = useCallback((updated: Student) => {
-    writeMeta(selectedDate, updated.id, {
-      sign_in_time: updated.sign_in_time,
-      sign_out_time: updated.sign_out_time,
-      arrival_time: updated.arrival_time,
-      lunch: updated.lunch,
-    });
     setStudents((prev) => {
       const next = prev.map((s) => s.id === updated.id ? updated : s);
       scheduleAutoSave(next, selectedDate);
@@ -366,6 +351,7 @@ export default function TeacherAttendancePage() {
 
   const handleToggleLunch = (student: Student) => {
     if (effectiveReadOnly) return;
+    if (student.status === 'unmarked') { setSaveError(`Mark ${student.full_name}'s attendance first, then lunch.`); return; }
     updateStudent({ ...student, lunch: !student.lunch });
   };
 

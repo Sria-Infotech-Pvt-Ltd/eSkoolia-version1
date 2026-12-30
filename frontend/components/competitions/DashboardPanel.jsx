@@ -251,7 +251,7 @@ function MonthlyBars({ data, peakIdx }) {
         const h = (v / max) * 100;
         const isPeak = i === peakIdx && v > 0;
         return (
-          <div key={i} className="flex-1 flex flex-col items-center justify-end gap-1">
+          <div key={i} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
             <div className={'w-full rounded-md transition-all duration-700 ' +
               (isPeak ? 'bg-gradient-to-t from-fuchsia-600 to-indigo-500 shadow-md' : (v > 0 ? 'bg-gradient-to-t from-indigo-300 to-indigo-200 hover:from-indigo-400 hover:to-indigo-300' : 'bg-slate-100'))}
               style={{ height: Math.max(4, h) + '%' }} title={`${MONTHS[i]}: ${v}`} />

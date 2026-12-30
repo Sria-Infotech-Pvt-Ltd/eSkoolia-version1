@@ -1,11 +1,10 @@
 'use client';
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { Plus, Check, Trash2, Info, Sparkles } from 'lucide-react';
-import { getAccessToken } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/api';
+import { useMyList } from '@/hooks/useMyList';
 
 interface TodoItem {
-  id: string;
+  id: number;
   text: string;
   category: 'academic' | 'ops' | 'comms' | 'personal';
   priority: string;
@@ -13,7 +12,6 @@ interface TodoItem {
   aiGenerated: boolean;
   aiReason?: string;
   completed: boolean;
-  isExample?: boolean;
 }
 
 type Tab = 'all' | 'academic' | 'ops' | 'comms' | 'personal';
@@ -24,15 +22,6 @@ const TABS: { key: Tab; label: string; color: string; bg: string }[] = [
   { key: 'ops',      label: 'Ops',      color: '#F59E0B', bg: '#FEF3C7' },
   { key: 'comms',    label: 'Comms',    color: '#22C55E', bg: '#D1FAE5' },
   { key: 'personal', label: 'Personal', color: '#DB2777', bg: '#FCE7F3' },
-];
-
-// A single, clearly-labeled placeholder — not real data. Shown only until
-// the user adds their own task or a real per-user todos API exists
-// (this widget currently has no backend; see /api/user/todos/ 404 handling
-// below). Per CLAUDE.md: no mock mode — never show fabricated data as if
-// it were live.
-const EXAMPLE_TODOS: TodoItem[] = [
-  { id: 'example-1', text: 'e.g. "Follow up with Class 8 fee dues"', category: 'ops', priority: 'normal', dueAt: null, aiGenerated: false, completed: false, isExample: true },
 ];
 
 function formatDue(due: string | null) {
@@ -52,64 +41,28 @@ export function SmartTodoList() {
   const [activeTab, setActiveTab] = useState<Tab>(() => {
     try { return (localStorage.getItem('eskoolia_todoTab') as Tab) || 'all'; } catch { return 'all'; }
   });
-  const [todos, setTodos] = useState<TodoItem[]>(EXAMPLE_TODOS);
+  const { items: todos, loading, error, load, add, change, remove } = useMyList<TodoItem>('/api/user/todos/');
+  const [adding, setAdding] = useState(false);
   const [input, setInput] = useState('');
-  const [tooltip, setTooltip] = useState<string | null>(null);
+  const [tooltip, setTooltip] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const fetchTodos = useCallback((tab: Tab) => {
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/user/todos/${tab !== 'all' ? `?category=${tab}` : ''}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (Array.isArray(d)) setTodos(d); })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => { fetchTodos(activeTab); }, [activeTab, fetchTodos]);
 
   const switchTab = (t: Tab) => {
     setActiveTab(t);
     try { localStorage.setItem('eskoolia_todoTab', t); } catch { /* ignore */ }
   };
 
-  const addTodo = () => {
-    if (!input.trim()) return;
-    const catMatch = input.match(/#(academic|ops|comms|personal)/i);
-    const category = (catMatch?.[1]?.toLowerCase() as TodoItem['category']) || (activeTab === 'all' ? 'personal' : activeTab as TodoItem['category']);
-    const text = input.replace(/#\w+/g, '').trim();
-    const newItem: TodoItem = { id: Date.now().toString(), text, category, priority: 'normal', dueAt: null, aiGenerated: false, completed: false };
-    setTodos(prev => [newItem, ...prev]);
-    setInput('');
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/user/todos/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ text, category }),
-    }).catch(() => {});
+  const addTodo = async () => {
+    const text = input.replace(/#(academic|ops|comms|personal)\b/gi, '').trim();
+    if (!text || adding) return;
+    const named = input.match(/#(academic|ops|comms|personal)\b/i)?.[1]?.toLowerCase() as TodoItem['category'] | undefined;
+    setAdding(true);
+    if (await add({ text, category: named ?? (activeTab === 'all' ? 'personal' : activeTab) })) setInput('');
+    setAdding(false);
+    inputRef.current?.focus();
   };
 
-  const toggle = (id: string) => {
-    setTodos(prev => prev.map(t => t.id === id ? { ...t, completed: !t.completed } : t));
-    const todo = todos.find(t => t.id === id);
-    if (!todo) return;
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/user/todos/${id}/`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ completed: !todo.completed }),
-    }).catch(() => {});
-  };
-
-  const deleteTodo = (id: string) => {
-    setTodos(prev => prev.filter(t => t.id !== id));
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/user/todos/${id}/`, {
-      method: 'DELETE',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    }).catch(() => {});
-  };
+  const toggle = (todo: TodoItem) => void change(todo.id, { completed: !todo.completed });
 
   const visible = activeTab === 'all' ? todos : todos.filter(t => t.category === activeTab);
   const pending = visible.filter(t => !t.completed).length;
@@ -147,21 +100,26 @@ export function SmartTodoList() {
           ref={inputRef}
           value={input}
           onChange={e => setInput(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && addTodo()}
+          onKeyDown={e => e.key === 'Enter' && void addTodo()}
           placeholder="Add a task… (#academic #ops #comms)"
           style={{
             flex: 1, height: 32, padding: '0 10px', border: '1px solid var(--bd)', borderRadius: 8,
             fontSize: 12, background: 'var(--bg-0)', outline: 'none', color: 'var(--ink-1)',
           }}
         />
-        <button onClick={addTodo} style={{ width: 32, height: 32, border: 'none', borderRadius: 8, background: 'var(--pu)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <button type="button" aria-label="Add task" disabled={adding} onClick={() => void addTodo()} style={{ width: 32, height: 32, border: 'none', borderRadius: 8, background: 'var(--pu)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Plus size={14} color="#fff" strokeWidth={2.5} />
         </button>
       </div>
 
+      {error && (
+        <div role="alert" style={{ fontSize: 11.5, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 8, padding: '6px 9px', marginBottom: 8 }}>
+          {error} <button type="button" onClick={() => void load()} style={{ border: 'none', background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', fontSize: 'inherit', padding: 0 }}>Reload</button>
+        </div>
+      )}
       {/* Todo items */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 260, overflowY: 'auto' }}>
-        {visible.length === 0 && (
+        {visible.length === 0 && !loading && !error && (
           <div style={{ fontSize: 12, color: 'var(--ink-3)', textAlign: 'center', padding: '16px 0' }}>No tasks — enjoy the clear day ✓</div>
         )}
         {visible.map(t => {
@@ -179,7 +137,8 @@ export function SmartTodoList() {
             >
               {/* Custom checkbox */}
               <button
-                onClick={() => toggle(t.id)}
+                aria-label={t.completed ? `Mark "${t.text}" as not done` : `Mark "${t.text}" as done`}
+                onClick={() => toggle(t)}
                 style={{
                   width: 16, height: 16, borderRadius: 4, border: `1.5px solid ${t.completed ? 'var(--pu)' : 'var(--bd)'}`,
                   background: t.completed ? 'var(--pu)' : 'transparent',
@@ -201,15 +160,10 @@ export function SmartTodoList() {
                   {due && (
                     <span style={{ fontSize: 9.5, fontFamily: 'monospace', color: due === 'Overdue' ? '#E0463A' : 'var(--ink-3)' }}>{due}</span>
                   )}
-                  {t.isExample && (
-                    <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-3)', background: 'var(--bg-2)', border: '1px dashed var(--bd)', padding: '1px 6px', borderRadius: 20 }}>
-                      Example
-                    </span>
-                  )}
                   {t.aiGenerated && (
                     <span
                       title={t.aiReason}
-                      onClick={() => setTooltip(tooltip === t.id ? null : (t.id ?? null))}
+                      onClick={() => setTooltip(tooltip === t.id ? null : t.id)}
                       style={{ display: 'flex', alignItems: 'center', gap: 2, cursor: 'pointer' }}
                     >
                       <Sparkles size={9} color="#a78bfa" strokeWidth={2} />
@@ -226,7 +180,8 @@ export function SmartTodoList() {
               </div>
 
               <button
-                onClick={() => deleteTodo(t.id)}
+                aria-label={`Delete "${t.text}"`}
+                onClick={() => void remove(t.id)}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, opacity: 0, transition: 'opacity 0.15s', flexShrink: 0 }}
                 className="todo-delete-btn"
               >
@@ -237,7 +192,7 @@ export function SmartTodoList() {
         })}
       </div>
 
-      <style>{`.todo-delete-btn { opacity: 0 !important; } div:hover > .todo-delete-btn { opacity: 0.6 !important; } .todo-delete-btn:hover { opacity: 1 !important; }`}</style>
+      <style>{`.todo-delete-btn { opacity: 0 !important; } div:hover > .todo-delete-btn { opacity: 0.6 !important; } .todo-delete-btn:hover, .todo-delete-btn:focus-visible { opacity: 1 !important; } @media (hover: none) { .todo-delete-btn { opacity: 0.6 !important; } }`}</style>
     </div>
   );
 }

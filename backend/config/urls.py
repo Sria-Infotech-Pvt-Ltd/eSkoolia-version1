@@ -1,4 +1,5 @@
-﻿from django.contrib import admin
+﻿from django.conf import settings
+from django.contrib import admin
 from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.core.media_views import serve_media
@@ -10,8 +11,6 @@ urlpatterns = [
     path("health/", HealthView.as_view(), name="health-check"),
     # Legacy compatibility endpoints expected by older UAT documents.
     path("admissions/", include("apps.admissions.urls")),
-    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
     path("api/v1/dashboard/", include("apps.dashboard.urls")),
     path("api/v1/auth/", include("apps.users.urls")),
     path("api/v1/access-control/", include("apps.access_control.urls")),
@@ -37,6 +36,7 @@ urlpatterns = [
     path("api/v1/super-admin/", include("apps.super_admin.urls")),
     path("api/chat/", include("apps.chat.urls")),
     path("api/notes/", include("apps.notes.urls")),
+    path("api/v1/inbox/", include("apps.inbox.urls")),
     path("api/user/todos/", include("apps.todos.urls")),
     path("api/v1/assistant/", include("apps.assistant.urls")),
     path("api/ai/calls-queue/", include("apps.calls_queue.urls")),
@@ -51,6 +51,14 @@ urlpatterns = [
 ]
 
 
+# The list of every address is for developers, not for visitors of a school's site.
+if settings.DEBUG:
+    urlpatterns += [
+        path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+        path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
+    ]
+
+
 # /media/* always goes through serve_media, which requires authentication
 # and checks the requesting user's school owns the file — DEBUG and
 # production both need this since uploaded documents contain student/staff
@@ -61,3 +69,6 @@ urlpatterns += [
 ]
 
 
+
+handler404 = "config.exception_handler.page_not_found"
+handler500 = "config.exception_handler.server_error"

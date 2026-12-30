@@ -79,7 +79,8 @@ load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "change-me")
+# "change-me" is for a developer's own computer; config/settings/production.py refuses to start with it.
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY") or os.getenv("SECRET_KEY") or "change-me"
 # Feature flag to enable schema-based multi-tenancy (off by default)
 MULTI_TENANCY_ENABLED = os.getenv("MULTI_TENANCY_ENABLED", "False").lower() == "true"
 # The student portal is not finished: enrolment gives only the parent a login until this is switched on.
@@ -89,13 +90,9 @@ DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 # Django's APPEND_SLASH=True is designed for HTML sites; for a pure API it
 # turns a missing trailing-slash into a 500 RuntimeError on non-GET requests.
 APPEND_SLASH = False
-ALLOWED_HOSTS = [host.strip() for host in os.getenv("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")]
-# Allow any VS Code / GitHub dev-tunnel host so port-forwarded testing works.
-ALLOWED_HOSTS += [".devtunnels.ms", ".githubpreview.dev"]
-# Production + local staging subdomain routing: springdale.eskoolia.com / springdale.eskoolia.local
-ALLOWED_HOSTS += [".eskoolia.com", ".eskoolia.local"]
-# Local LAN access for testing from other devices on the network.
-ALLOWED_HOSTS += ["192.168.0.230", "192.168.0.195"]
+ALLOWED_HOSTS = [host.strip() for host in os.getenv("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if host.strip()]
+# Every school has its own address: springdale.eskoolia.com. Development hosts are in local.py.
+ALLOWED_HOSTS += [".eskoolia.com"]
 
 # Silence django-tenants warning about auto_create_schema=False; schema
 # provisioning is handled explicitly by management commands in this project.
@@ -140,6 +137,7 @@ INSTALLED_APPS = [
     "apps.parent_portal",
     "apps.dashboard",
     "apps.notes",
+    "apps.inbox",
     "apps.todos",
     "apps.calls_queue",
     "apps.settings",
@@ -264,6 +262,7 @@ if MULTI_TENANCY_ENABLED:
         "apps.parent_portal",
         "apps.dashboard",
         "apps.notes",
+        "apps.inbox",
         "apps.todos",
         "apps.calls_queue",
         # Per-school configuration (fee structure, notification
@@ -488,9 +487,12 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
-    "DEFAULT_EXCEPTION_HANDLER": "config.exception_handler.custom_exception_handler",
     "EXCEPTION_HANDLER": "config.exception_handler.custom_exception_handler",
 }
+
+# Printed on the invoices the platform sends to schools; nothing is printed while they are empty.
+PLATFORM_ADDRESS = os.getenv("PLATFORM_ADDRESS", "").strip()
+PLATFORM_PAYMENT_DETAILS = os.getenv("PLATFORM_PAYMENT_DETAILS", "").strip()
 
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 if REDIS_URL:
@@ -521,22 +523,16 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
 }
 
-CORS_ALLOW_ALL_ORIGINS = True
+# Which other websites may call the API from a browser: none, unless a settings file names them.
+CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_CREDENTIALS = True
-# Trust dev-tunnel origins for CSRF (POST/PUT/DELETE from the tunneled frontend).
-CSRF_TRUSTED_ORIGINS = [
-    "https://*.devtunnels.ms",
-    "https://*.inc1.devtunnels.ms",
-    "https://*.usw3.devtunnels.ms",
-    "https://*.githubpreview.dev",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-]
+CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv("DJANGO_TRUSTED_ORIGINS", "").split(",") if origin.strip()]
 
-# JWT Configuration for longer token lifespan
+# The website renews the access token by itself while someone is working (lib/session-keeper.ts), so a copied
+# token is useful for half an hour at most, and a device nobody has used for two weeks must sign in again.
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": os.getenv("JWT_ACCESS_TOKEN_LIFETIME", default=24 * 60),  # 24 hours (in minutes)
-    "REFRESH_TOKEN_LIFETIME": os.getenv("JWT_REFRESH_TOKEN_LIFETIME", default=30 * 24 * 60),  # 30 days
+    "ACCESS_TOKEN_LIFETIME": os.getenv("JWT_ACCESS_TOKEN_LIFETIME", default=30),  # in minutes; the open page renews it
+    "REFRESH_TOKEN_LIFETIME": os.getenv("JWT_REFRESH_TOKEN_LIFETIME", default=14 * 24 * 60),
     "ALGORITHM": "HS256",
     "SIGNING_KEY": SECRET_KEY,
     "USER_AUTHENTICATION_RULE": "apps.users.authentication.login_allowed",
@@ -564,20 +560,12 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {"socket_connect_timeout": 3, "socket_timeout"
 # importing celery.schedules at Django settings load time, which deadlocks
 # on Windows when daphne (or any non-python entry-point) starts the server.
 
-# Optional AI suggestion settings for student category descriptions
-CATEGORY_AI_SUGGESTION_ENABLED = os.getenv("CATEGORY_AI_SUGGESTION_ENABLED", "False").lower() == "true"
-
 # ── Email / SMTP ────────────────────────────────────────────────────────────
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = "smtp.gmail.com"
-EMAIL_PORT = 587
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_TIMEOUT = 20  # a mail server that does not answer must not hold a page open
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-DEFAULT_FROM_EMAIL = EMAIL_HOST_USER or "noreply@eskoolia.com"
-CATEGORY_AI_OPENAI_API_KEY = os.getenv("CATEGORY_AI_OPENAI_API_KEY", "").strip()
-CATEGORY_AI_OPENAI_ENDPOINT = os.getenv(
-    "CATEGORY_AI_OPENAI_ENDPOINT",
-    "https://api.openai.com/v1/chat/completions",
-).strip()
-CATEGORY_AI_OPENAI_MODEL = os.getenv("CATEGORY_AI_OPENAI_MODEL", "gpt-4o-mini").strip()
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "noreply@eskoolia.com"

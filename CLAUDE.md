@@ -48,7 +48,5 @@ cd frontend && npm run dev      # http://localhost:3000
 - Never use raw hex colors outside `tokens.css` for portal brand/status colors.
 - No mock mode — `NEXT_PUBLIC_USE_MOCK=false` permanently.
 
-## Known gaps (as of 2026-07-14)
-- `apps/admissions` "Browser Admin Setup" UI still writes to a generic `AdminSetupEntry` table instead of the real `ComplaintType`/`ComplaintSource` models (which now have proper CRUD endpoints, `apps/admissions/urls.py`) — needs a frontend wiring pass.
-- Several stray one-off debug scripts at `backend/` root (`diagnostic_*.py`, `debug_exception_v2.py`, `scratch_*.txt`) — not part of the app, safe to delete after confirming they're no longer needed.
-- See auto-memory (`bug_backlog.md`, `tenancy_flow_audit.md`) for the fuller running list — this file only covers what a fresh session needs to not repeat past mistakes.
+## Open items
+See `TEAM_CONTEXT.md`: what is new, what the team has to do, and what is still open.

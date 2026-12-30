@@ -286,6 +286,8 @@ export interface Invoice {
   
   // Buyer info
   buyer_name: string;
+  /** The school's office or principal email, for sending the invoice. */
+  buyer_email?: string;
   buyer_gstin: string;
   buyer_state: string;
   
@@ -330,6 +332,8 @@ export interface MrrData {
   invoices_series?: number[];
   seller_gstin?: string;
   seller_state?: string;
+  seller_address?: string;
+  payment_details?: string;
 }
 
 export interface SubscriptionPlan {

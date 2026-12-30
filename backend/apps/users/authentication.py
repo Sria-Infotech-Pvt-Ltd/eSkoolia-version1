@@ -1,4 +1,4 @@
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 
@@ -11,8 +11,18 @@ def login_allowed(user) -> bool:
     )
 
 
+ACCOUNT_PATHS = "/api/v1/auth/"  # signing in and out, the own account and the password itself
+
+
 class SchoolJWTAuthentication(JWTAuthentication):
-    """JWT sign-in that also stops people whose login was blocked after they signed in."""
+    """JWT sign-in that also stops people whose login was blocked after they signed in, and lets somebody with a
+    first or reset password do nothing but choose their own."""
+
+    def authenticate(self, request):
+        result = super().authenticate(request)
+        if result and result[0].must_change_password and not request.path.startswith(ACCOUNT_PATHS):
+            raise PermissionDenied("Choose your own password first.", code="password_change_required")
+        return result
 
     def get_user(self, validated_token):
         user = super().get_user(validated_token)

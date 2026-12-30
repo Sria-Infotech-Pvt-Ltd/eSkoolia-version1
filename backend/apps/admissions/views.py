@@ -47,7 +47,6 @@ from .serializers import (
     LogContactSerializer,
     AdminSetupEntrySerializer,
     AIGenerateRequestSerializer,
-    AIGenerateResponseSerializer,
     BulkJobSerializer,
     CertificateTemplateSerializer,
     ComplaintEntrySerializer,
@@ -1774,53 +1773,24 @@ class BulkJobViewSet(viewsets.GenericViewSet,
 
 
 class AIGenerateView(APIView):
-    """
-    POST /api/v1/admissions/ai/generate/
-    Input:  {lead_id, template_id, tone_preferences?}
-    Output: {variant_a, variant_b, prompt_used}
-    """
+    """POST {lead_id, turn?} - two messages to the family, one formal and one friendly (see outreach.py)."""
+
     permission_classes = [permissions.IsAuthenticated, CodeByMethod]
     read_code = "admin_section.admission_query.view"
     write_code = "admin_section.admission_query.edit"
 
     def post(self, request):
-        from apps.admissions.providers import AIMessageService
+        from .outreach import write_messages
+
         serializer = AIGenerateRequestSerializer(data=request.data)
         if not serializer.is_valid():
             return Response({"success": False, "field_errors": serializer.errors}, status=400)
-
-        lead_id = serializer.validated_data["lead_id"]
-        template_id = serializer.validated_data.get("template_id")
-        tone = serializer.validated_data.get("tone_preferences", "")
-
-        user = request.user
-        try:
-            inquiry = AdmissionInquiry.objects.get(pk=lead_id, school_id=user.school_id)
-        except AdmissionInquiry.DoesNotExist:
+        inquiry = AdmissionInquiry.objects.select_related("school", "school_class").filter(
+            pk=serializer.validated_data["lead_id"], school_id=request.user.school_id).first()
+        if inquiry is None:
             return Response({"success": False, "message": "Lead not found."}, status=404)
-
-        from apps.admissions.models import AIMessageTemplate
-        template = None
-        if template_id:
-            template = AIMessageTemplate.objects.filter(pk=template_id, school_id=user.school_id).first()
-
-        svc = AIMessageService()
-        result = svc.generate(
-            inquiry=inquiry, template=template, tone_preferences=tone,
-            next_step=serializer.validated_data["next_step"],
-        )
-
-        AuditLog.objects.create(
-            school=inquiry.school,
-            actor=user,
-            action="ai.generate",
-            object_type="AdmissionInquiry",
-            object_id=str(inquiry.pk),
-        )
-
-        out_ser = AIGenerateResponseSerializer(data=result)
-        out_ser.is_valid()
-        return Response({"success": True, "data": out_ser.data if out_ser.is_valid() else result})
+        formal, friendly = write_messages(inquiry, serializer.validated_data["turn"])
+        return Response({"success": True, "data": {"variant_a": formal, "variant_b": friendly}})
 
 
 class ConsentLogView(APIView):

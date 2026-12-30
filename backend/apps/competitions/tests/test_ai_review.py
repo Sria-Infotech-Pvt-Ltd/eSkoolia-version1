@@ -29,6 +29,7 @@ class AIReviewCachingTests(TestCase):
             }]
         }
 
+    @mock.patch("apps.competitions.ai.provider_ready", new=lambda: True)
     @mock.patch("apps.competitions.ai.call_provider")
     def test_second_call_hits_cache(self, mocked):
         mocked.return_value = ("Performance Review\n\nCompliment:\nGreat.\n", 0.001)
@@ -45,6 +46,7 @@ class AIReviewCachingTests(TestCase):
         self.assertEqual(r2.data["results"][0]["prompt_hash"], first_hash)
         self.assertEqual(mocked.call_count, 1, "Provider must NOT be called on cache hit")
 
+    @mock.patch("apps.competitions.ai.provider_ready", new=lambda: True)
     @mock.patch("apps.competitions.ai.call_provider", side_effect=RuntimeError("boom"))
     def test_fallback_when_provider_fails(self, _mocked):
         r = self.client.post("/api/v1/competitions/ai/review/", self._payload(), format="json")

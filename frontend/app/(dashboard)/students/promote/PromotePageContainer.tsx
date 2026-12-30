@@ -35,18 +35,6 @@ function formatClassLabel(raw: string | null | undefined): string {
   return s;
 }
 
-// Order classes the same way they would appear in a school timetable:
-// Nursery < LKG < UKG < Grade 1 < Grade 2 < ... < Grade 10 < everything else (A→Z).
-function classRank(label: string): number {
-  const l = label.toLowerCase().trim();
-  if (l === 'nursery' || l === 'pre-nursery' || l === 'pre nursery') return -3;
-  if (l === 'lkg') return -2;
-  if (l === 'ukg') return -1;
-  const m = l.match(/^grade\s+(\d+)$/i) ?? l.match(/^(\d+)$/);
-  if (m) return parseInt(m[1], 10);
-  return 9999;
-}
-
 function sanitize(s: string) {
   return String(s || '').replace(/<[^>]*>/g, '').trim();
 }
@@ -186,12 +174,11 @@ export default function PromotePageContainer() {
     for (const r of batch.records) {
       const key = r.from_class == null ? 'unassigned' : String(r.from_class);
       if (!map.has(key)) {
-        map.set(key, { key, classLabel: formatClassLabel(r.from_class_name) });
+        map.set(key, { key, classLabel: formatClassLabel(r.from_class_name), order: r.from_class_order ?? 9999 });
       }
     }
     return Array.from(map.values()).sort((a, b) => {
-      const diff = classRank(a.classLabel) - classRank(b.classLabel);
-      return diff !== 0 ? diff : a.classLabel.localeCompare(b.classLabel);
+      return a.order - b.order || a.classLabel.localeCompare(b.classLabel);
     });
   }, [batch]);
 
@@ -232,7 +219,7 @@ export default function PromotePageContainer() {
 
   // ---- Group by class -> sections ----
   const classGroups: ClassGroup[] = useMemo(() => {
-    const cmap = new Map<string, { classId: number | null; className: string; sections: Map<string, SectionTabItem> }>();
+    const cmap = new Map<string, { classId: number | null; className: string; order: number; sections: Map<string, SectionTabItem> }>();
     for (const r of filteredRecords) {
       const ckey = r.from_class == null ? 'unassigned' : String(r.from_class);
       let cg = cmap.get(ckey);
@@ -240,6 +227,7 @@ export default function PromotePageContainer() {
         cg = {
           classId: r.from_class,
           className: formatClassLabel(r.from_class_name),
+          order: r.from_class_order ?? 9999,
           sections: new Map(),
         };
         cmap.set(ckey, cg);
@@ -261,11 +249,11 @@ export default function PromotePageContainer() {
       classKey: key,
       classId: v.classId,
       className: v.className,
+      order: v.order,
       totalRecords: Array.from(v.sections.values()).reduce((s, sec) => s + sec.records.length, 0),
       sections: Array.from(v.sections.values()).sort((a, b) => a.sectionName.localeCompare(b.sectionName)),
     })).sort((a, b) => {
-      const diff = classRank(a.className) - classRank(b.className);
-      return diff !== 0 ? diff : a.className.localeCompare(b.className);
+      return a.order - b.order || a.className.localeCompare(b.className);
     });
   }, [filteredRecords]);
 

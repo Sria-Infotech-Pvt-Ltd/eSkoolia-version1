@@ -3,7 +3,7 @@
 /** The salary structure set at onboarding, and the bank account it goes to. */
 import { salaryLines, type PayLine } from "@/lib/staff-pay";
 import { Landmark } from "lucide-react";
-import { ProCard, ProRow, ProRows } from "@/components/common/ProfilePanel";
+import { ProCard, ProHidden, ProRow, ProRows } from "@/components/common/ProfilePanel";
 import { Card, quiet, rowStyle } from "./staffProfileParts";
 
 const text = (v: unknown) => String(v ?? "").trim();
@@ -20,6 +20,7 @@ function Lines({ lines, total, value }: { lines: PayLine[]; total: string; value
 }
 
 export function StaffSalary({ person }: { person: Record<string, unknown> }) {
+  if (person.private_hidden) return <ProHidden />;
   const { earnings, deductions, gross, net } = salaryLines(person);
   return (
     <div className="pro-grid">

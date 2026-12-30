@@ -69,6 +69,8 @@ export interface AttendanceMark {
   class_id?: number;
   section_id?: number;
   status?: AttendanceStatus;
+  /** Take the child back to "not marked". */
+  clear?: boolean;
   absent_reason?: string;
   arrival_time?: string;
   sign_in_time?: string;

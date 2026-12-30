@@ -11,12 +11,14 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
+from apps.core.refusals import refuse
 from apps.core.deletion import KeepsRecords
 from apps.access_control.models import UserRole
 from apps.core.models import Class as SchoolClass, ClassPeriod, LevelScheduleConfig, Section, Subject
 from apps.core.portal_scoping import scope_to_school, PortalScopeFilterBackend
 from apps.hr.models import LeaveRequest, Staff
 from apps.users.models import User
+from .timetable_maker import CannotPlan, fill_section
 from .models import (
     ClassOptionalSubjectSetup,
     ClassRoutineSlot,
@@ -602,7 +604,10 @@ class ClassRoutineSlotViewSet(TenantScopedModelViewSet):
         section at the same day + start_time. Read-only — the UI's "fix"
         actions route back through the normal create/update/destroy above.
         """
-        base_queryset = self.get_queryset().filter(is_break=False)
+        base_queryset = self.get_queryset().filter(is_break=False, active_status=True)
+        if not request.query_params.get("academic_year_id"):
+            # Last year's timetable stays on record; its lessons do not clash with this year's.
+            base_queryset = base_queryset.filter(Q(academic_year__is_current=True) | Q(academic_year__isnull=True))
 
         def _group_and_flag(queryset, key_field, label_field, label_getter):
             groups = {}
@@ -674,131 +679,24 @@ class ClassRoutineSlotViewSet(TenantScopedModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="auto-generate")
     def auto_generate(self, request):
-        """
-        Fill EMPTY (day, period) slots for one section from its
-        ClassSubjectAssignment roster, skipping any period where the
-        assigned teacher already has a slot elsewhere. Deliberately does
-        NOT clear or overwrite existing slots first — unlike the prototype's
-        JS version, which resets the whole section before regenerating.
-        Re-running this is safe; it only ever fills gaps.
-
-        Known simplification, flagged for follow-up: subjects are cycled
-        round-robin across the day rather than weighted by periods/week,
-        since periods/week isn't yet linked to a school_class+subject pair
-        anywhere in the schema (ClassSubjectEntry.periods_per_week uses a
-        free-text subject name/code, not the core.Subject FK that
-        ClassSubjectAssignment and this model use).
-        """
-        section_id = request.data.get("section_id")
-        academic_year_id = request.data.get("academic_year_id")
-        if not section_id:
-            return Response(
-                {"success": False, "message": "section_id is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = request.user
+        """Fills the empty periods of one section (see timetable_maker). Periods already filled are never changed."""
+        section = Section.objects.select_related("school_class").filter(
+            pk=request.data.get("section_id") or None, school_class__school_id=request.user.school_id).first()
+        if section is None:
+            return Response({"success": False, "message": "Choose a class and section first."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            section = Section.objects.select_related("school_class").get(
-                pk=section_id, school_class__school_id=user.school_id,
-            )
-        except Section.DoesNotExist:
-            return Response({"success": False, "message": "Section not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        school_class = section.school_class
-        roster = list(
-            ClassSubjectAssignment.objects.filter(
-                school_id=user.school_id,
-                school_class=school_class,
-                section=section,
-                active_status=True,
-                teacher__isnull=False,
-            ).select_related("subject", "teacher")
-        )
-        if not roster:
-            return Response(
-                {"success": False, "message": "No subject-teacher assignments found for this section yet — assign them in Staff Assignment first."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        periods = list(
-            ClassPeriod.objects.filter(school_id=user.school_id, period_type="class").order_by("start_time")
-        )
-        if not periods:
-            return Response(
-                {"success": False, "message": "No class periods configured for this school yet."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        working_days = None
-        level_group = getattr(school_class, "level", None)
-        if academic_year_id and level_group:
-            config = LevelScheduleConfig.objects.filter(
-                school_id=user.school_id, academic_year_id=academic_year_id, level_group=level_group,
-            ).first()
-            if config and config.working_days:
-                working_days = config.working_days
-        if not working_days:
-            working_days = ["mon", "tue", "wed", "thu", "fri"]
-
-        day_code_to_choice = {
-            "mon": "monday", "tue": "tuesday", "wed": "wednesday",
-            "thu": "thursday", "fri": "friday", "sat": "saturday", "sun": "sunday",
-        }
-        target_days = [day_code_to_choice[d] for d in working_days if d in day_code_to_choice]
-
-        existing = {
-            (slot.day, slot.start_time): slot
-            for slot in ClassRoutineSlot.objects.filter(school_id=user.school_id, school_class=school_class, section=section)
-        }
-
-        created = []
-        roster_len = len(roster)
-        with transaction.atomic():
-            for day in target_days:
-                roster_cursor = 0
-                for period in periods:
-                    if period.is_break:
-                        continue
-                    key = (day, period.start_time)
-                    if key in existing:
-                        continue  # never overwrite an existing assignment
-
-                    placed = False
-                    for _attempt in range(roster_len):
-                        candidate = roster[roster_cursor % roster_len]
-                        roster_cursor += 1
-                        teacher_busy = ClassRoutineSlot.objects.filter(
-                            school_id=user.school_id, academic_year_id=academic_year_id, day=day, start_time=period.start_time,
-                            teacher_id=candidate.teacher_id,
-                        ).exclude(section=section).exists()
-                        if teacher_busy:
-                            continue
-                        slot = ClassRoutineSlot.objects.create(
-                            school_id=user.school_id,
-                            academic_year_id=academic_year_id,
-                            school_class=school_class,
-                            section=section,
-                            subject=candidate.subject,
-                            teacher=candidate.teacher,
-                            day=day,
-                            period=period,
-                            start_time=period.start_time,
-                            end_time=period.end_time,
-                        )
-                        created.append(slot.id)
-                        placed = True
-                        break
-                    # if nothing in the roster is free this period, the slot
-                    # is left empty rather than double-booking someone.
-                    if not placed:
-                        continue
-
-        return Response({
-            "success": True,
-            "message": f"Auto-generated {len(created)} slot(s) for {section}.",
-            "data": {"created_count": len(created), "slot_ids": created},
-        })
+            with transaction.atomic():
+                created, empty, waiting = fill_section(request.user.school_id, section, request.data.get("academic_year_id"))
+        except CannotPlan as reason:
+            return Response({"success": False, "message": str(reason)}, status=status.HTTP_400_BAD_REQUEST)
+        message = f"{len(created)} period{'' if len(created) == 1 else 's'} filled." if created else "Nothing was added."
+        if empty and waiting:
+            message += f" {len(empty)} kept free, mainly for {', '.join(waiting[:4])}{' and others' if len(waiting) > 4 else ''}: no teacher yet. Assign one in Staff Assignment, then run this again."
+        elif empty:
+            message += f" {len(empty)} still empty because every teacher is busy then: {'; '.join(empty[:4])}{' and more' if len(empty) > 4 else ''}."
+        elif not created:
+            message = "Every period of this section is already filled."
+        return Response({"success": True, "message": message, "data": {"created_count": len(created), "slot_ids": [slot.id for slot in created], "empty": empty, "waiting": waiting, "message": message}})
 
 
 class ClassOptionalSubjectSetupViewSet(TenantScopedModelViewSet):
@@ -1133,18 +1031,17 @@ class LessonViewSet(KeepsRecords, TenantScopedModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="grouped")
     def grouped(self, request):
+        lessons = list(self.get_queryset().select_related("school_class", "section", "subject"))
+        topics = {lesson.pk: [] for lesson in lessons}
+        for topic in LessonTopicDetail.objects.filter(lesson__in=self.get_queryset()).values("lesson_id", "topic_title", "completed_status"):
+            topics.setdefault(topic["lesson_id"], []).append(topic)
+        together = {}
+        for lesson in lessons:
+            lesson._topics_cache = topics[lesson.pk]
+            together.setdefault((lesson.school_class_id, lesson.section_id, lesson.subject_id), []).append(lesson)
         groups = []
-        seen = set()
-        for lesson in self.get_queryset():
-            key = (lesson.school_class_id, lesson.section_id, lesson.subject_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            group_rows = self.get_queryset().filter(
-                school_class_id=lesson.school_class_id,
-                section_id=lesson.section_id,
-                subject_id=lesson.subject_id,
-            )
+        for group_rows in together.values():
+            lesson = group_rows[0]
             groups.append(
                 {
                     "class_id": lesson.school_class_id,
@@ -1454,13 +1351,10 @@ class LessonTopicViewSet(KeepsRecords, TenantScopedModelViewSet):
                         lesson=data["lesson"],
                         topic_title__iexact=topic_title,
                     ).exists():
-                        return Response(
-                            {
+                        return refuse({
                                 "success": False,
                                 "message": f"Topic '{topic_title}' already exists for this lesson.",
-                            },
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
+                            })
                     LessonTopicDetail.objects.create(
                         topic=lesson_topic,
                         lesson=data["lesson"],

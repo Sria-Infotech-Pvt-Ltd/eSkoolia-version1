@@ -153,6 +153,7 @@ body:has(#main-content) { --primary: var(--erp-primary); --primary-soft: var(--p
   display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%;
   background: var(--pu-soft); color: var(--pu-deep); font-size: 11.5px; font-weight: 700; flex-shrink: 0;
 }
+.absences__table .absences__alert > td { padding: 0 20px 10px; border-top: 0; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--danger); }
 .absences__dates { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .absences__more {
   display: block; width: 100%; padding: 10px; border: 0; border-top: 1px solid var(--erp-line); background: none;

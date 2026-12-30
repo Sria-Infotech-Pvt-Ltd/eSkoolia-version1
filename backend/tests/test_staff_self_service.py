@@ -38,7 +38,7 @@ def world(django_user_model, settings, tmp_path):
         s = School.objects.create(name=key, code=key.upper(), subdomain=key)
         roles = {n: Role.objects.create(school=s, name=n, portal_type="teacher" if n == "Teacher" else "admin") for n in ("Teacher", "Principal", "HR Executive")}
         for role, codes in {"Principal": ["human_resource.staff.view", "human_resource.approval_chain.view", "admin_section.complaint.view", "admin_section.complaint.edit"],
-                            "HR Executive": ["human_resource.staff.view", "human_resource.staff.edit", "human_resource.approval_chain.view", "human_resource.approval_chain.edit", "human_resource.approval_chain.delete"]}.items():
+                            "HR Executive": ["human_resource.staff.view", "human_resource.private_details.view", "human_resource.staff.edit", "human_resource.approval_chain.view", "human_resource.approval_chain.edit", "human_resource.approval_chain.delete"]}.items():
             for code in codes:
                 RolePermission.objects.create(role=roles[role], permission=Permission.objects.get_or_create(code=code, defaults={"name": code, "module": code.split(".")[0]})[0])
 

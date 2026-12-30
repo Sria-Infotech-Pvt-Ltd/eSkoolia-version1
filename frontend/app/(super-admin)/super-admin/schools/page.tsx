@@ -1140,13 +1140,6 @@ export default function SuperAdminSchoolsPage() {
     setImpersonatingId(school.tenant_id);
     try {
       const data = await impersonateSchool(school.tenant_id);
-      try {
-        sessionStorage.setItem('school_erp_impersonation', JSON.stringify({
-          tenant_id: data.tenant_id, username: data.username,
-          access: data.access, refresh: data.refresh,
-          expires_at: Date.now() + data.expires_in * 1000,
-        }));
-      } catch { /* sessionStorage unavailable */ }
       // Build the handoff URL using the configured base domain (NEXT_PUBLIC_BASE_DOMAIN),
       // falling back to the current hostname. This ensures the URL resolves correctly
       // in both local dev (eskoolia.local) and production (eskoolia.com).
@@ -1154,18 +1147,8 @@ export default function SuperAdminSchoolsPage() {
       const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN || window.location.hostname;
       const portSuffix = port ? `:${port}` : '';
       const subdomain = school.subdomain_url || data.tenant_id;
-      // Store tokens in sessionStorage keyed by subdomain so the target tab
-      // can read them. Tokens never appear in the URL or proxy logs.
-      let handoffUrl = `${protocol}//${subdomain}.${baseDomain}${portSuffix}/login?impersonate=1`;
-      const storageKey = `impersonate_${subdomain}`;
-      try {
-        sessionStorage.setItem(storageKey, JSON.stringify({ access: data.access, refresh: data.refresh }));
-      } catch {
-        // sessionStorage unavailable — do NOT fall back to URL (security risk).
-        toast.error('Impersonation requires session storage. Please disable private browsing mode and try again.');
-        setImpersonatingId(null);
-        return;
-      }
+      // The code after "#" never reaches a server log, works once and only for a minute.
+      const handoffUrl = `${protocol}//${subdomain}.${baseDomain}${portSuffix}/login?impersonate=1#code=${encodeURIComponent(data.code)}`;
       window.open(handoffUrl, '_blank', 'noopener,noreferrer');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Impersonation failed.');

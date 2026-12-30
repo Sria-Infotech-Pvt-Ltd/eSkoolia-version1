@@ -124,10 +124,8 @@ class PersonalCalendarEvent(models.Model):
     previously wrote/read this data as ``eskoolia_week_events_v2_*``
     localStorage only.
 
-    NOTE: this is NOT the same thing as WeekAhead.tsx's separate
-    /api/calendar/week-ahead/ call — that one is a still-unbuilt, read-only
-    school-wide academic calendar feed (exam dates, submission deadlines),
-    a different feature. Don't merge the two.
+    The school's own calendar (holidays, events, exam days), which everyone
+    sees, is apps.core.models.Holiday; the two are kept apart on purpose.
     """
 
     school = models.ForeignKey('tenancy.School', on_delete=models.CASCADE, related_name='calendar_events')

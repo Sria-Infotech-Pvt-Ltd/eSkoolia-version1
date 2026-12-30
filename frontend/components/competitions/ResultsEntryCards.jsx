@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import AIReviewPanel from './AIReviewPanel';
+import AIReviewPanel, { writeReviews } from './AIReviewPanel';
 import { inspireHubStore } from './inspireHubStore';
 
 /**
@@ -364,6 +364,26 @@ export default function ResultsEntryCards({ competition, students = [], results,
 
   const reviewedCount = results.filter((r) => r.ai_response).length;
 
+  // One click for the whole event. Reviews that are already there, written or changed by the teacher, stay.
+  const latest = useRef(results);
+  latest.current = results;
+  const waiting = results.filter((r) => r.position && !r.ai_response);
+  const [writeAll, setWriteAll] = useState({ busy: false, error: '' });
+  async function writeAllReviews() {
+    setWriteAll({ busy: true, error: '' });
+    try {
+      const answers = await writeReviews(waiting, competition);
+      const byStudent = new Map(waiting.map((r, i) => [r.student_id, answers[i]]));
+      onChange(latest.current.map((r) => {
+        const ready = byStudent.get(r.student_id);
+        return ready && !r.ai_response ? { ...r, ai_response: ready.text, ai_meta: ready.meta } : r;
+      }));
+      setWriteAll({ busy: false, error: '' });
+    } catch (problem) {
+      setWriteAll({ busy: false, error: problem?.message || 'The reviews could not be written. Please try again.' });
+    }
+  }
+
   return (
     <section ref={containerRef} className="space-y-4">
       {/* === Smart Participant Picker (always at the top) === */}
@@ -407,6 +427,14 @@ export default function ResultsEntryCards({ competition, students = [], results,
               <option value="">All positions</option>
               {POSITIONS.map((p) => <option key={p.v} value={p.v}>{p.icon} {p.v}</option>)}
             </select>
+            {waiting.length > 0 && (
+              <button type="button" onClick={writeAllReviews} disabled={writeAll.busy}
+                      title="Writes a review for every participant with a position and no review yet"
+                      className="rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-[12px] font-bold text-purple-800 hover:bg-purple-100 disabled:opacity-60">
+                {writeAll.busy ? 'Writing…' : `✨ Write ${waiting.length} review${waiting.length === 1 ? '' : 's'}`}
+              </button>
+            )}
+            {writeAll.error && <span role="status" className="text-[11px] font-semibold text-amber-800">{writeAll.error}</span>}
             <button onClick={toggleSelectAll}
                     className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-bold text-slate-700 hover:bg-slate-50">
               {allVisibleSelected ? 'Clear' : 'Select all'}

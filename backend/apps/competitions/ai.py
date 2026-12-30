@@ -11,6 +11,8 @@ from typing import Any
 from django.conf import settings
 from django.core.cache import cache
 
+from apps.core.smart_text import pick
+
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
@@ -97,21 +99,76 @@ def build_prompt(item: ReviewItem) -> str:
     return f"{base.rstrip()}\n{structured}\n"
 
 
-def fallback_review(item: ReviewItem) -> str:
-    pos_label = {
-        "1st": "first place", "2nd": "second place", "3rd": "third place",
-        "consolation": "a consolation award", "participation": "active participation",
-        "not_participated": "not participating this time",
-    }.get(item.position, item.position)
+PLACES = {
+    "1st": "first place", "2nd": "second place", "3rd": "third place", "consolation": "a consolation prize",
+}
+COMPLIMENTS = {
+    "won": ["A wonderful achievement, {name}!", "Congratulations, {name}! This is well earned.", "What a performance, {name}!", "The whole school is proud of you, {name}."],
+    "took_part": ["Well done for stepping forward, {name}.", "{name} showed real spirit.", "It takes courage to take part, and {name} has it.", "Thank you for giving your best, {name}."],
+    "not_there": ["We value {name} in our school family.", "{name} has a lot to offer.", "There is much we look forward to seeing from {name}."],
+}
+# What a type of event asks of a child, and what to practise for the next one.
+STRENGTHS = {
+    "academic": ["clear thinking", "careful preparation", "a quick mind under time pressure"],
+    "sports": ["stamina and team spirit", "discipline in training", "fair play"],
+    "cultural": ["confidence on the stage", "expression and rhythm", "respect for our traditions"],
+    "arts": ["imagination", "patience and an eye for detail", "a style of their own"],
+    "debate": ["clear speaking", "listening and answering calmly", "well-chosen arguments"],
+    "stem": ["curiosity", "working step by step through a problem", "a practical, inventive mind"],
+    "other": ["enthusiasm", "steady effort", "a positive attitude"],
+}
+TIPS = {
+    "academic": ["Solve one timed paper a week.", "Keep a small book of mistakes and corrections.", "Explain a topic to a friend; it shows what is still unclear.", "Read a little beyond the textbook."],
+    "sports": ["Warm up and stretch every day.", "Practise one skill at a time until it is natural.", "Sleep and eat well before a match.", "Watch good players and note what they do."],
+    "cultural": ["Rehearse in front of the family.", "Record a rehearsal and watch it once.", "Learn the meaning behind the piece.", "Practise in the costume once before the day."],
+    "arts": ["Keep a sketchbook and draw a little daily.", "Try one new material each month.", "Look at the work of other artists.", "Plan the page before starting."],
+    "debate": ["Read a newspaper article a day and sum it up in three sentences.", "Prepare the other side's arguments too.", "Practise speaking slowly.", "Time your speech at home."],
+    "stem": ["Build something small every month.", "Write down what you tried and what happened.", "Ask why at least once in every class.", "Work with a partner and share the tasks."],
+    "other": ["Practise a little and often.", "Ask a teacher what to work on next.", "Set one small goal for the next event.", "Try a new role next time."],
+}
+SPURS = {
+    "won": ["Keep this momentum and help others find theirs.", "The next level is within reach.", "Stay humble, stay hungry to learn."],
+    "took_part": ["Every event makes the next one easier.", "Progress like this turns into prizes.", "Keep showing up; it always pays."],
+    "not_there": ["The next event is a fresh chance.", "A small part is a good way to begin.", "We would love to see {name} take part soon."],
+}
+LEVELS = {"district": "district", "state": "state", "national": "national", "international": "international", "inter_school": "inter-school"}
+
+
+def write_review(item: ReviewItem, turn: int = 0) -> str:
+    """A review from what is known about this child and this event, without any outside service."""
+    name = (item.student_name or "").strip().split(" ")[0] or "the student"
+    event = item.competition_name or "this event"
+    kind = (item.competition_type or "").strip().lower()
+    kind = kind if kind in STRENGTHS else "other"
+    level = LEVELS.get((item.competition_level or "").strip().lower().replace("-", "_").replace(" ", "_"))
+    result = "won" if item.position in PLACES else "not_there" if item.position == "not_participated" else "took_part"
+    seed = (item.student_id or item.student_name, item.competition_id or event, item.position)
+    words = {"name": name}
+    choose = lambda choices, what, step=0: pick(choices, *seed, what, turn=turn + step).format(**words)  # noqa: E731
+
+    at = f"{event}, {'an' if level[0] in 'aeiou' else 'a'} {level} event" if level else event
+    if result == "won":
+        summary = f"{name} won {PLACES[item.position]} in {at}, showing {choose(STRENGTHS[kind], 'strength')}."
+    elif result == "took_part":
+        summary = f"{name} took part in {at} and showed {choose(STRENGTHS[kind], 'strength')}."
+    else:
+        summary = f"{name} did not take part in {event} this time."
+    known = [text.strip().rstrip(".") for text in (item.personal_contribution, item.performance_notes) if (text or "").strip()]
+    if known:
+        summary += " " + ". ".join(text[:1].upper() + text[1:] for text in known) + "."
     return (
         "Performance Review\n\n"
-        "Compliment:\nWell done on showing courage and effort.\n\n"
-        f"Performance Summary:\nYou achieved {pos_label} in {item.competition_name or 'this activity'}. "
-        "Your willingness to take part is itself a strength to celebrate.\n\n"
-        "Encouragement:\nKeep believing in your steady growth — you are on the right path.\n\n"
-        "Practical Tips:\n- Practise regularly in small steps.\n- Ask a teacher or friend for feedback.\n"
-        "- Reflect on one thing you can improve next time.\n"
+        f"Compliment: {choose(COMPLIMENTS[result], 'compliment')}\n\n"
+        f"Performance Summary: {summary}\n\n"
+        f"Encouragement: {choose(SPURS[result], 'spur')}\n\n"
+        f"Practical Tips: {choose(TIPS[kind], 'tip')} {choose(TIPS[kind], 'tip', 1)}"
     )
+
+
+def provider_ready() -> bool:
+    """Whether the school's platform has an outside writing service set up. It works fully without one."""
+    provider = getattr(settings, "AI_PROVIDER", os.getenv("AI_PROVIDER", "stub")).lower()
+    return provider != "stub" and bool(getattr(settings, "AI_API_KEY", os.getenv("AI_API_KEY", "")))
 
 
 def call_provider(prompt: str) -> tuple[str, float]:
@@ -142,11 +199,14 @@ def call_provider(prompt: str) -> tuple[str, float]:
     raise RuntimeError(f"Unsupported AI provider: {provider}")
 
 
-def get_or_generate_review(item: ReviewItem, user=None) -> dict[str, Any]:
-    """Return review dict with cache + log handling."""
+def get_or_generate_review(item: ReviewItem, user=None, turn: int = 0) -> dict[str, Any]:
+    """Return review dict with cache + log handling. Without an outside service it is written here."""
     from .models import AIRequestLog
 
     prompt_hash = hash_payload(item)
+    if not provider_ready():
+        return {"review": write_review(item, turn), "prompt_hash": prompt_hash, "cache_hit": False, "fallback": False}
+
     cache_key = f"{CACHE_PREFIX}{prompt_hash}"
     cached = cache.get(cache_key)
     if cached:
@@ -160,7 +220,7 @@ def get_or_generate_review(item: ReviewItem, user=None) -> dict[str, Any]:
         review_text, cost = call_provider(prompt)
     except Exception as exc:
         logger.warning("AI provider failed, using fallback: %s", exc)
-        review_text = fallback_review(item)
+        review_text = write_review(item, turn)
         fallback = True
         error = str(exc)[:500]
 

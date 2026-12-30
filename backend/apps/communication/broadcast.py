@@ -4,12 +4,16 @@ Kept separate from views.py/tasks.py so both the synchronous (immediate
 send) and Celery (scheduled send) paths call the exact same logic.
 """
 
+import logging
+
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from .models import BroadcastMessage, CommunicationNotification, CommunicationPreference, EmailSmsLog
+
+logger = logging.getLogger(__name__)
 
 
 def parents_without_login(school, audience_type, class_ids):
@@ -70,9 +74,62 @@ TEMPLATE_TITLES = {
     "closure": "School closure notice",
     "exam_remind": "Exam reminder",
     "event": "Event notice",
+    "holiday": "Holiday notice",
     "fee_due": "Fee due reminder",
     "custom": "School announcement",
 }
+
+
+def tell_families_about(entry, channels, *, created_by=None, again=False):
+    """Sends one calendar entry (core.Holiday) to those it is for, through the ordinary announcements."""
+    classes = list(entry.classes.all())
+    when = f"{entry.date.day} {entry.date:%B %Y}"
+    if entry.end_date and entry.end_date != entry.date:
+        when += f" to {entry.end_date.day} {entry.end_date:%B %Y}"
+    if entry.start_time:
+        when += f", {entry.start_time:%I:%M %p}" + (f" to {entry.end_time:%I:%M %p}" if entry.end_time else "")
+    lines = [
+        f"{'Reminder: ' if again else ''}{entry.name}",
+        when,
+        f"For {', '.join(c.name for c in classes)}" if classes else "",
+        "There is no school." if entry.is_day_off and not entry.is_optional else "",
+        entry.description,
+    ]
+    if entry.audience == entry.AUDIENCE_STAFF_ONLY:
+        audience = BroadcastMessage.AUDIENCE_ALL_STAFF
+    else:
+        audience = BroadcastMessage.AUDIENCE_CLASS_PARENTS if classes else BroadcastMessage.AUDIENCE_ALL_PARENTS
+    broadcast = BroadcastMessage.objects.create(
+        school=entry.school, created_by=created_by, template="holiday" if entry.is_day_off else "event",
+        message="\n".join(filter(None, lines)), audience_type=audience, audience_class_ids=[c.id for c in classes], channels=channels,
+    )
+    dispatch_broadcast(broadcast.pk)
+    return broadcast
+
+
+def remind_about_events(today=None):
+    """Once a day: every entry whose reminder day has come. Each is sent once, even if a day was missed."""
+    from datetime import timedelta
+
+    from apps.core.models import Holiday
+
+    today = today or timezone.localdate()
+    waiting = Holiday.objects.filter(
+        school__isnull=False, school__is_active=True, active_status=True, remind_days__gt=0, reminded_on__isnull=True, date__gte=today,
+    ).select_related("school")
+    sent = 0
+    for entry in waiting:
+        if entry.date - timedelta(days=entry.remind_days) > today:
+            continue
+        # Two workers can start the same job; only one of them gets the entry.
+        if not Holiday.objects.filter(pk=entry.pk, reminded_on__isnull=True).update(reminded_on=today):
+            continue
+        try:
+            tell_families_about(entry, ["push"], again=True)
+            sent += 1
+        except Exception:  # noqa: BLE001 - one school's problem must not stop the others
+            logger.exception("Reminder failed for calendar entry %s", entry.pk)
+    return sent
 
 
 def dispatch_broadcast(broadcast_id):

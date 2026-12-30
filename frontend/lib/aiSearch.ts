@@ -32,6 +32,9 @@ const OTHER_WORDS: Record<string, string> = {
   '/administration/communication-hub': 'broadcast notice announcement message send',
   '/admissions/command-center': 'admission enquiry inquiry lead',
   '/roles': 'permission access',
+  '/inbox': 'approve approval approvals request requests pending waiting',
+  '/teacher/inbox': 'approve approval approvals request requests pending waiting',
+  '/parent/inbox': 'approve approval approvals request requests pending waiting',
 };
 
 const FILLER = new Set(['the', 'a', 'an', 'page', 'screen', 'tab', 'section', 'module', 'menu', 'to', 'for', 'of', 'my', 'me', 'please', 'and', 'in', 'on']);

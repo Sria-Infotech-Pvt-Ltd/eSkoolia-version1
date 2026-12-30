@@ -6,7 +6,9 @@ import { AuthImage } from "@/components/shared/AuthImage";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { sortAcademicsClasses } from "@/lib/classOrdering";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { BodyZones } from "./BodyZones";
 import { StudentDocumentsUpload, getMissingRequiredDocuments, type DocumentState, type DocumentType as DocumentTypeKey, type DocumentPendingMap } from "./StudentDocumentsUpload";
 import { ConsentForm } from "./ConsentForm";
 import { ShareAdmissionForm } from "./ShareAdmissionForm";
@@ -52,6 +54,7 @@ type Guardian = {
 type SchoolClass = {
   id: number;
   name: string;
+  numeric_order?: number;
 };
 
 type AcademicYear = {
@@ -314,7 +317,6 @@ const DEFAULT_STATE_CITY_MAP: Record<string, string[]> = {
   Kerala: ["Kochi", "Thiruvananthapuram", "Kozhikode"],
 };
 
-const CLASS_ORDER = ["LKG", "UKG", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
 
 const MOTHER_TONGUES = [
   "Hindi",
@@ -869,21 +871,6 @@ export function StudentAddPanel() {
   const studentId = /^\d+$/.test(studentIdParam) ? Number(studentIdParam) : null;
   const isExistingStudentMode = Boolean(studentId && (isViewMode || isEditMode));
 
-  const CLASS_AGE_RULES: Record<number, [number, number]> = {
-    1: [5, 7],
-    2: [6, 8],
-    3: [7, 9],
-    4: [8, 10],
-    5: [9, 11],
-    6: [10, 12],
-    7: [11, 13],
-    8: [12, 14],
-    9: [13, 15],
-    10: [14, 16],
-    11: [15, 17],
-    12: [16, 18],
-  };
-
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
   const [categories, setCategories] = useState<StudentCategory[]>([]);
   const [guardians, setGuardians] = useState<Guardian[]>([]);
@@ -1215,18 +1202,7 @@ export function StudentAddPanel() {
     [classes],
   );
 
-  const orderedClasses = useMemo(() => {
-    return [...validClasses].sort((a, b) => {
-      const aName = String(a.name || "").trim();
-      const bName = String(b.name || "").trim();
-      const aIndex = CLASS_ORDER.indexOf(aName);
-      const bIndex = CLASS_ORDER.indexOf(bName);
-      if (aIndex === -1 && bIndex === -1) return aName.localeCompare(bName);
-      if (aIndex === -1) return 1;
-      if (bIndex === -1) return -1;
-      return aIndex - bIndex;
-    });
-  }, [validClasses]);
+  const orderedClasses = useMemo(() => sortAcademicsClasses(validClasses), [validClasses]);
 
   const selectedClass = useMemo(
     () => orderedClasses.find((item) => String(item.id) === classId) || null,
@@ -2366,13 +2342,8 @@ export function StudentAddPanel() {
           hasValidClassAge = false;
         } else {
           const selectedClass = validClasses.find((item) => String(item.id) === classId);
-          const className = String(selectedClass?.name || "");
-          const classMatch = className.match(/\d+/);
-          const classNumber = classMatch ? Number(classMatch[0]) : null;
-          if (classNumber && CLASS_AGE_RULES[classNumber]) {
-            const [minAge, maxAge] = CLASS_AGE_RULES[classNumber];
-            hasValidClassAge = age >= minAge && age <= maxAge;
-          }
+          const year = (selectedClass?.numeric_order ?? 0) - 3; // 1 to 12 from the first school year on
+          if (year > 0) hasValidClassAge = age >= year + 4 && age <= year + 6;
         }
       }
 
@@ -4988,11 +4959,7 @@ export function StudentAddPanel() {
               </div>
               <div className="identity-marks-grid">
                 <div className="body-diagram">
-                  <div style={{ background: '#f9fafb', borderRadius: 12, padding: 24, textAlign: 'center', color: '#9ca3af', border: '2px dashed #e5e7eb' }}>
-                    <div style={{ fontSize: 32, marginBottom: 8 }}>🧍</div>
-                    <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Zone diagram coming soon</p>
-                    <p style={{ margin: '4px 0 0', fontSize: 12 }}>Use &quot;+ Add mark manually&quot; below to record identification marks.</p>
-                  </div>
+                  <BodyZones marked={identityMarks.map(m => m.location)} chosen={markFormOpen ? newMarkLocation : ''} onPick={zone => { setNewMarkLocation(zone); setMarkFormOpen(true); setSingleFieldError('mark_location', ''); }} />
                 </div>
                 <div className="marks-list">
                   <p className="marks-hint">Click any body zone to record an identification mark, or add manually below.</p>

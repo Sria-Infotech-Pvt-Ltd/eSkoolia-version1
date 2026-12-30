@@ -1,40 +1,11 @@
 // utils/attendanceHelpers.ts
 import type { ClassInfo } from '../types';
 
-export const CLASS_LEVEL_MAP: Record<string, ClassInfo['level']> = {
-  'Nursery':  'primary',
-  'LKG':      'primary',
-  'UKG':      'primary',
-  'Class 1':  'primary',
-  'Class 2':  'primary',
-  'Class 3':  'primary',
-  'Class 4':  'primary',
-  'Class 5':  'primary',
-  'Class 6':  'middle',
-  'Class 7':  'middle',
-  'Class 8':  'middle',
-  'Class 9':  'secondary',
-  'Class 10': 'secondary',
-  'Class 11': 'secondary',
-  'Class 12': 'secondary',
-};
-
+/** What the usual short names stand for; other classes show their level. */
 export const CLASS_SUB_LABELS: Record<string, string> = {
-  'Nursery':  'Pre-Nursery / Nursery',
-  'LKG':      'Lower Kindergarten',
-  'UKG':      'Upper Kindergarten',
-  'Class 1':  'Primary',
-  'Class 2':  'Primary',
-  'Class 3':  'Primary',
-  'Class 4':  'Primary',
-  'Class 5':  'Primary',
-  'Class 6':  'Middle School',
-  'Class 7':  'Middle School',
-  'Class 8':  'Middle School',
-  'Class 9':  'Secondary',
-  'Class 10': 'Secondary',
-  'Class 11': 'Senior Secondary',
-  'Class 12': 'Senior Secondary',
+  'Nursery': 'Pre-Nursery / Nursery',
+  'LKG':     'Lower Kindergarten',
+  'UKG':     'Upper Kindergarten',
 };
 
 export function formatDate(date: Date): string {

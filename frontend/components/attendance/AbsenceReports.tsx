@@ -1,7 +1,7 @@
 "use client";
 
 /** Absences parents have reported, today's and coming ones. The class teacher and the office see the same card. */
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { CalendarOff } from "lucide-react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { initials } from "@/lib/transport/format";
@@ -16,6 +16,8 @@ interface Report {
   note: string;
   reported_by: string;
   is_today: boolean;
+  /** The register says the child is here today, against the parent's report. */
+  marked_present: boolean;
 }
 
 const FIRST = 5;
@@ -51,24 +53,31 @@ export function AbsenceReports({ url }: { url: "/api/v1/teacher/absences/" | "/a
         </thead>
         <tbody>
           {(showAll ? rows : rows.slice(0, FIRST)).map((r) => (
-            <tr key={r.id}>
-              <td>
-                <span className="absences__student">
-                  <span className="absences__avatar" aria-hidden="true">{initials(r.student_name)}</span>
-                  <strong>{r.student_name}</strong>
-                </span>
-              </td>
-              <td data-label="Class">{r.class_name}</td>
-              <td data-label="Reason"><span>{r.reason}{r.note && <small>{r.note}</small>}</span></td>
-              <td data-label="Reported by">{r.reported_by || "–"}</td>
-              <td data-label="Dates">
-                <span className="absences__dates">
-                  {day(r.from_date)}{r.to_date !== r.from_date && ` – ${day(r.to_date)}`}
-                  <small>{dayCount(r)} {dayCount(r) === 1 ? "day" : "days"}</small>
-                </span>
-              </td>
-              <td data-label="Status"><span className={`absences__pill${r.is_today ? " absences__pill--today" : ""}`}>{r.is_today ? "Today" : "Upcoming"}</span></td>
-            </tr>
+            <Fragment key={r.id}>
+              <tr>
+                <td>
+                  <span className="absences__student">
+                    <span className="absences__avatar" aria-hidden="true">{initials(r.student_name)}</span>
+                    <strong>{r.student_name}</strong>
+                  </span>
+                </td>
+                <td data-label="Class">{r.class_name}</td>
+                <td data-label="Reason"><span>{r.reason}{r.note && <small>{r.note}</small>}</span></td>
+                <td data-label="Reported by">{r.reported_by || "–"}</td>
+                <td data-label="Dates">
+                  <span className="absences__dates">
+                    {day(r.from_date)}{r.to_date !== r.from_date && ` – ${day(r.to_date)}`}
+                    <small>{dayCount(r)} {dayCount(r) === 1 ? "day" : "days"}</small>
+                  </span>
+                </td>
+                <td data-label="Status"><span className={`absences__pill${r.is_today ? " absences__pill--today" : ""}`}>{r.is_today ? "Today" : "Upcoming"}</span></td>
+              </tr>
+              {r.marked_present && (
+                <tr className="absences__alert">
+                  <td colSpan={6} role="alert">{r.student_name} is marked present in the register today. Please check with the class, and correct it if the child is not here.</td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
       </table>

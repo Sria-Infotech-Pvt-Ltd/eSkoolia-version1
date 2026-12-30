@@ -12,13 +12,62 @@ const BACKEND_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   `http://127.0.0.1:${BACKEND_PORT}`;
 
+// Sent with every page. Other sites cannot show ours inside a frame, a file is only ever opened as what it is,
+// school addresses are not passed on to other sites, and the camera, microphone and location are for us alone.
+const SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" },
+];
+
+// Addresses of older pages, and the page that does the work now. Old bookmarks keep working.
+const MOVED = {
+  "/academics/planning-studio": [
+    "/academics/homework-add", "/academics/homework-list", "/academics/homework-evaluation-report", "/academics/lesson-planner", "/academics/lessons",
+    "/academics/topics", "/academics/syllabus-list", "/academics/upload-content", "/academics/assignment-list", "/academics/study-material-list", "/academics/other-downloads-list",
+  ],
+  "/academics/timetable": ["/academics/class-routine"],
+  "/exams/schedule": ["/exams/schedule-report"],
+  "/exams/schedule?step=2": ["/exams/exam-plan/admit-card"],
+  "/exams/schedule?step=3": ["/exams/exam-plan/seat-plan"],
+  "/exams/schedule?step=4": ["/exams/online-exam"],
+  "/exams/marks-register-create": ["/exams/marks-register", "/exams/attendance", "/exams/attendance-report"],
+  "/reports/examination/result-summary": ["/exams/merit-report"],
+  "/reports/examination/marks": ["/exams/student-report"],
+  "/fees/configuration": ["/fees/groups", "/fees/types", "/fees/master"],
+  "/fees/fee-assignment": ["/fees/enroll-student"],
+  "/fees/dues-reminders": ["/fees/due"],
+  "/fees/year-end": ["/fees/carry-forward"],
+  "/students/list": ["/student", "/students"],
+  "/settings/smtp": ["/students/sms-sending-time"],
+  "/administration": ["/admin"],
+};
+
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
+  // No page uses next/image; its resizing service stays closed.
+  images: { unoptimized: true },
   basePath: "",
   // Allow Next.js dev server to serve _next/* assets to eskoolia subdomains
   allowedDevOrigins: ["*.eskoolia.local", "192.168.1.40"],
   eslint: {
     ignoreDuringBuilds: true,
+  },
+
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
+
+  // The short addresses people type.
+  async redirects() {
+    const to = (source, destination) => ({ source, destination, permanent: false });
+    return [
+      ...["teacher", "parent"].map((portal) => to(`/${portal}`, `/${portal}/home`)),
+      ...Object.entries(MOVED).flatMap(([destination, old]) => old.map((source) => to(source, destination))),
+    ];
   },
 
   // Proxy all Django API paths through the Next.js server so the same
@@ -28,12 +77,9 @@ const nextConfig = {
     return [
       // Main versioned API
       { source: "/api/v1/:path*", destination: `${BACKEND_URL}/api/v1/:path*` },
-      // Legacy compatibility paths used by some views
-      { source: "/api/master/:path*", destination: `${BACKEND_URL}/api/master/:path*` },
-      { source: "/api/fees/:path*", destination: `${BACKEND_URL}/api/fees/:path*` },
-      { source: "/api/super-admin/:path*", destination: `${BACKEND_URL}/api/super-admin/:path*` },
-      { source: "/api/chat/:path*", destination: `${BACKEND_URL}/api/chat/:path*` },
-      { source: "/api/notes/:path*", destination: `${BACKEND_URL}/api/notes/:path*` },
+      // The older addresses. All of them are Django's; the website answers none itself.
+      { source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` },
+      { source: "/media/:path*", destination: `${BACKEND_URL}/media/:path*` },
       { source: "/admissions/:path*", destination: `${BACKEND_URL}/admissions/:path*` },
     ];
   },

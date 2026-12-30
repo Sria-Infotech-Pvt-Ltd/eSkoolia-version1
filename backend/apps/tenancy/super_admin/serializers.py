@@ -215,11 +215,17 @@ class InvoiceSerializer(serializers.ModelSerializer):
     tenant_id = serializers.CharField(source="tenant.tenant_id", allow_null=True, required=False)
     line_items = serializers.JSONField()
     tax_breakdown = serializers.JSONField()
+    buyer_email = serializers.SerializerMethodField()
+
+    def get_buyer_email(self, invoice):
+        school = invoice.tenant
+        return (school.school_email or school.principal_email or "") if school else ""
 
     class Meta:
         model = SuperAdminInvoice
         fields = [
             "id",
+            "buyer_email",
             "invoice_number",
             "school_name",
             "tenant_id",

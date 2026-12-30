@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, Q, Sum
@@ -675,6 +676,8 @@ class BillingMrrView(SuperAdminBaseView):
             "invoices_series": invoices_series,
             "seller_gstin": seller_gstin,
             "seller_state": seller_state,
+            "seller_address": settings.PLATFORM_ADDRESS,
+            "payment_details": settings.PLATFORM_PAYMENT_DETAILS,
             # Back-compat
             "at_risk_amount": to_money(self._sum_invoice_total(SuperAdminInvoice.objects.filter(status="sent"))),
         }

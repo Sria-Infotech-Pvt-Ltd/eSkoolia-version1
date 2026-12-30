@@ -91,7 +91,7 @@ export default function ParentResultsPage() {
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {data.terms.map((term) => (
-            <div key={term.term} style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden" }}>
+            <div key={term.term} style={{ border: "1px solid var(--bd)", borderRadius: 14, overflowX: "auto" }}>
               <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--bd)", background: "var(--bg-2)", fontSize: 13, fontWeight: 700, color: "var(--ink-1)" }}>{term.term}</div>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
                 <thead>

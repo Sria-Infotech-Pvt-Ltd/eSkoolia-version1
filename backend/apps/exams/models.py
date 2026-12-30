@@ -345,11 +345,10 @@ class ExamRoutine(models.Model):
                     }
                 )
 
+        # An exam for the whole class meets every section of it.
         class_conflict_qs = base_qs.filter(school_class_id=self.school_class_id)
         if self.section_id:
-            class_conflict_qs = class_conflict_qs.filter(section_id=self.section_id)
-        else:
-            class_conflict_qs = class_conflict_qs.filter(section_id__isnull=True)
+            class_conflict_qs = class_conflict_qs.filter(Q(section_id=self.section_id) | Q(section_id__isnull=True))
 
         class_conflict = class_conflict_qs.select_related("subject").first()
         if class_conflict:
@@ -813,6 +812,28 @@ class ReportCardSetting(models.Model):
         ordering = ["-id"]
         constraints = [
             models.UniqueConstraint(fields=["school", "academic_year"], name="uq_report_card_setting_scope"),
+        ]
+
+
+class ReportCardComment(models.Model):
+    """What the class teacher wrote on one child's report card. Without it the card shows the text worked out from the marks."""
+
+    school = models.ForeignKey("tenancy.School", on_delete=models.CASCADE, related_name="report_card_comments")
+    exam_term = models.ForeignKey(ExamType, on_delete=models.CASCADE, related_name="report_card_comments")
+    academic_year = models.ForeignKey(
+        "core.AcademicYear", on_delete=models.SET_NULL, null=True, blank=True, related_name="report_card_comments")
+    student = models.ForeignKey("students.Student", on_delete=models.CASCADE, related_name="report_card_comments")
+    overall = models.CharField(max_length=500, blank=True)
+    improvement = models.CharField(max_length=500, blank=True)
+    written_by = models.ForeignKey(
+        "users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="report_card_comments_written")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "exam_report_card_comments"
+        constraints = [
+            models.UniqueConstraint(fields=["exam_term", "academic_year", "student"], name="uq_report_card_comment_scope"),
         ]
 
 

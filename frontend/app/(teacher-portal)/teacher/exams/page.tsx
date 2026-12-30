@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Teacher Portal — Exam Marks Entry
+ * Teacher Portal — Exams: marks entry, the exam timetable with its roll call,
+ * and the class teacher's own class (?tab=timetable, ?tab=class).
  *
  * Workflow:
  *  1. Teacher sees a list of exams assigned to their classes that are open.
@@ -12,17 +13,23 @@
  *  6. Locks (finalises) the register → status becomes "locked".
  */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   fetchTeacherExamList,
   fetchExamStudents,
   saveExamMarks,
   lockExamMarks,
+  fetchSmartRemarks,
   type TeacherExamItem,
   type ExamMarksPayload,
   type StudentMarkRow,
 } from "@/lib/api/teacher";
-import { ClipboardList, CheckCircle, Lock, Save, Loader2, AlertCircle, ChevronLeft } from "lucide-react";
+import { ClipboardList, CheckCircle, Lock, Save, Loader2, AlertCircle, ChevronLeft, Sparkles } from "lucide-react";
+import { RemarkBox, nextRemark } from "@/components/exams/RemarkBox";
+import { ExamTimetable } from "@/components/teacher/ExamTimetable";
+import { ExamClass } from "@/components/teacher/ExamClass";
+import { quietButton } from "@/components/teacher/examParts";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -135,6 +142,7 @@ function MarkEntryGrid({
   const [rows, setRows] = useState<StudentMarkRow[]>(payload.students);
   const [saving, setSaving] = useState(false);
   const [locking, setLocking] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -153,6 +161,30 @@ function MarkEntryGrid({
     );
   }
 
+  const setRemark = (studentId: number, text: string) =>
+    setRows((prev) => prev.map((r) => (r.student_record_id === studentId ? { ...r, teacher_remarks: text } : r)));
+
+  const askRemarks = async (students: StudentMarkRow[]) => (await fetchSmartRemarks({
+    exam_id: payload.exam_id, class_id: payload.class_id, section_id: payload.section_id, subject_id: payload.subject_id,
+    students: students.map((r) => ({ student: r.student_record_id, marks: r.marks, absent: r.is_absent })),
+  })).remarks;
+
+  /** Fills the empty boxes only: a remark the teacher wrote stays as it is. */
+  async function writeAll() {
+    setWriting(true);
+    setSaveMsg(null);
+    try {
+      const ready = await askRemarks(rows);
+      const empty = rows.filter((r) => !r.teacher_remarks.trim() && ready[r.student_record_id]?.length).map((r) => r.student_record_id);
+      setRows((prev) => prev.map((r) => (empty.includes(r.student_record_id) && !r.teacher_remarks.trim() ? { ...r, teacher_remarks: nextRemark(ready[r.student_record_id], "") ?? "" } : r)));
+      setSaveMsg({ ok: true, text: empty.length ? `${empty.length} remark(s) written. Read them, change what you like, then save.` : "Every child with a mark already has a remark." });
+    } catch (problem) {
+      setSaveMsg({ ok: false, text: problem instanceof Error && problem.message ? problem.message : "The remarks could not be written. Please try again." });
+    } finally {
+      setWriting(false);
+    }
+  }
+
   function toggleAbsent(studentId: number) {
     setRows((prev) =>
       prev.map((r) => {
@@ -164,11 +196,7 @@ function MarkEntryGrid({
     );
   }
 
-  async function handleSave() {
-    setSaving(true);
-    setSaveMsg(null);
-    try {
-      const done = await saveExamMarks({
+  const save = () => saveExamMarks({
         exam_id: payload.exam_id,
         class_id: payload.class_id,
         section_id: payload.section_id,
@@ -180,7 +208,13 @@ function MarkEntryGrid({
           is_absent: r.is_absent,
         })),
       });
-      setSaveMsg({ ok: true, text: [`Saved for ${done.saved} student(s).`, done.partly_entered ? `${done.partly_entered} of them still miss a part.` : "", done.not_entered ? `${done.not_entered} have no marks yet.` : ""].filter(Boolean).join(" ") });
+
+  async function handleSave() {
+    setSaving(true);
+    setSaveMsg(null);
+    try {
+      const done = await save();
+      setSaveMsg({ ok: true, text: [`Saved for ${done.saved} student(s).`, done.partly_entered ? `${done.partly_entered} of them still miss a part.` : "", done.not_entered ? `${done.not_entered} have no marks yet${rows.some((r) => r.teacher_remarks.trim() && !r.is_absent && !Object.values(r.marks).some(Boolean)) ? " (a remark is kept only with a mark)" : ""}.` : ""].filter(Boolean).join(" ") });
       onSaved();
     } catch (problem) {
       setSaveMsg({ ok: false, text: problem instanceof Error && problem.message ? problem.message : "Save failed. Please try again." });
@@ -192,9 +226,11 @@ function MarkEntryGrid({
   }
 
   async function handleLock() {
-    if (!confirm("Lock marks? You cannot change them afterwards unless the office gives them back. Unsaved changes are not included.")) return;
+    if (!confirm("Lock marks? You cannot change them afterwards unless the office gives them back.")) return;
     setLocking(true);
     try {
+      // What is on the screen is what is handed in.
+      await save();
       await lockExamMarks({
         exam_id: payload.exam_id,
         class_id: payload.class_id,
@@ -245,6 +281,7 @@ function MarkEntryGrid({
               ))}
               <th style={{ padding: "10px 14px", textAlign: "center", fontWeight: 600, color: "var(--ink-3)", borderBottom: "1px solid var(--bd)", whiteSpace: "nowrap" }}>Absent</th>
               <th style={{ padding: "10px 14px", textAlign: "center", fontWeight: 600, color: "var(--ink-3)", borderBottom: "1px solid var(--bd)", whiteSpace: "nowrap" }}>Total</th>
+              <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 600, color: "var(--ink-3)", borderBottom: "1px solid var(--bd)", whiteSpace: "nowrap" }}>Remark</th>
             </tr>
           </thead>
           <tbody>
@@ -286,6 +323,13 @@ function MarkEntryGrid({
                 <td style={{ padding: "9px 14px", textAlign: "center", fontWeight: 700, color: student.is_absent ? "var(--ink-3)" : "var(--ink-1)" }}>
                   {student.is_absent ? "Ab" : parseFloat(student.total_marks).toFixed(1)}
                 </td>
+                <td style={{ padding: "6px 14px" }}>
+                  <RemarkBox
+                    name={`${student.first_name} ${student.last_name}`.trim()} value={student.teacher_remarks}
+                    onChange={(text) => setRemark(student.student_record_id, text)}
+                    ask={async () => (await askRemarks([student]))[student.student_record_id]}
+                  />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -304,6 +348,17 @@ function MarkEntryGrid({
           {saving ? "Saving…" : "Save Draft"}
         </button>
         <button
+          id="smart-remarks-btn"
+          type="button"
+          onClick={() => void writeAll()}
+          disabled={writing}
+          title="Writes a remark for every child who has a mark and no remark yet"
+          style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 20px", borderRadius: 9, border: "1px solid var(--bd)", background: "var(--pu-soft)", color: "var(--pu)", fontSize: 13.5, fontWeight: 600, cursor: writing ? "not-allowed" : "pointer", opacity: writing ? 0.7 : 1 }}
+        >
+          {writing ? <Loader2 size={15} style={{ animation: "spin 1s linear infinite" }} /> : <Sparkles size={15} />}
+          {writing ? "Writing…" : "Smart remarks for all"}
+        </button>
+        <button
           id="lock-marks-btn"
           onClick={handleLock}
           disabled={locking}
@@ -319,7 +374,21 @@ function MarkEntryGrid({
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
+const TABS = [
+  { id: "marks", label: "Marks entry", title: "Marks Entry", about: "Enter, save and lock student marks for your assigned exams." },
+  { id: "timetable", label: "Timetable and roll call", title: "Timetable", about: "The exams of your classes, your duties, and the roll call on the day." },
+  { id: "class", label: "My class", title: "Results", about: "How your own class did, and the words on each report card." },
+];
+
 export default function TeacherExamsPage() {
+  return <Suspense fallback={<Sk h={160} />}><TeacherExams /></Suspense>;
+}
+
+function TeacherExams() {
+  const router = useRouter();
+  const path = usePathname();
+  const asked = useSearchParams().get("tab");
+  const tab = TABS.some((one) => one.id === asked) ? asked : "marks";
   const [selected, setSelected] = useState<TeacherExamItem | null>(null);
   const [grid, setGrid] = useState<ExamMarksPayload | null>(null);
   const [gridLoading, setGridLoading] = useState(false);
@@ -371,17 +440,28 @@ export default function TeacherExamsPage() {
           <h1 style={{ fontSize: 34, fontWeight: 600, color: "var(--ink-1)", margin: "0 0 5px", lineHeight: 1.05, letterSpacing: "-0.03em", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
             Exam{" "}
             <em style={{ fontFamily: "var(--font-instrument-serif,'Instrument Serif',Georgia,serif)", fontWeight: 400, fontStyle: "italic", color: "#4F46E5", fontSize: 38, letterSpacing: "-0.02em" }}>
-              Marks Entry
+              {TABS.find((one) => one.id === tab)?.title}
             </em>
           </h1>
           <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", marginTop: 10, lineHeight: 1.55 }}>
-            Enter, save and lock student marks for your assigned exams.
+            {TABS.find((one) => one.id === tab)?.about}
           </p>
         </div>
       </div>
 
+      <div role="tablist" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}>
+        {TABS.map((one) => (
+          <button
+            key={one.id} type="button" role="tab" aria-selected={tab === one.id} onClick={() => router.replace(one.id === "marks" ? path : `${path}?tab=${one.id}`, { scroll: false })}
+            style={{ ...quietButton, borderColor: tab === one.id ? "var(--pu)" : "var(--bd)", background: tab === one.id ? "var(--pu-soft)" : "#fff", color: tab === one.id ? "var(--pu)" : "var(--ink-2)" }}
+          >
+            {one.label}
+          </button>
+        ))}
+      </div>
+
       {/* Main content */}
-      {!selected ? (
+      {tab === "timetable" ? <ExamTimetable /> : tab === "class" ? <ExamClass /> : !selected ? (
         <ExamList key={refreshKey} onSelect={loadGrid} />
       ) : gridLoading ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

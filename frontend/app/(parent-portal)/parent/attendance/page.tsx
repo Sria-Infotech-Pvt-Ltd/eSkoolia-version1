@@ -198,7 +198,7 @@ export default function AttendancePage() {
 
       {selectedChild && <ReportAbsence childId={selectedChild.id} childName={selectedChild.name} onChange={load} />}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 280px", gap: 24, alignItems: "start" }}>
+      <div className="portal-split" style={{ display: "grid", gridTemplateColumns: "1fr 280px", gap: 24, alignItems: "start" }}>
 
         {/* Calendar */}
         <div style={{ border: "1px solid var(--bd)", borderRadius: 14, overflow: "hidden" }}>

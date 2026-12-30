@@ -22,6 +22,7 @@ from rest_framework import status as http_status
 from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from apps.core.refusals import refuse
 from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.attendance.holiday_utils import get_calendar_holiday
@@ -40,6 +41,7 @@ from .utils import (
     build_todays_periods,
     build_weekly_timetable,
     get_current_academic_year,
+    may_manage_logins,
 )
 
 
@@ -284,7 +286,7 @@ class StudentResetPasswordView(APIView):
     Generates a random 10-char password, sets must_change_password=True,
     and returns the new password once so the teacher can share it.
 
-    Permission: students.manage
+    For a teacher of the class who also manages logins.
     """
 
     authentication_classes = [JWTAuthentication]
@@ -296,9 +298,8 @@ class StudentResetPasswordView(APIView):
         from rest_framework.exceptions import NotFound, PermissionDenied as DRFPermissionDenied
 
         user = request.user
-        codes = user.get_permission_codes()
-        if '*' not in codes and 'students.manage' not in codes:
-            raise DRFPermissionDenied("You need students.manage permission to reset passwords.")
+        if not may_manage_logins(user):
+            raise DRFPermissionDenied("The office manages the logins. Please ask them to reset it.")
 
         school = getattr(user, 'school', None)
         try:
@@ -650,7 +651,7 @@ class TeacherAttendanceStoreView(APIView):
                     new_sign_out = self._normalize_time(sign_out_time_map.get(sid_str, sign_out_time_map.get(student_id))) if (sid_str in sign_out_time_map or student_id in sign_out_time_map) else ex_sign_out
                     new_pickup = self._normalize_time(pickup_time_map.get(sid_str, pickup_time_map.get(student_id))) if (sid_str in pickup_time_map or student_id in pickup_time_map) else ex_pickup
                 except ValueError as e:
-                    return Response({"success": False, "message": str(e)}, status=http_status.HTTP_400_BAD_REQUEST)
+                    return refuse({"success": False, "message": str(e)})
 
                 raw_pb = pickup_by_map.get(sid_str) or pickup_by_map.get(student_id)
                 new_pickup_by = str(raw_pb).strip() if raw_pb is not None else ex_pickup_by
@@ -1290,6 +1291,25 @@ class StudentResultsView(APIView):
         return Response(results)
 
 
+class StudentReportCardView(APIView):
+    """The published report card of a child, when Report Card Setup opens it to this teacher."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsTeacherPortalUser]
+
+    def get(self, request, pk):
+        from rest_framework.exceptions import PermissionDenied
+
+        from apps.exams.report_card import teacher_may_open, whole_card
+        from apps.students.models import Student
+
+        student = get_object_or_404(
+            Student.objects.select_related("current_class", "current_section"), pk=pk, school_id=request.user.school_id, is_deleted=False)
+        if not teacher_may_open(request.user, student):
+            raise PermissionDenied("The school has not opened this child's report card to you.")
+        return Response(whole_card(student, published_only=True))
+
+
 # ── Sprint 8: Marks Entry ──────────────────────────────────────────────────────
 
 class TeacherExamListView(APIView):
@@ -1558,6 +1578,37 @@ class TeacherExamMarksSaveView(APIView):
             ],
         )
         return Response({**done, 'success': True})
+
+
+class TeacherExamRemarksView(APIView):
+    """
+    POST /api/v1/teacher/exam-marks/remarks/
+
+    Ready remarks for the sheet on the screen, for the teacher to choose from and change. Nothing is saved.
+    Body: the same scope as saving, and "students": [{"student", "marks", "absent"}]
+    """
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsTeacherPortalUser]
+
+    def post(self, request):
+        from apps.exams import remarks
+        from apps.exams.models import Exam
+        from .utils import get_subject_scope
+
+        data = request.data
+        try:
+            exam_id, class_id, subject_id = (int(data[key]) for key in ('exam_id', 'class_id', 'subject_id'))
+            section_id = int(data.get('section_id') or 0)
+        except (KeyError, ValueError, TypeError):
+            return Response({'detail': 'exam_id, class_id, section_id and subject_id are required.'}, status=400)
+        rows = data.get('students')
+        if not isinstance(rows, list) or not 0 < len(rows) <= 500:
+            return Response({'detail': 'No students provided.'}, status=400)
+        exam = get_object_or_404(Exam, id=exam_id, school=request.user.school)
+        if (class_id, section_id, subject_id) not in get_subject_scope(request.user):
+            return Response({'detail': 'You are not assigned to teach this subject in this class and section.'}, status=403)
+        return Response({'remarks': remarks.suggest(request.user.school_id, exam.exam_type_id, class_id, subject_id, section_id or None, rows)})
 
 
 class TeacherExamMarksLockView(APIView):

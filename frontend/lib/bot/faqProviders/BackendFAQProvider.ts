@@ -22,10 +22,12 @@ async function loadEntries(): Promise<FAQRow[]> {
       const res = await fetch(`${API_BASE_URL}/api/v1/assistant/faq/`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      const rows: FAQRow[] = res.ok ? await res.json() : [];
-      _cache = rows;
+      if (!res.ok) return _cache ?? [];
+      _cache = (await res.json()) as FAQRow[];
       _cacheAt = Date.now();
-      return rows;
+      return _cache;
+    } catch {
+      return _cache ?? []; // offline: questions and pages still work, and the next one asks again
     } finally {
       _inflight = null;
     }

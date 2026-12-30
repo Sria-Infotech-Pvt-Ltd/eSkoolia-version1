@@ -13,7 +13,6 @@ import { useAllDepartments, useStaff } from "@/hooks/useHrApi";
 import { BulkImport } from "@/components/common/BulkImport";
 import { ExportButton } from "@/components/common/ExportButton";
 import { downloadCsv, type CsvColumn } from "@/lib/csv";
-import { PapersToCheck } from "@/components/hr/StaffDocuments";
 import { StaffProfile } from "@/components/hr/StaffProfile";
 import { rememberOpenProfile } from "@/lib/profile-facts";
 import { employmentType, grossMonthly } from "@/lib/staff-pay";
@@ -439,7 +438,6 @@ export default function HrDirectoryPage() {
   return (
     <div className="min-w-0">
       {/* Hero */}
-      <PapersToCheck mayDecide={can("human_resource.staff.edit")} />
       <div className="erp-head">
         <div>
           <h1 className="erp-title">Staff <em>List &amp; Onboarding</em></h1>

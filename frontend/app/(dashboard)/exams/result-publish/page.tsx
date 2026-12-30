@@ -8,16 +8,18 @@ import { ErpTitle } from "@/components/common/ErpPage";
  * and ExamResultModerationFlag view classes) via hooks/useExamsApi.ts —
  * replaces the earlier static mockup. Palette from lib/examTheme.ts.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft, ClipboardList, Users, FileText, Check, AlertTriangle, Award,
 } from "lucide-react";
-import { jsPDF } from "jspdf";
-import { drawPdfHeader, loadPrintBranding } from "@/lib/document-branding";
+import { downloadClassReportCards, downloadReportCardPdf } from "@/lib/report-card-pdf";
+import { ReminderAnswer, ResultsByClass, useMarkReminders } from "@/components/exams/ExamClassOverview";
+import { usePermissions } from "@/hooks/usePermissions";
 import { examTheme as T } from "@/lib/examTheme";
-import { Accordion, Badge, StepPills, type Tone } from "@/components/exams/ExamUi";
+import { Accordion, Badge, ProgressBar, type Tone } from "@/components/exams/ExamUi";
 import { useExamFocus } from "@/contexts/ExamFocusContext";
+import { usePageStep } from "@/lib/use-page-step";
 import { ExamContextBar } from "@/components/exams/ExamContextBar";
 import {
   approveModerationFlag,
@@ -31,12 +33,14 @@ import {
   storeExamResultPublish,
   useExamGradeScaleGroups,
   useExamMarksProgress,
+  useExamOverview,
   useExamReportIndex,
   useExamResultPublishCriteria,
+  useExamSectionSheet,
   useModerationFlags,
   useReportCardSetting,
 } from "@/hooks/useExamsApi";
-import type { MeritListRow, ReportCardSetting, StudentReportResponse } from "@/types/exams";
+import type { ExamSectionOverview, MeritListRow, ReportCardSetting, StudentReportResponse } from "@/types/exams";
 
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
@@ -78,13 +82,8 @@ function gradeToneFor(g: string): Tone {
 
 export default function ResultsAndReportsPage() {
   const { data: criteria } = useExamResultPublishCriteria();
-  const { examTypeId: examId, setExamTypeId, hydrated: examFocusHydrated } = useExamFocus();
-  const [step, setStep] = useState(1);
-
-  useEffect(() => {
-    if (!examFocusHydrated) return;
-    if (examId === null && criteria?.exams.length) setExamTypeId(criteria.exams[0].id);
-  }, [criteria, examFocusHydrated, examId, setExamTypeId]);
+  const { examTypeId: examId } = useExamFocus();
+  const [step, setStep] = usePageStep(2);
   const examTitle = criteria?.exams.find((e) => e.id === examId)?.title ?? "";
 
   // ─── Step 1: report card setup ────────────────────────────────────────────
@@ -93,18 +92,38 @@ export default function ResultsAndReportsPage() {
   const { data: scaleGroups } = useExamGradeScaleGroups();
   const defaultScale = scaleGroups?.results.find((g) => g.is_default) ?? scaleGroups?.results[0];
 
+  const [settingSaved, setSettingSaved] = useState(false);
+  const [settingError, setSettingError] = useState<string | null>(null);
   const patchSetting = async (patch: Partial<ReportCardSetting>) => {
-    await saveReportCardSetting(patch);
-    await refetchSetting();
+    setSettingError(null);
+    try {
+      await saveReportCardSetting(patch);
+      await refetchSetting();
+      setSettingSaved(true);
+      window.setTimeout(() => setSettingSaved(false), 2500);
+    } catch (e) {
+      setSettingError(e instanceof ExamsApiError ? e.message : "This choice was not saved. Please try again.");
+    }
   };
 
   // ─── Step 2: publish ──────────────────────────────────────────────────────
   const [classId, setClassId] = useState<number | null>(null);
   const [sectionId, setSectionId] = useState<number | null>(null);
+  const { data: overview, loading: overviewLoading, error: overviewError, refetch: refetchOverview } = useExamOverview(examId);
+  const sections = useMemo(() => overview?.sections ?? [], [overview]);
+  // The first class that sits this exam; the first class of the school when none is set up yet.
   useEffect(() => {
-    if (!criteria) return;
-    if (classId === null && criteria.classes.length) setClassId(criteria.classes[0].id);
-  }, [criteria, classId]);
+    if (classId !== null || !criteria || (examId && overviewLoading)) return;
+    // A class opened from the Command Center: ?class=5&section=12
+    const asked = new URLSearchParams(window.location.search);
+    if (criteria.classes.some((one) => one.id === Number(asked.get("class")))) {
+      setClassId(Number(asked.get("class")));
+      if (Number(asked.get("section"))) setSectionId(Number(asked.get("section")));
+      return;
+    }
+    const first = sections[0]?.class_id ?? criteria.classes[0]?.id;
+    if (first) setClassId(first);
+  }, [criteria, classId, examId, overviewLoading, sections]);
   const sectionsForClass = useMemo(() => (criteria?.sections ?? []).filter((s) => s.class_id === classId), [criteria, classId]);
   useEffect(() => {
     if (!sectionsForClass.length) { setSectionId(null); return; }
@@ -113,16 +132,28 @@ export default function ResultsAndReportsPage() {
 
   const [readiness, setReadiness] = useState<{
     total_mark_entries: number; is_published: boolean; published_at: string | null;
-    principal_signoff: boolean; pending_moderation_count: number;
+    principal_signoff: boolean; pending_moderation_count: number; given_back?: string[];
   } | null>(null);
   const [readinessLoading, setReadinessLoading] = useState(false);
   const { data: progress } = useExamMarksProgress(examId, classId ?? undefined, sectionId ?? undefined);
+
+  const { can } = usePermissions();
+  const { data: sheet } = useExamSectionSheet(examId, classId, sectionId);
+  const facts = sectionId && sheet?.section.section_id === sectionId ? sheet : null;
+  const { remind, busy: reminding, answer: reminderAnswer } = useMarkReminders(examId);
+  const missingPapers = sections.flatMap((one) => one.papers).filter((paper) => paper.status === "in_progress" || paper.status === "not_started").length;
+  const classTop = useRef<HTMLDivElement>(null);
+  const openSection = (one: ExamSectionOverview) => {
+    setClassId(one.class_id);
+    setSectionId(one.section_id);
+    classTop.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const reloadReadiness = () => {
     if (!examId || !classId) return;
     setReadinessLoading(true);
     searchExamResultPublish({ exam: examId, class_id: classId, section: sectionId ?? undefined })
-      .then((res) => setReadiness(res))
+      .then((res) => { setReadiness(res); void refetchFlags(); }) // looking may have flagged marks
       .catch(() => setReadiness(null))
       .finally(() => setReadinessLoading(false));
   };
@@ -148,7 +179,9 @@ export default function ResultsAndReportsPage() {
   // Merit Report, searchExamStudentReport here for Student Report.
   const { data: reportIndex } = useExamReportIndex();
   const studentsInScope = useMemo(
-    () => (reportIndex?.students ?? []).filter((s) => s.class_id === classId && (sectionId === null || s.section_id === sectionId)),
+    () => (reportIndex?.students ?? [])
+      .filter((s) => s.class_id === classId && (sectionId === null || s.section_id === sectionId))
+      .sort((a, b) => (a.section_id ?? 0) - (b.section_id ?? 0) || (a.roll_no || "").localeCompare(b.roll_no || "", "en", { numeric: true })),
     [reportIndex, classId, sectionId],
   );
   const [studentReportOpen, setStudentReportOpen] = useState(false);
@@ -167,110 +200,37 @@ export default function ResultsAndReportsPage() {
       .finally(() => setStudentReportLoading(false));
   }, [studentReportOpen, examId, classId, sectionId, studentReportStudentId]);
 
-  // Report card PDF — same client-side approach as the admit card download in
-  // Schedule & Logistics, so the traditional "print it" path exists here too,
-  // not just the on-screen preview.
-  const downloadReportCardPdf = async (data: StudentReportResponse) => {
-    const branding = await loadPrintBranding();
-    const doc = new jsPDF({ format: "a4", orientation: "portrait" });
-    const cx = doc.internal.pageSize.width / 2;
-    const templateLabel: Record<string, string> = {
-      cbse: "CBSE Style", icse: "ICSE Style", cambridge: "Cambridge Style", ib: "IB Style", ssc: "SSC", other: "Other Style",
-    };
-
-    let y = (await drawPdfHeader(doc, branding, { x: 20, y: 12, width: 170, maxHeight: 46 })) + 8;
-    doc.setTextColor(0, 0, 0);
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
-    doc.text("Report Card", cx, y, { align: "center" });
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "normal");
-    const subtitle = [
-      branding.academicYear && `Academic Year ${branding.academicYear}`,
-      setting?.template && (templateLabel[setting.template] ?? setting.template),
-    ].filter(Boolean).join("  |  ");
-    if (subtitle) doc.text(subtitle, cx, (y += 6), { align: "center" });
-    y += 5;
-    doc.setLineWidth(0.5);
-    doc.line(20, y, 190, y);
-
-    const photoTop = y + 5;
-    doc.setFontSize(11);
-    y += 10;
-    const field = (label: string, value: string) => {
-      doc.setFont("helvetica", "bold");
-      doc.text(label, 20, y);
-      doc.setFont("helvetica", "normal");
-      doc.text(value || "N/A", 65, y);
-      y += 8;
-    };
-    field("Examination:", data.search_info.exam_name || examTitle || "N/A");
-    field("Student Name:", data.student.name);
-    field("Roll No:", data.student.roll_no);
-    field("Admission No:", data.student.admission_no);
-    field("Class/Section:", data.search_info.class_name && data.search_info.section_name
-      ? `${data.search_info.class_name}-${data.search_info.section_name}` : `${className}-${sectionName}`);
-
-    if (setting?.include_photo) {
-      doc.rect(155, photoTop, 30, 35);
-      doc.setFontSize(8);
-      doc.text("Photo", 170, photoTop + 17, { align: "center" });
+  const [cardsBusy, setCardsBusy] = useState("");
+  const downloadWholeClass = async () => {
+    if (!examId || !classId) return;
+    setStudentReportError(null);
+    try {
+      const reports: StudentReportResponse[] = [];
+      for (const [index, one] of studentsInScope.entries()) {
+        setCardsBusy(`${index + 1} of ${studentsInScope.length}…`);
+        const report = await searchExamStudentReport({ exam: examId, class_id: classId, section: sectionId ?? undefined, student: one.id });
+        if (report.subjects.length) reports.push(report);
+      }
+      if (reports.length) await downloadClassReportCards(reports, { exam: examTitle, place: `${className}-${sectionName || "All"}` });
+      else setStudentReportError("No marks are entered for this class yet.");
+    } catch (e) {
+      setStudentReportError(e instanceof ExamsApiError ? e.message : "The file could not be made. Please try again.");
+    } finally {
+      setCardsBusy("");
     }
-
-    y += 4;
-    const tableTop = y;
-    const cols = [20, 90, 120, 145, 170];
-    const headers = ["Subject", "Marks", "Grade", "GPA", "Status"];
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    headers.forEach((h, i) => doc.text(h, cols[i], tableTop));
-    doc.line(20, tableTop + 2, 190, tableTop + 2);
-
-    doc.setFont("helvetica", "normal");
-    let rowY = tableTop + 9;
-    data.subjects.forEach((s) => {
-      const name = doc.splitTextToSize(s.subject_name, 66) as string[];
-      if (rowY + name.length * 5 > 270) { doc.addPage(); rowY = 20; }
-      doc.text(name, cols[0], rowY);
-      doc.text(s.is_absent ? "-" : s.total_marks, cols[1], rowY);
-      doc.text(s.grade || "-", cols[2], rowY);
-      doc.text(s.gpa, cols[3], rowY);
-      doc.text(s.is_absent ? "Absent" : "Present", cols[4], rowY);
-      rowY += 8 + (name.length - 1) * 5;
-    });
-    if (rowY > 245) { doc.addPage(); rowY = 20; }
-    doc.line(20, rowY, 190, rowY);
-    rowY += 8;
-
-    doc.setFont("helvetica", "bold");
-    doc.text(`Grand Total: ${data.grand_total}`, 20, rowY);
-    doc.text(`Average GPA: ${data.average_gpa}`, 110, rowY);
-
-    if (setting?.include_overall_notes) {
-      rowY += 14;
-      doc.setFont("helvetica", "bold");
-      doc.text("Overall Performance Notes:", 20, rowY);
-      doc.setFont("helvetica", "normal");
-      doc.line(20, rowY + 14, 190, rowY + 14);
-    }
-
-    doc.save(`Report_Card_${data.student.admission_no}.pdf`);
   };
 
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [signingOff, setSigningOff] = useState(false);
-  const [settingSaved, setSettingSaved] = useState(false);
-
   const handleSaveReportCardSetup = (e: React.FormEvent) => {
     e.preventDefault();
-    console.log("Report card setup saved", setting);
-    setSettingSaved(true);
-    window.setTimeout(() => setSettingSaved(false), 2500);
+    if (setting) void patchSetting(setting);
   };
 
   const marksComplete = !!progress && progress.total_expected > 0 && progress.percent >= 100;
-  const moderationClear = (readiness?.pending_moderation_count ?? 0) === 0;
+  const givenBack = readiness?.given_back ?? [];
+  const moderationClear = (readiness?.pending_moderation_count ?? 0) === 0 && givenBack.length === 0;
   const signedOff = !!readiness?.principal_signoff;
   const checksDone = [marksComplete, moderationClear, signedOff].filter(Boolean).length;
   const allChecksDone = marksComplete && moderationClear && signedOff;
@@ -281,13 +241,27 @@ export default function ResultsAndReportsPage() {
     try {
       await signoffExamResultPublish({ exam_id: examId, class_id: classId, section_id: sectionId });
       reloadReadiness();
+      void refetchOverview();
+    } catch (e) {
+      setPublishError(e instanceof ExamsApiError ? e.message : "The sign-off was not saved.");
     } finally {
       setSigningOff(false);
     }
   };
 
-  const handleApprove = async (id: number) => { await approveModerationFlag(id); await refetchFlags(); reloadReadiness(); };
-  const handleReject = async (id: number) => { await rejectModerationFlag(id); await refetchFlags(); reloadReadiness(); };
+  const review = async (decide: (id: number) => Promise<unknown>, id: number) => {
+    setPublishError(null);
+    try {
+      await decide(id);
+      await refetchFlags();
+      reloadReadiness();
+      void refetchOverview();
+    } catch (e) {
+      setPublishError(e instanceof ExamsApiError ? e.message : "The decision was not saved.");
+    }
+  };
+  const handleApprove = (id: number) => review(approveModerationFlag, id);
+  const handleReject = (id: number) => review(rejectModerationFlag, id);
 
   const handlePublish = async () => {
     if (!examId || !classId) return;
@@ -296,6 +270,7 @@ export default function ResultsAndReportsPage() {
     try {
       await storeExamResultPublish({ exam_id: examId, class_id: classId, section_id: sectionId });
       reloadReadiness();
+      void refetchOverview();
     } catch (e) {
       setPublishError(e instanceof ExamsApiError ? e.message : "Failed to publish.");
     } finally {
@@ -310,16 +285,18 @@ export default function ResultsAndReportsPage() {
     <div className="erp-page">
       <div className="erp-frame">
         <ErpTitle title="Result Publish" sub={<>{examTitle || "Loading…"} · Marks entered, moderation cleared, principal signed off, then publish once.</>}
-          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
+          />
 
         <ExamContextBar
-          icon={ClipboardList}
           options={criteria?.exams ?? []}
-          note="Shared with Conduct & Marks — one exam in focus at a time, everywhere."
+          current="results"
+          fresh={overview}
         />
 
         <div style={{ marginBottom: 16 }}>
-          <StepPills step={step} setStep={setStep} steps={["Report Card Setup", "Publish"]} />
+          <div className="erp-tabs" role="tablist" aria-label="Results">
+            {["Report card setup", "Check and publish"].map((words, i) => <button key={words} type="button" role="tab" className="erp-tab" aria-selected={step === i + 1} onClick={() => setStep(i + 1)}>{words}</button>)}
+          </div>
         </div>
 
         {step === 1 ? (
@@ -328,8 +305,8 @@ export default function ResultsAndReportsPage() {
               <div style={{ fontSize: 14, fontWeight: 700, color: T.ink1, marginBottom: 4 }}>Who can see report cards?</div>
               {setting && (
                 <>
-                  <ToggleRow label="Class Teacher" sub="Complete their own only" on={setting.visible_to_class_teacher} onChange={(v) => patchSetting({ visible_to_class_teacher: v })} />
-                  <ToggleRow label="Subject Teacher" sub="Marks entry only" on={setting.visible_to_subject_teacher} onChange={(v) => patchSetting({ visible_to_subject_teacher: v })} />
+                  <ToggleRow label="Class Teacher" sub="Their own class" on={setting.visible_to_class_teacher} onChange={(v) => patchSetting({ visible_to_class_teacher: v })} />
+                  <ToggleRow label="Subject Teacher" sub="The classes they teach" on={setting.visible_to_subject_teacher} onChange={(v) => patchSetting({ visible_to_subject_teacher: v })} />
                   <ToggleRow label="Admin" sub="Automatically always" on disabled onChange={() => {}} />
                 </>
               )}
@@ -360,7 +337,7 @@ export default function ResultsAndReportsPage() {
                   <div style={{ fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>Sections included</div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
                     {([
-                      ["include_photo", "Student photo"], ["include_co_scholastic", "Co-scholastic attendance"], ["include_attendance", "Attendance summary"],
+                      ["include_photo", "Student photo"], ["include_co_scholastic", "Co-scholastic activities"], ["include_attendance", "Attendance summary"],
                       ["include_comments", "Subject teacher comments"], ["include_overall_notes", "Overall performance notes"], ["include_improvement", "Scope for improvement"],
                     ] as const).map(([key, label]) => {
                       const on = setting[key];
@@ -388,9 +365,9 @@ export default function ResultsAndReportsPage() {
                   <div style={{ fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>Moderation workflow</div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {([
-                      ["as_you_go", "As-you-go", "Flag & moderate as marks come in"],
+                      ["as_you_go", "As-you-go", "Zeros and big changes from the last exam are flagged as marks come in"],
                       ["bulk", "Bulk", "Moderate all at once, right before publish"],
-                      ["custom", "Custom…", "Set your own rule per exam type"],
+                      ["custom", "Off", "No automatic check; the office reviews by itself"],
                     ] as const).map(([key, label, sub]) => (
                       <button
                         key={key} type="button" onClick={() => patchSetting({ moderation_workflow: key })}
@@ -417,7 +394,8 @@ export default function ResultsAndReportsPage() {
               )}
 
               <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, marginTop: 18, paddingTop: 16, borderTop: `1px solid ${T.border}` }}>
-                {settingSaved && (
+                {settingError && <span role="alert" style={{ fontSize: 12, fontWeight: 600, color: T.danger }}>{settingError}</span>}
+                {settingSaved && !settingError && (
                   <span style={{ fontSize: 12, fontWeight: 600, color: T.ok }}>Saved.</span>
                 )}
                 <button
@@ -434,7 +412,26 @@ export default function ResultsAndReportsPage() {
           </form>
         ) : (
           <>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+            <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16, marginBottom: 16 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13.5, fontWeight: 700, color: T.ink1, marginBottom: 10 }}>
+                <ClipboardList size={15} color={T.purple} strokeWidth={2} /> Results by class
+                <span style={{ flex: 1 }} />
+                {can("examination.marks_register.add") && missingPapers > 0 && (
+                  <button
+                    type="button" disabled={reminding !== null} onClick={() => void remind("all", {})}
+                    style={{ height: 32, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.purple}`, background: "#fff", color: T.purple, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    {reminding === "all" ? "Sending…" : "Remind teachers with missing marks"}
+                  </button>
+                )}
+              </div>
+              <ReminderAnswer answer={reminderAnswer} />
+              {overviewError ? <div style={{ fontSize: 12.5, color: T.danger, fontWeight: 600 }}>The list could not be loaded. Please refresh the page.</div>
+                : overviewLoading && !overview ? <div style={{ fontSize: 12.5, color: T.ink3 }}>Loading…</div>
+                  : <ResultsByClass sections={sections} chosen={`${classId}-${sectionId}`} onOpen={openSection} />}
+            </div>
+
+            <div ref={classTop} style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16, scrollMarginTop: 80 }}>
               <select style={selectSx} value={classId ?? ""} onChange={(e) => setClassId(Number(e.target.value))}>
                 {(criteria?.classes ?? []).map((o) => <option key={o.id} value={o.id}>{o.class_name}</option>)}
               </select>
@@ -459,6 +456,35 @@ export default function ResultsAndReportsPage() {
                   </div>
                 )}
 
+                {facts && facts.section.average !== null && (
+                  <div style={{ border: `1px solid ${T.border}`, borderRadius: 10, padding: 14, display: "flex", flexWrap: "wrap", gap: 22, alignItems: "flex-start" }}>
+                    {[
+                      ["Students with all marks", `${facts.section.students_ready} of ${facts.section.students}`, ""],
+                      ["Class average", `${facts.section.average}%`, facts.section.average_before === null ? "" : `${facts.section.average_before}% in the exam before`],
+                      ["Passed every subject", facts.section.pass_rate === null ? "–" : `${facts.section.pass_rate}%`, ""],
+                      ...(facts.section.weakest ? [["Needs most help", facts.section.weakest.subject, `${facts.section.weakest.average}% on average`]] : []),
+                    ].map(([label, value, sub]) => (
+                      <div key={label}>
+                        <div style={{ fontSize: 11, color: T.ink2 }}>{label}</div>
+                        <div style={{ fontSize: 16, fontWeight: 700, color: T.ink1 }}>{value}</div>
+                        {sub && <div style={{ fontSize: 11, color: T.ink3 }}>{sub}</div>}
+                      </div>
+                    ))}
+                    {facts.grades.length > 0 && (
+                      <div style={{ flex: "1 1 220px" }}>
+                        <div style={{ fontSize: 11, color: T.ink2, marginBottom: 6 }}>Students by overall grade</div>
+                        {facts.grades.map((one) => (
+                          <div key={one.grade} style={{ display: "grid", gridTemplateColumns: "34px 1fr 26px", gap: 8, alignItems: "center", fontSize: 11.5, color: T.ink1, marginBottom: 4 }}>
+                            <span style={{ fontWeight: 700 }}>{one.grade}</span>
+                            <ProgressBar value={(one.students * 100) / Math.max(...facts.grades.map((all) => all.students), 1)} />
+                            <span style={{ textAlign: "right" }}>{one.students}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 14, alignItems: "start" }}>
                   {/* Readiness checklist */}
                   <div style={{ border: `1px solid ${T.border}`, borderRadius: 10, padding: 14 }}>
@@ -468,7 +494,7 @@ export default function ResultsAndReportsPage() {
                     {readinessLoading && <div style={{ fontSize: 12, color: T.ink3 }}>Loading…</div>}
                     {[
                       { label: "Marks entered for all subjects", sub: progress ? `${progress.total_entered}/${progress.total_expected}` : "", done: marksComplete },
-                      { label: "Moderation review complete", sub: moderationClear ? "all clear" : `${readiness?.pending_moderation_count ?? 0} flagged`, done: moderationClear },
+                      { label: "Moderation review complete", sub: moderationClear ? "all clear" : readiness?.pending_moderation_count ? `${readiness.pending_moderation_count} flagged` : `${givenBack.length} with the teacher`, done: moderationClear },
                     ].map((c, i) => (
                       <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0" }}>
                         <span style={{
@@ -504,7 +530,9 @@ export default function ResultsAndReportsPage() {
                       <AlertTriangle size={13} /> Moderation queue — flagged entries
                     </div>
                     {flags.length === 0 ? (
-                      <div style={{ fontSize: 12, color: T.ok, fontWeight: 600 }}>All flagged entries resolved.</div>
+                      <div style={{ fontSize: 12, color: givenBack.length ? T.ink2 : T.ok, fontWeight: 600 }}>
+                        {givenBack.length ? `Waiting for the corrected marks of ${givenBack.join(", ")}.` : "All flagged entries resolved."}
+                      </div>
                     ) : (
                       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                         {flags.map((f) => (
@@ -516,7 +544,7 @@ export default function ResultsAndReportsPage() {
                             <button type="button" onClick={() => void handleApprove(f.id)} style={{ height: 28, padding: "0 10px", borderRadius: 7, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 11.5, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
                               Approve
                             </button>
-                            <button type="button" onClick={() => void handleReject(f.id)} style={{ height: 28, padding: "0 10px", borderRadius: 7, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.danger, fontSize: 11.5, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
+                            <button type="button" onClick={() => void handleReject(f.id)} title="Gives the sheet back to the teacher to correct" style={{ height: 28, padding: "0 10px", borderRadius: 7, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.danger, fontSize: 11.5, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
                               Reject
                             </button>
                           </div>
@@ -642,6 +670,14 @@ export default function ResultsAndReportsPage() {
                         <option value="">Select a student</option>
                         {studentsInScope.map((s) => <option key={s.id} value={s.id}>{s.first_name} {s.last_name} · {s.roll_no}</option>)}
                       </select>
+                      {studentsInScope.length > 0 && (
+                        <button
+                          type="button" disabled={cardsBusy !== ""} onClick={() => void downloadWholeClass()}
+                          style={{ height: 34, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                        >
+                          {cardsBusy ? `Preparing ${cardsBusy}` : "All report cards in one PDF"}
+                        </button>
+                      )}
                       {studentsInScope.length === 0 && <span style={{ fontSize: 12, color: T.ink3 }}>No students found for {className}-{sectionName || "All"}.</span>}
                     </div>
 
@@ -658,7 +694,7 @@ export default function ResultsAndReportsPage() {
                             <Badge tone={studentReportData.result_published ? "ok" : "warn"}>{studentReportData.result_published ? "Published" : "Not published yet"}</Badge>
                             {studentReportData.subjects.length > 0 && (
                               <button
-                                type="button" onClick={() => void downloadReportCardPdf(studentReportData)}
+                                type="button" onClick={() => void downloadReportCardPdf(studentReportData, { exam: examTitle, place: `${className}-${sectionName}` })}
                                 style={{ height: 28, padding: "0 10px", borderRadius: 7, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}
                               >
                                 Download PDF

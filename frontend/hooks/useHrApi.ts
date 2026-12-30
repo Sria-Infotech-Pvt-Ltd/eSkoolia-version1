@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { ApiError } from "@/lib/api-error";
 import type {
   Department,
   DepartmentType,
@@ -204,14 +205,7 @@ export function useStaff(filters: StaffFilters = {}) {
   );
 }
 
-export class HrApiError extends Error {
-  errors?: Record<string, unknown>;
-  constructor(message: string, errors?: Record<string, unknown>) {
-    super(message);
-    this.name = "HrApiError";
-    this.errors = errors;
-  }
-}
+export { ApiError as HrApiError };
 
 // The backend returns {success, message, errors} on 4xx — parse it so callers get the
 // specific field message instead of the raw JSON blob (previously `new Error(await res.text())`
@@ -229,7 +223,7 @@ async function throwHrApiError(res: Response): Promise<never> {
   } catch {
     // Response wasn't JSON — fall back to the raw text as the message.
   }
-  throw new HrApiError(message, errors);
+  throw new ApiError(message, errors);
 }
 
 /** The saved record; `credentials` is the new login, whose password the server shows only this once. */
@@ -267,8 +261,10 @@ export async function updateStaff(id: number, body: Partial<Staff>, photoFile?: 
   if (photoFile) {
     const fd = new FormData();
     Object.entries(body).forEach(([key, val]) => {
-      if (val === undefined || val === null) return;
-      if (typeof val === "object") {
+      if (val === undefined) return;
+      if (val === null) {
+        fd.append(key, ""); // an emptied box is sent empty, not left out
+      } else if (typeof val === "object") {
         fd.append(key, JSON.stringify(val));
       } else {
         fd.append(key, String(val));

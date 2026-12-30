@@ -3,7 +3,7 @@
 /** The frame and the parts of a person's profile (staff and students). `onClose` makes it a side panel; without it, it is part of the page. */
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { X, type LucideIcon } from "lucide-react";
+import { EyeOff, X, type LucideIcon } from "lucide-react";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { initials } from "@/lib/transport/format";
 
@@ -119,6 +119,14 @@ export function ProFeature({ icon: Icon, title, sub, badge, tone, children }: {
       </div>
       {children && <div className="pro-feature__body">{children}</div>}
     </div>
+  );
+}
+
+/** Said once above the details when the role may not see them, so an empty line is not taken for a missing answer. */
+export function ProHidden() {
+  return (
+    <ProFeature icon={EyeOff} tone="quiet" title="Some details are hidden"
+      sub="Addresses, identity numbers, bank and pay details are not shown to your role. An admin can allow them on Roles & Permissions." />
   );
 }
 

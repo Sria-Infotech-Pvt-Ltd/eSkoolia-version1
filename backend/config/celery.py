@@ -15,6 +15,7 @@ app.conf.beat_schedule = {
     "due-broadcasts": {"task": "communication.send_due_broadcasts", "schedule": 60.0},
     "planner-reminders": {"task": "assistant.send_planner_reminders", "schedule": 300.0},
     "daily-greetings": {"task": "communication.send_daily_greetings", "schedule": crontab(hour=8, minute=15)},
+    "event-reminders": {"task": "communication.remind_about_events", "schedule": crontab(hour=8, minute=30)},
     # Absences that parents reported ahead go into the register on the day itself.
     "reported-absences": {"task": "attendance.mark_reported_absences", "schedule": crontab(hour=6, minute=0)},
     # Run every morning at 8:00 AM (server local time)

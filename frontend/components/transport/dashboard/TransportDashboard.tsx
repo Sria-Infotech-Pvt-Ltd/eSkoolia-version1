@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useTransport, useVehicles } from "@/lib/transport/store";
 import { capacityOf } from "@/lib/transport/catalog";
-import { TRANSPORT_FEES_ENABLED as FEES } from "@/lib/transport/features";
+import { TRANSPORT_FEES_ENABLED as FEES, TRANSPORT_LIVE_TRACKING_ENABLED } from "@/lib/transport/features";
 import { TODAY, clockOf, daysLeft, inr, num, plural, toISO } from "@/lib/transport/format";
 import type { AlertSeverity, AlertType, TransportAlert } from "@/lib/transport/types";
 import {
@@ -28,7 +28,7 @@ const TYPE_ICON: Record<AlertType, React.ElementType> = {
 };
 
 function alertHref(a: TransportAlert): string {
-  if (a.type === "Late arrival") return `/transport/live?id=${a.routeCode}`;
+  if (a.type === "Late arrival" && TRANSPORT_LIVE_TRACKING_ENABLED) return `/transport/live?id=${a.routeCode}`;
   if (a.type === "Document expiry" && a.ref?.vehicleId) return `/transport/vehicles?id=${a.ref.vehicleId}`;
   if (a.type === "Document expiry" && a.ref?.driverId) return `/transport/drivers?id=${a.ref.driverId}`;
   return `/transport/alerts?id=${a.id}`;
@@ -128,7 +128,9 @@ export function TransportDashboard() {
             ctas={[{ label: "Resolve pending", href: "/transport/allocation", variant: "primary" }]} />
           <ModuleCard icon={ClipboardCheck} rhythm="Daily" title="Daily Operations" dot={late.length ? "danger" : notBoarded ? "warn" : "ok"}
             description={`${plural(late.length, "late-arrival alert")} open. ${plural(notBoarded, "student")} not yet boarded on today's ${shiftName}.`}
-            ctas={[{ label: "Open live tracking", href: "/transport/live", variant: late.length ? "danger" : "primary" }, { label: "Attendance", href: "/transport/allocation?section=attendance", variant: "outline" }]} />
+            ctas={[TRANSPORT_LIVE_TRACKING_ENABLED
+              ? { label: "Open live tracking", href: "/transport/live", variant: late.length ? "danger" : "primary" }
+              : { label: "Open alerts", href: "/transport/alerts", variant: late.length ? "danger" : "primary" }, { label: "Attendance", href: "/transport/allocation?section=attendance", variant: "outline" }]} />
           <ModuleCard icon={Wrench} rhythm="Monthly" title="Cost & Upkeep" dot={overdue.length ? "warn" : "ok"}
             description={`Fuel spend ${inr(fuelMtd)} MTD · ${overdue.length ? `${plural(overdue.length, "service")} overdue on ${overduePlates}.` : "no services overdue."}`}
             ctas={[{ label: "Maintenance", href: "/transport/maintenance", variant: "outline" }, { label: "Fuel log", href: "/transport/maintenance?section=fuel", variant: "outline" }]} />

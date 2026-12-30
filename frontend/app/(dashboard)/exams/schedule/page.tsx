@@ -2,21 +2,20 @@
 import { ErpTitle } from "@/components/common/ErpPage";
 /**
  * Examination › Schedule & Logistics — "every cycle" group: Timetable →
- * Admit Cards → Seat Plan. Wired to the real backend (apps/exams/views.py::
- * ExamCommandCenterAPIView/DetailAPIView for the timetable + conflict
- * detection, plus ExamPlanAdmitCard and ExamPlanSeatPlan for the other steps)
- * via hooks/useExamsApi.ts — replaces the earlier static mockup. Conflicts
- * surface the backend's real ExamRoutine.clean() message; there is no
- * "suggest a free room" engine, so resolution means editing the slot.
+ * Admit Cards → Seat Plan. Wired to the real backend (apps/exams/views.py)
+ * via hooks/useExamsApi.ts. Clashes and their suggestions come from the server
+ * (apps/exams/clashes.py), which checks every other exam at that time; a
+ * suggestion is worked out again before it is carried out.
  * Palette from lib/examTheme.ts.
  */
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
-  ArrowLeft, Calendar, Plus, AlertTriangle, CreditCard, Grid3x3, Check, X, Pencil, Trash2, Search, Download, Laptop2,
+  Calendar, Plus, AlertTriangle, CreditCard, Check, X, Pencil, Trash2, Search, Download, Laptop2, Wand2,
 } from "lucide-react";
-import { jsPDF } from "jspdf";
-import { drawPdfHeader, loadPrintBranding, type PrintBranding } from "@/lib/document-branding";
+import { downloadAdmitCards } from "@/lib/admit-card-pdf";
+import { formatDate, formatDay } from "@/lib/exam-days";
+import { usePermissions } from "@/hooks/usePermissions";
 import { examTheme as T } from "@/lib/examTheme";
 import {
   cancelPublishOnlineExam,
@@ -26,31 +25,35 @@ import {
   deleteOnlineExam,
   ExamsApiError,
   generateAdmitCard,
-  generateSeatPlan,
+  makeAllAdmitCards,
   publishOnlineExam,
   saveAdmitCardSetting,
   saveSeatPlanSetting,
   searchAdmitCard,
-  searchSeatPlan,
+  settleExamClashes,
   updateExamRoutine,
   updateOnlineExam,
   useAdmitCardIndex,
   useAdmitCardSetting,
+  useDraftStart,
+  useExamDays,
   useExamRoutines,
   useExamScheduleCriteria,
   useExamSetupSubjectsByClass,
   useOnlineExamIndex,
-  useSeatPlanIndex,
   useSeatPlanSetting,
 } from "@/hooks/useExamsApi";
-import type { AdmitCardSetting, ExamPlanStudentRecord, ExamRoutineRow, OnlineExamRow, SeatPlanSetting } from "@/types/exams";
+import type { AdmitCardSetting, ExamClash, ExamPaperDay, ExamPlanStudentRecord, ExamRoutineRow, OnlineExamRow, SeatPlanSetting } from "@/types/exams";
 import { useExamFocus } from "@/contexts/ExamFocusContext";
+import { DraftTimetable } from "@/components/exams/DraftTimetable";
+import { ExamContextBar } from "@/components/exams/ExamContextBar";
+import { ExamSeating } from "@/components/exams/ExamSeating";
+import { usePageStep } from "@/lib/use-page-step";
 
-type StepId = 1 | 2 | 3 | 4;
-const STEPS: { id: StepId; label: string }[] = [
+const STEPS = [
   { id: 1, label: "Timetable" },
   { id: 2, label: "Admit Cards" },
-  { id: 3, label: "Seat Plan" },
+  { id: 3, label: "Seating" },
   { id: 4, label: "Online Exam Setup" },
 ];
 
@@ -68,34 +71,6 @@ function todayIso() {
 
 function formatTime(value: string) {
   return value ? value.slice(0, 5) : "";
-}
-
-interface RoutineConflict {
-  routineId: number;
-  type: "room" | "class" | "teacher";
-  detail: string;
-}
-
-function detectConflicts(rows: ExamRoutineRow[]): RoutineConflict[] {
-  const conflicts: RoutineConflict[] = [];
-  const overlaps = (a: ExamRoutineRow, b: ExamRoutineRow) => a.start_time < b.end_time && b.start_time < a.end_time;
-  for (let i = 0; i < rows.length; i += 1) {
-    for (let j = i + 1; j < rows.length; j += 1) {
-      const a = rows[i];
-      const b = rows[j];
-      if (!overlaps(a, b)) continue;
-      if (a.room && a.room.toUpperCase() === b.room.toUpperCase()) {
-        conflicts.push({ routineId: a.id, type: "room", detail: `Room ${a.room} double-booked: ${a.class_name} ${a.subject} and ${b.class_name} ${b.subject} at ${formatTime(a.start_time)}` });
-      }
-      if (a.class_id === b.class_id && (a.section_id ?? null) === (b.section_id ?? null)) {
-        conflicts.push({ routineId: a.id, type: "class", detail: `${a.class_name}-${a.section || "All"} double-booked: ${a.subject} and ${b.subject} overlap at ${formatTime(a.start_time)}` });
-      }
-      if (a.teacher_id && a.teacher_id === b.teacher_id) {
-        conflicts.push({ routineId: a.id, type: "teacher", detail: `${a.teacher} is assigned to two rooms at ${formatTime(a.start_time)}: ${a.room} and ${b.room}` });
-      }
-    }
-  }
-  return conflicts;
 }
 
 function Eyebrow({ children }: { children: React.ReactNode }) {
@@ -136,19 +111,26 @@ const selectSx: React.CSSProperties = {
 };
 
 export default function ScheduleLogisticsPage() {
-  const [step, setStep] = useState<StepId>(1);
+  const [step, setStep] = usePageStep(STEPS.length);
+  const askedDay = useSearchParams()?.get("date") ?? "";
 
   const { data: criteria } = useExamScheduleCriteria();
-  const { examTypeId, setExamTypeId, hydrated: examFocusHydrated } = useExamFocus();
+  const { examTypeId, hydrated: examFocusHydrated } = useExamFocus();
+  const { data: draftStart } = useDraftStart(examTypeId);
+  // Only the classes that write this exam; all of them while it is not set up
+  const classes = useMemo(() => {
+    const all = criteria?.classes ?? [];
+    const writing = new Set(draftStart?.exam === examTypeId ? draftStart?.classes.map((one) => one.id) : []);
+    return writing.size ? all.filter((one) => writing.has(one.id)) : all;
+  }, [criteria, draftStart, examTypeId]);
   const [classId, setClassId] = useState<number | null>(null);
   const [sectionId, setSectionId] = useState<number | null>(null);
   const [date, setDate] = useState(todayIso());
 
   useEffect(() => {
     if (!criteria || !examFocusHydrated) return;
-    if (examTypeId === null && criteria.exam_types.length) setExamTypeId(criteria.exam_types[0].id);
-    if (classId === null && criteria.classes.length) setClassId(criteria.classes[0].id);
-  }, [criteria, examFocusHydrated, examTypeId, setExamTypeId, classId]);
+    if (classes.length && !classes.some((one) => one.id === classId)) setClassId(classes[0].id);
+  }, [criteria, examFocusHydrated, classes, classId]);
 
   const sectionsForClass = useMemo(() => (criteria?.sections ?? []).filter((s) => s.class_id === classId), [criteria, classId]);
   useEffect(() => {
@@ -188,8 +170,46 @@ export default function ScheduleLogisticsPage() {
       return [r.subject, r.class_name, r.section, r.room, r.teacher].some((field) => (field || "").toLowerCase().includes(q));
     });
   }, [allRows, routineSearch, timetableClassFilter, timetableSectionFilter]);
-  const conflicts = useMemo(() => detectConflicts(allRows), [allRows]);
-  const conflictedIds = new Set(conflicts.map((c) => c.routineId));
+  const { can } = usePermissions();
+  const mayChange = can("examination.exam_schedule.edit");
+  const { data: examDays, refetch: refetchDays } = useExamDays(examTypeId);
+  const clashes = useMemo(() => examDays?.clashes ?? [], [examDays]);
+  const days = useMemo(() => examDays?.days ?? [], [examDays]);
+  const conflictedIds = useMemo(() => new Set(clashes.flatMap((one) => one.exams)), [clashes]);
+  const refreshTimetable = async () => { await Promise.all([refetchRoutines(), refetchDays()]); };
+
+  // Each exam opens on its next day, or on its first one when it is over.
+  const openedExam = useRef<number | null>(null);
+  useEffect(() => {
+    if (!examTypeId || examDays?.exam !== examTypeId || openedExam.current === examTypeId) return;
+    openedExam.current = examTypeId;
+    if (days.some((day) => day.date === askedDay)) { setDate(askedDay); return; }
+    if (!days.length || days.some((day) => day.date === date)) return;
+    setDate((days.find((day) => day.date >= todayIso()) ?? days[0]).date);
+  }, [examTypeId, examDays, days, date, askedDay]);
+  // Another day opened from the Command Center while this page is already on the exam
+  useEffect(() => { if (askedDay) setDate(askedDay); }, [askedDay]);
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => setDrafting(false), [examTypeId]);
+  const nothingPlanned = examDays?.exam === examTypeId && !days.length;
+
+  const [settling, setSettling] = useState<string | null>(null);
+  const [settled, setSettled] = useState<{ ok: boolean; lines: string[] } | null>(null);
+  const settle = async (key: string, payload: Parameters<typeof settleExamClashes>[0]) => {
+    setSettling(key);
+    setSettled(null);
+    try {
+      const { done } = await settleExamClashes(payload);
+      setSettled({ ok: true, lines: done });
+    } catch (e) {
+      setSettled({ ok: false, lines: [e instanceof ExamsApiError ? e.message : "Nothing was changed. Please try again."] });
+    } finally {
+      setSettling(null);
+      await refreshTimetable();
+    }
+  };
+  const [slotToEdit, setSlotToEdit] = useState<number | null>(null);
+  const editClash = (clash: ExamClash) => { setDate(clash.exam_date); setSlotToEdit(clash.exams[1]); };
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<ExamRoutineRow | null>(null);
@@ -200,6 +220,7 @@ export default function ScheduleLogisticsPage() {
   const [formSubjectId, setFormSubjectId] = useState<number | null>(null);
   const [formTeacherId, setFormTeacherId] = useState<number | null>(null);
   const [formRoomId, setFormRoomId] = useState<number | null>(null);
+  const [formDate, setFormDate] = useState(todayIso());
   const [formStart, setFormStart] = useState("09:00");
   const [formEnd, setFormEnd] = useState("11:00");
   const { data: formSubjects } = useExamSetupSubjectsByClass(formClassId);
@@ -207,6 +228,7 @@ export default function ScheduleLogisticsPage() {
 
   const openNewSlot = () => {
     setEditingRow(null);
+    setFormDate(date);
     setFormClassId(classId);
     setFormSectionId(sectionId);
     setFormSubjectId(null);
@@ -220,6 +242,7 @@ export default function ScheduleLogisticsPage() {
 
   const openEditSlot = (row: ExamRoutineRow) => {
     setEditingRow(row);
+    setFormDate(date);
     setFormClassId(row.class_id);
     setFormSectionId(row.section_id);
     setFormSubjectId(row.subject_id);
@@ -231,9 +254,21 @@ export default function ScheduleLogisticsPage() {
     setFormOpen(true);
   };
 
+  // A clash can be on another day than the one shown: its exam opens once that day is loaded.
+  useEffect(() => {
+    const row = slotToEdit === null ? undefined : allRows.find((one) => one.id === slotToEdit);
+    if (!row) return;
+    setSlotToEdit(null);
+    openEditSlot(row);
+  }, [slotToEdit, allRows]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleSaveSlot = async () => {
-    if (!examTypeId || !formClassId || !formSubjectId) {
-      setSaveError("Class and subject are required.");
+    if (!examTypeId || !formClassId || !formSubjectId || !formDate) {
+      setSaveError("Class, subject and date are required.");
+      return;
+    }
+    if (formEnd <= formStart) {
+      setSaveError("The exam has to end after it starts.");
       return;
     }
     setSaving(true);
@@ -246,7 +281,7 @@ export default function ScheduleLogisticsPage() {
         subject: formSubjectId,
         teacher_id: formTeacherId,
         room_id: formRoomId,
-        exam_date: date,
+        exam_date: formDate,
         start_time: `${formStart}:00`,
         end_time: `${formEnd}:00`,
       };
@@ -256,7 +291,8 @@ export default function ScheduleLogisticsPage() {
         await createExamRoutine(payload);
       }
       setFormOpen(false);
-      await refetchRoutines();
+      setDate(formDate);
+      await refreshTimetable();
     } catch (e) {
       setSaveError(e instanceof ExamsApiError ? e.message : "Failed to save this slot — check for a scheduling conflict.");
     } finally {
@@ -265,18 +301,26 @@ export default function ScheduleLogisticsPage() {
   };
 
   const handleDeleteSlot = async (row: ExamRoutineRow) => {
-    await deleteExamRoutine(row.id);
-    await refetchRoutines();
+    if (!window.confirm(`Remove ${row.subject} for ${row.class_name}-${row.section || "All"} from the exam timetable?`)) return;
+    setSettled(null);
+    try {
+      await deleteExamRoutine(row.id);
+    } catch (e) {
+      setSettled({ ok: false, lines: [e instanceof ExamsApiError ? e.message : "The exam was not removed. Please try again."] });
+    }
+    await refreshTimetable();
   };
 
   // ─── Admit cards ──────────────────────────────────────────────────────────
   const { data: admitSettingData, refetch: refetchAdmitSetting } = useAdmitCardSetting();
   const { data: admitIndex } = useAdmitCardIndex();
   const [admitRecords, setAdmitRecords] = useState<ExamPlanStudentRecord[]>([]);
+  const [admitPapers, setAdmitPapers] = useState<ExamPaperDay[]>([]);
   const [admitGenerated, setAdmitGenerated] = useState<Set<number>>(new Set());
   const [admitLoading, setAdmitLoading] = useState(false);
   const [admitGenerating, setAdmitGenerating] = useState(false);
   const [admitError, setAdmitError] = useState<string | null>(null);
+  const [allCards, setAllCards] = useState("");
 
   const [admitCustomizeOpen, setAdmitCustomizeOpen] = useState(false);
   const [admitCustomizeForm, setAdmitCustomizeForm] = useState({
@@ -319,6 +363,7 @@ export default function ScheduleLogisticsPage() {
       .then((res) => {
         if (cancelled) return;
         setAdmitRecords(res?.records || []);
+        setAdmitPapers(res?.papers || []);
         setAdmitGenerated(new Set(res?.old_admit_ids || []));
         setAdmitError(null);
       })
@@ -327,11 +372,11 @@ export default function ScheduleLogisticsPage() {
         console.error("searchAdmitCard error", e);
         setAdmitRecords([]);
         setAdmitGenerated(new Set());
-        setAdmitError(e instanceof ExamsApiError ? e.message : "Failed to load admit cards for this class/section.");
+        setAdmitError(e instanceof ExamsApiError ? e.message : "The admit cards could not be loaded. Please try again.");
       })
       .finally(() => { if (!cancelled) setAdmitLoading(false); });
     return () => { cancelled = true; };
-  }, [step, examTypeId, classId, sectionId, sectionsForClass]);
+  }, [step, examTypeId, classId, sectionId, sectionsForClass, allCards]);
 
   const toggleAdmitField = async (patch: Partial<AdmitCardSetting>) => {
     await saveAdmitCardSetting(patch);
@@ -346,248 +391,49 @@ export default function ScheduleLogisticsPage() {
       admitRecords.forEach((r) => { data[String(r.student_record_id)] = { student_record_id: r.student_record_id }; });
       await generateAdmitCard(examTypeId, data);
       setAdmitGenerated(new Set(admitRecords.map((r) => r.student_record_id)));
+      setAdmitError(null);
+    } catch (e) {
+      setAdmitError(e instanceof ExamsApiError ? e.message : "The admit cards were not made. Please try again.");
     } finally {
       setAdmitGenerating(false);
     }
   };
 
-  const _drawAdmitCard = async (doc: jsPDF, student: ExamPlanStudentRecord, cx: number, branding: PrintBranding) => {
-    // Basic styling for a professional admit card
-    doc.setDrawColor(0);
-    doc.setLineWidth(1);
-    doc.rect(10, 10, 190, 128); // Outer border
-
-    await drawPdfHeader(doc, branding, { x: 14, y: 12, width: 182, maxHeight: 26 });
-    doc.setTextColor(0, 0, 0);
-
-    doc.setLineWidth(0.5);
-    doc.line(10, 40, 200, 40);
-
-    const admitSetting = admitSettingData?.setting;
-
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
-    doc.text(admitSetting?.admit_sub_title || "ADMIT CARD", cx, 48, { align: "center" });
-
-    // Details Section
-    let y = 60;
-    
-    doc.setFontSize(11);
-
-    if (admitSetting?.exam_name) {
-      doc.setFont("helvetica", "bold");
-      doc.text("Examination: ", 20, y);
-      doc.setFont("helvetica", "normal");
-      doc.text(examTypeTitle || "N/A", 55, y);
-      y += 8;
-    }
-    
-    if (admitSetting?.student_name) {
-      doc.setFont("helvetica", "bold");
-      doc.text("Student Name: ", 20, y);
-      doc.setFont("helvetica", "normal");
-      doc.text(`${student.first_name || ""} ${student.last_name || ""}`.trim() || "N/A", 55, y);
-      y += 8;
-    }
-    
-    if (admitSetting?.admission_no) {
-      doc.setFont("helvetica", "bold");
-      doc.text("Admission No: ", 20, y);
-      doc.setFont("helvetica", "normal");
-      doc.text(student.admission_no || "N/A", 55, y);
-      y += 8;
-    }
-    
-    if (admitSetting?.class_section) {
-      doc.setFont("helvetica", "bold");
-      doc.text("Class/Section: ", 20, y);
-      doc.setFont("helvetica", "normal");
-      doc.text(`${className}-${sectionName}`, 55, y);
-      y += 8;
-    }
-    
-    if (admitSetting?.academic_year_label) {
-      doc.setFont("helvetica", "bold");
-      doc.text("Academic Year: ", 20, y);
-      doc.setFont("helvetica", "normal");
-      doc.text(branding.academicYear || "N/A", 55, y);
-      y += 8;
-    }
-    
-    if (admitSetting?.student_photo) {
-      doc.rect(160, 53, 30, 35);
-      doc.setFontSize(8);
-      doc.text("Affix Photo", 175, 71, { align: "center" });
-    }
-
-    if (admitSetting?.description) {
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "italic");
-      doc.text(admitSetting.description, 20, 105, { maxWidth: 170 });
-    }
-
-    // Signatures
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    
-    if (admitSetting?.principal_signature) {
-      doc.line(20, 125, 60, 125);
-      doc.text("Principal Signature", 40, 131, { align: "center" });
-    }
-
-    if (admitSetting?.class_teacher_signature) {
-      doc.line(150, 125, 190, 125);
-      doc.text("Class Teacher", 170, 131, { align: "center" });
+  useEffect(() => setAllCards(""), [examTypeId]);
+  const handleMakeAllCards = async () => {
+    if (!examTypeId) return;
+    setAdmitGenerating(true);
+    setAdmitError(null);
+    try {
+      const { made, already, held_back, without_days } = await makeAllAdmitCards(examTypeId);
+      setAllCards(`${made ? `${made} new cards are ready.` : `All ${already} cards were ready already.`}${held_back ? ` ${held_back} are held back for unpaid fees.` : ""}${without_days ? ` ${without_days} wait until their class has a timetable.` : ""}`);
+    } catch (e) {
+      setAdmitError(e instanceof ExamsApiError ? e.message : "The admit cards were not made. Please try again.");
+    } finally {
+      setAdmitGenerating(false);
     }
   };
 
-  const downloadAdmitCard = async (student: ExamPlanStudentRecord) => {
-    const branding = await loadPrintBranding();
-    const doc = new jsPDF({ format: "a5", orientation: "landscape" });
-    const cx = doc.internal.pageSize.width / 2;
-    await _drawAdmitCard(doc, student, cx, branding);
-    doc.save(`Admit_Card_${student.admission_no}.pdf`);
-  };
-
-  const downloadAllAdmitCards = async () => {
-    const generatedStudents = admitRecords.filter(s => admitGenerated.has(s.student_record_id));
-    if (generatedStudents.length === 0) return;
-    const branding = await loadPrintBranding();
-    
-    const doc = new jsPDF({ format: "a5", orientation: "landscape" });
-    const cx = doc.internal.pageSize.width / 2;
-    
-    for (const [idx, student] of generatedStudents.entries()) {
-      if (idx > 0) doc.addPage();
-      await _drawAdmitCard(doc, student, cx, branding);
+  const saveCards = async (students: ExamPlanStudentRecord[], file: string) => {
+    const setting = admitSettingData?.setting;
+    if (!setting || !students.length) return;
+    try {
+      await downloadAdmitCards(students.map((one) => ({
+        name: `${one.first_name || ""} ${one.last_name || ""}`.trim(), admission_no: one.admission_no, roll_no: one.roll_no || "",
+        class_name: `${className}-${sectionName}`, photo: one.photo ?? null, guardian_name: one.guardian_name ?? "",
+      })), { exam: examTypeTitle, papers: admitPapers, setting, file });
+    } catch {
+      setAdmitError("The file could not be made. Please try again.");
     }
-    
-    doc.save(`All_Admit_Cards_${className}-${sectionName}.pdf`);
   };
+  const downloadAdmitCard = (student: ExamPlanStudentRecord) => saveCards([student], `Admit_Card_${student.admission_no}`);
+  const downloadAllAdmitCards = () => saveCards(admitRecords.filter((one) => admitGenerated.has(one.student_record_id)), `All_Admit_Cards_${className}-${sectionName}`);
 
-  // ─── Seat plan ────────────────────────────────────────────────────────────
+  // ─── Seating ──────────────────────────────────────────────────────────────
   const { data: seatSettingData, refetch: refetchSeatSetting } = useSeatPlanSetting();
-  useSeatPlanIndex();
-  const [seatRecords, setSeatRecords] = useState<ExamPlanStudentRecord[]>([]);
-  const [seatGenerated, setSeatGenerated] = useState<Set<number>>(new Set());
-  const [seatLoading, setSeatLoading] = useState(false);
-  const [seatGenerating, setSeatGenerating] = useState(false);
-  const [seatError, setSeatError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (step !== 3 || !examTypeId || !classId || !sectionId) return;
-    if (!sectionsForClass.some((s) => s.id === sectionId)) return;
-    let cancelled = false;
-    setSeatLoading(true);
-    searchSeatPlan({ exam: examTypeId, class_id: classId, section: sectionId })
-      .then((res) => {
-        if (cancelled) return;
-        setSeatRecords(res.records);
-        setSeatGenerated(new Set(res.seat_plan_ids));
-        setSeatError(null);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setSeatRecords([]);
-        setSeatGenerated(new Set());
-        setSeatError(e instanceof ExamsApiError ? e.message : "Failed to load seat plan for this class/section.");
-      })
-      .finally(() => { if (!cancelled) setSeatLoading(false); });
-    return () => { cancelled = true; };
-  }, [step, examTypeId, classId, sectionId, sectionsForClass]);
-
   const toggleSeatField = async (patch: Partial<SeatPlanSetting>) => {
     await saveSeatPlanSetting(patch);
     await refetchSeatSetting();
-  };
-
-  const handleGenerateSeat = async () => {
-    if (!examTypeId || !seatRecords.length) return;
-    setSeatGenerating(true);
-    try {
-      const data: Record<string, { student_record_id: number }> = {};
-      seatRecords.forEach((r) => { data[String(r.student_record_id)] = { student_record_id: r.student_record_id }; });
-      await generateSeatPlan(examTypeId, data);
-      setSeatGenerated(new Set(seatRecords.map((r) => r.student_record_id)));
-    } finally {
-      setSeatGenerating(false);
-    }
-  };
-
-  // Printable seating list — same client-side PDF approach as the admit card
-  // download above. The seat-plan API only tracks which students have a seat
-  // plan generated, not an assigned room/seat number, so "Seat No." here is
-  // the roll-sorted running order — an honest stand-in, not a fabricated field.
-  const downloadSeatPlanPdf = async () => {
-    const branding = await loadPrintBranding();
-    const doc = new jsPDF({ format: "a4", orientation: "portrait" });
-    const cx = doc.internal.pageSize.width / 2;
-    let y = 16;
-    if (seatSetting?.school_name) {
-      y = (await drawPdfHeader(doc, branding, { x: 15, y: 10, width: 180, maxHeight: 46 })) + 8;
-    }
-    doc.setTextColor(0, 0, 0);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(13);
-    doc.text("Seating Plan", cx, y, { align: "center" });
-    y += 7;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.text(`${examTypeTitle} · ${className}-${sectionName}`, cx, y, { align: "center" });
-    y += 6;
-    if (seatSetting?.academic_year_label && branding.academicYear) {
-      doc.text(`Academic Year: ${branding.academicYear}`, cx, y, { align: "center" });
-      y += 6;
-    }
-
-    y += 10;
-    
-    // Draw Table Header
-    doc.setFillColor(240, 240, 240);
-    doc.rect(15, y - 6, 180, 10, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.text("Seat No.", 20, y);
-    if (seatSetting?.roll_no) doc.text("Roll No.", 60, y);
-    doc.text("Student Name", 100, y);
-    // Header vertical lines
-    doc.line(55, y - 6, 55, y + 4);
-    doc.line(95, y - 6, 95, y + 4);
-    
-    y += 10;
-
-    const ordered = [...seatRecords].sort((a, b) => (a.roll_no || "").localeCompare(b.roll_no || "", undefined, { numeric: true }));
-    
-    doc.setFont("helvetica", "normal");
-    ordered.forEach((s, idx) => {
-      if (y > 275) { 
-        doc.addPage(); 
-        y = 20; 
-        doc.setFillColor(240, 240, 240);
-        doc.rect(15, y - 6, 180, 10, "FD");
-        doc.setFont("helvetica", "bold");
-        doc.text("Seat No.", 20, y);
-        if (seatSetting?.roll_no) doc.text("Roll No.", 60, y);
-        doc.text("Student Name", 100, y);
-        doc.line(55, y - 6, 55, y + 4);
-        doc.line(95, y - 6, 95, y + 4);
-        doc.setFont("helvetica", "normal");
-        y += 10;
-      }
-      
-      // Draw Row Borders
-      doc.rect(15, y - 6, 180, 10);
-      doc.line(55, y - 6, 55, y + 4);
-      doc.line(95, y - 6, 95, y + 4);
-      
-      doc.text(String(idx + 1), 20, y);
-      if (seatSetting?.roll_no) doc.text(s.roll_no || "-", 60, y);
-      doc.text(`${s.first_name || ""} ${s.last_name || ""}`.trim(), 100, y);
-      
-      y += 10;
-    });
-
-    doc.save(`Seat_Plan_${className}-${sectionName}.pdf`);
   };
 
   // ─── Online exam setup ────────────────────────────────────────────────────
@@ -726,89 +572,127 @@ export default function ScheduleLogisticsPage() {
   const className = criteria?.classes.find((c) => c.id === classId)?.class_name ?? "";
   const sectionName = criteria?.sections.find((s) => s.id === sectionId)?.section_name ?? "";
   const admitSetting = admitSettingData?.setting;
-  const seatSetting = seatSettingData?.setting;
 
   return (
     <div className="erp-page">
       <div className="erp-frame">
         <ErpTitle title="Exam Schedule" sub={<>{examTypeTitle || "Loading…"} · Dates, rooms and invigilators. Admit cards and seating are built from this timetable.</>}
-          actions={<Link href="/exams/command-center" className="erp-btn"><ArrowLeft size={13} /> Back to Command Center</Link>} />
+          />
 
-        <div style={{ marginBottom: 18 }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            {STEPS.map((s) => {
-              const done = s.id < step;
-              const active = s.id === step;
-              return (
-                <button
-                  key={s.id} type="button" onClick={() => setStep(s.id)}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 5,
-                    height: 30, padding: "0 12px", borderRadius: 999, fontSize: 11.5, fontWeight: 700,
-                    textTransform: "uppercase", letterSpacing: "0.03em", cursor: "pointer",
-                    border: `1px solid ${active ? T.purple : done ? T.ok : T.borderStrong}`,
-                    background: active ? T.purple : done ? T.okSoft : "#fff",
-                    color: active ? "#fff" : done ? T.ok : T.ink3,
-                  }}
-                >
-                  {done && <Check size={11} strokeWidth={3} />}
-                  Step {s.id} · {s.label}
-                </button>
-              );
-            })}
+        <ExamContextBar options={criteria?.exam_types ?? []} current={step === 1 ? "timetable" : "cards"} fresh={`${days.length}-${clashes.length}-${admitGenerated.size}-${allCards}`} />
+
+        <div className="erp-tabs" role="tablist" aria-label="Parts of the schedule" style={{ marginBottom: 14 }}>
+          {STEPS.map((one) => <button key={one.id} type="button" role="tab" className="erp-tab" aria-selected={one.id === step} onClick={() => setStep(one.id)}>{one.label}</button>)}
+        </div>
+
+        {(step === 1 || step === 2) && (
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 14 }}>
+            {step === 1 ? (
+              <>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: T.ink2 }}>Day</span>
+                <input type="date" aria-label="Day shown" style={selectSx} value={date} onChange={(e) => setDate(e.target.value)} />
+                {mayChange && !drafting && !nothingPlanned && (
+                  <button type="button" className="erp-btn" onClick={() => setDrafting(true)}><Wand2 size={13} />Plan the whole timetable</button>
+                )}
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: T.ink2 }}>Class</span>
+                <select aria-label="Class" style={selectSx} value={classId ?? ""} onChange={(e) => setClassId(Number(e.target.value))}>
+                  {classes.map((o) => <option key={o.id} value={o.id}>{o.class_name}</option>)}
+                </select>
+                <select aria-label="Section" style={selectSx} value={sectionId ?? ""} onChange={(e) => setSectionId(Number(e.target.value))}>
+                  {sectionsForClass.map((o) => <option key={o.id} value={o.id}>{o.section_name}</option>)}
+                </select>
+                <button type="button" className="erp-btn erp-btn--primary" disabled={admitGenerating || !examTypeId} onClick={() => void handleMakeAllCards()}>{admitGenerating ? "Making…" : "Make the cards for all classes"}</button>
+                {allCards && <span role="status" style={{ fontSize: 12.5, fontWeight: 600, color: T.ok }}>{allCards}</span>}
+              </>
+            )}
           </div>
-        </div>
+        )}
 
-        {/* Shared exam type picker — plus, from Step 2 on, the one concrete class/section
-            those steps act on. Step 1's own class/section filters live with its table
-            below instead of here, so they don't look like filters for this bar's own
-            class/section (which only seed the "new slot" default). */}
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: 16 }}>
-          <select style={selectSx} value={examFocusHydrated ? examTypeId ?? "" : ""} onChange={(e) => setExamTypeId(Number(e.target.value))}>
-            {(criteria?.exam_types ?? []).map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
-          </select>
-          {step === 1 ? (
-            <input type="date" style={selectSx} value={date} onChange={(e) => setDate(e.target.value)} />
-          ) : (
-            <>
-              <span style={{ fontSize: 11, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em" }}>For</span>
-              <select style={selectSx} value={classId ?? ""} onChange={(e) => setClassId(Number(e.target.value))}>
-                {(criteria?.classes ?? []).map((o) => <option key={o.id} value={o.id}>{o.class_name}</option>)}
-              </select>
-              <select style={selectSx} value={sectionId ?? ""} onChange={(e) => setSectionId(Number(e.target.value))}>
-                {sectionsForClass.map((o) => <option key={o.id} value={o.id}>{o.section_name}</option>)}
-              </select>
-            </>
-          )}
-        </div>
+        {step === 1 && examTypeId && mayChange && (drafting || nothingPlanned) && (
+          <DraftTimetable key={examTypeId} examId={examTypeId} onClose={() => setDrafting(false)}
+            onSaved={(text) => { setDrafting(false); openedExam.current = null; setSettled({ ok: true, lines: [text] }); void refreshTimetable(); }} />
+        )}
 
         {step === 1 && (
           <>
-            {conflicts.length > 0 && (
+            {settled && (
+              <div role="status" style={{ background: settled.ok ? T.okSoft : T.dangerSoft, color: settled.ok ? T.ok : T.danger, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>
+                {settled.lines.length ? settled.lines.map((line) => <div key={line}>{settled.ok ? "Done: " : ""}{line}</div>) : "There was nothing that could be fixed on its own."}
+              </div>
+            )}
+            {clashes.length > 0 && (
               <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 16, marginBottom: 16 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, color: T.danger, marginBottom: 10 }}>
-                  <AlertTriangle size={14} strokeWidth={2} /> {conflicts.length} conflict{conflicts.length > 1 ? "s" : ""} need attention
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 13, fontWeight: 700, color: T.danger, marginBottom: 10 }}>
+                  <AlertTriangle size={14} strokeWidth={2} /> {clashes.length} {clashes.length > 1 ? "conflicts need" : "conflict needs"} attention
+                  <span style={{ flex: 1 }} />
+                  {mayChange && clashes.filter((one) => one.fix).length > 1 && (
+                    <button
+                      type="button" disabled={settling !== null} onClick={() => void settle("all", { all: true, exam: examTypeId! })}
+                      style={{ height: 32, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.purple}`, background: T.purple, color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                    >
+                      {settling === "all" ? "Fixing…" : "Fix all"}
+                    </button>
+                  )}
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {conflicts.map((c, i) => (
-                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", borderRadius: 10, background: T.dangerSoft }}>
-                      <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: T.ink1 }}>{c.detail}</div>
-                      <button
-                        type="button"
-                        onClick={() => { const row = rows.find((r) => r.id === c.routineId); if (row) openEditSlot(row); }}
-                        style={{ height: 32, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 12, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}
-                      >
-                        Resolve
-                      </button>
+                  {clashes.map((c) => (
+                    <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 12px", borderRadius: 10, background: T.dangerSoft }}>
+                      <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: T.ink1 }}>{c.title}</div>
+                        <div style={{ fontSize: 11.5, color: T.ink2 }}>{c.detail}</div>
+                        <div style={{ fontSize: 11.5, color: c.fix ? T.ok : T.ink2, fontWeight: 600, marginTop: 2 }}>
+                          {c.fix ? `Suggestion: ${c.fix.what}. ${c.fix.why}.` : "Nothing is free at that time. Please change one of the two."}
+                        </div>
+                      </div>
+                      {mayChange && c.fix && (
+                        <button
+                          type="button" disabled={settling !== null} onClick={() => void settle(c.id, { id: c.id, agreed: c.fix!.what })} aria-label={`Fix: ${c.fix.what}`}
+                          style={{ height: 32, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.purple}`, background: "#fff", color: T.purple, fontSize: 12, fontWeight: 700, cursor: "pointer", flexShrink: 0 }}
+                        >
+                          {settling === c.id ? "Fixing…" : "Fix"}
+                        </button>
+                      )}
+                      {mayChange && (
+                        <button
+                          type="button" onClick={() => editClash(c)}
+                          style={{ height: 32, padding: "0 12px", borderRadius: 8, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 12, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}
+                        >
+                          Edit slot
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
+            {days.length > 0 && (
+              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 6, marginBottom: 12 }}>
+                {days.map((day) => {
+                  const chosen = day.date === date;
+                  const clash = clashes.some((one) => one.exam_date === day.date);
+                  return (
+                    <button
+                      key={day.date} type="button" aria-pressed={chosen} onClick={() => setDate(day.date)}
+                      style={{
+                        flexShrink: 0, padding: "7px 12px", borderRadius: 10, cursor: "pointer", textAlign: "left", fontSize: 12, fontWeight: 700,
+                        border: `1px solid ${chosen ? T.purple : clash ? T.danger : T.borderStrong}`, background: chosen ? T.purpleSoft : "#fff", color: chosen ? T.purple : T.ink1,
+                      }}
+                    >
+                      {formatDay(day.date)}
+                      <span style={{ display: "block", fontSize: 10.5, fontWeight: 600, color: clash ? T.danger : T.ink3 }}>{day.exams} exam{day.exams === 1 ? "" : "s"}{clash ? ", conflict" : ""}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 700, color: T.ink1 }}>
-                <Calendar size={15} color={T.purple} /> {rows.length} exam{rows.length === 1 ? "" : "s"} on {date}
+                <Calendar size={15} color={T.purple} /> {rows.length} exam{rows.length === 1 ? "" : "s"} on {formatDate(date)}
                 {(timetableClassFilter || routineSearch) && <span style={{ fontWeight: 500, color: T.ink3 }}>(filtered)</span>}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -868,7 +752,8 @@ export default function ScheduleLogisticsPage() {
                     {(formSubjects ?? []).map((o) => <option key={o.id} value={o.id}>{o.subject_name}</option>)}
                   </select>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 10 }}>
+                  <input type="date" aria-label="Exam date" style={selectSx} value={formDate} onChange={(e) => setFormDate(e.target.value)} />
                   <select style={selectSx} value={formTeacherId ?? ""} onChange={(e) => setFormTeacherId(Number(e.target.value) || null)}>
                     <option value="">No teacher</option>
                     {(criteria?.teachers ?? []).map((o) => <option key={o.id} value={o.id}>{o.full_name}</option>)}
@@ -877,8 +762,8 @@ export default function ScheduleLogisticsPage() {
                     <option value="">No room</option>
                     {(criteria?.rooms ?? []).map((o) => <option key={o.id} value={o.id}>{o.room_no}</option>)}
                   </select>
-                  <input type="time" style={selectSx} value={formStart} onChange={(e) => setFormStart(e.target.value)} />
-                  <input type="time" style={selectSx} value={formEnd} onChange={(e) => setFormEnd(e.target.value)} />
+                  <input type="time" aria-label="Starts at" style={selectSx} value={formStart} onChange={(e) => setFormStart(e.target.value)} />
+                  <input type="time" aria-label="Ends at" style={selectSx} value={formEnd} onChange={(e) => setFormEnd(e.target.value)} />
                 </div>
                 <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
                   <button
@@ -1095,78 +980,8 @@ export default function ScheduleLogisticsPage() {
           </>
         )}
 
-        {step === 3 && (
-          <>
-            <div style={{ display: "flex", alignItems: "center", gap: 14, background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: "16px 18px", marginBottom: 16 }}>
-              <div style={{ width: 36, height: 36, borderRadius: 10, background: T.purpleSoft, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <Grid3x3 size={16} color={T.purple} strokeWidth={2} />
-              </div>
-              <div>
-                <div style={{ fontSize: 14.5, fontWeight: 700, color: T.ink1 }}>Seat Plan</div>
-                <div style={{ fontSize: 12, color: T.ink2, marginTop: 2 }}>{className}-{sectionName} · {examTypeTitle}</div>
-              </div>
-            </div>
-
-            <div style={{ background: "#fff", border: `1px solid ${T.border}`, borderRadius: 14, padding: 18 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 8 }}>
-                Include on the seating chart
-              </div>
-              {seatSetting && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-                  <Chip label="School name" checked={seatSetting.school_name} onToggle={() => toggleSeatField({ school_name: !seatSetting.school_name })} />
-                  <Chip label="Roll no." checked={seatSetting.roll_no} onToggle={() => toggleSeatField({ roll_no: !seatSetting.roll_no })} />
-                  <Chip label="Student photo" checked={seatSetting.student_photo} onToggle={() => toggleSeatField({ student_photo: !seatSetting.student_photo })} />
-                  <Chip label="Academic year label" checked={seatSetting.academic_year_label} onToggle={() => toggleSeatField({ academic_year_label: !seatSetting.academic_year_label })} />
-                </div>
-              )}
-
-              <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: 8, fontSize: 10, fontWeight: 700, color: T.ink3, textTransform: "uppercase", letterSpacing: "0.04em", padding: "0 4px 8px" }}>
-                <span>Student</span><span>Roll No.</span><span>Status</span>
-              </div>
-              {seatLoading && <div style={{ fontSize: 12.5, color: T.ink3, padding: "8px 4px" }}>Loading…</div>}
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {seatRecords.map((s) => {
-                  const done = seatGenerated.has(s.student_record_id);
-                  return (
-                    <div key={s.student_record_id} style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: 8, padding: "8px 4px", fontSize: 13, color: T.ink1, borderTop: `1px solid ${T.border}` }}>
-                      <span>{s.first_name} {s.last_name}</span>
-                      <span>{s.roll_no}</span>
-                      <span>
-                        {done
-                          ? <span style={{ fontSize: 11, fontWeight: 700, color: T.ok, background: T.okSoft, borderRadius: 999, padding: "3px 10px" }}>Already generated</span>
-                          : <span style={{ fontSize: 12, color: T.ink3 }}>Not yet generated</span>}
-                      </span>
-                    </div>
-                  );
-                })}
-                {!seatLoading && seatRecords.length === 0 && (
-                  <div style={{ fontSize: 13, color: T.danger, background: T.dangerSoft, padding: "12px 16px", borderRadius: 8, display: "flex", alignItems: "center", gap: 8, fontWeight: 600, marginTop: 8 }}>
-                    <AlertTriangle size={16} />
-                    {seatError ?? "No students are enrolled in this class/section yet."}
-                  </div>
-                )}
-              </div>
-
-              {seatRecords.length > 0 && (
-                <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-                  <button
-                    type="button" onClick={handleGenerateSeat} disabled={seatGenerating}
-                    style={{ height: 40, padding: "0 18px", borderRadius: 10, border: `1px solid ${T.ok}`, background: T.ok, color: "#fff", fontSize: 13, fontWeight: 700, cursor: seatGenerating ? "default" : "pointer", opacity: seatGenerating ? 0.7 : 1 }}
-                  >
-                    {seatGenerating ? "Generating…" : "Generate Seat Plan"}
-                  </button>
-                  {seatGenerated.size > 0 && (
-                    <button
-                      type="button" onClick={() => void downloadSeatPlanPdf()}
-                      style={{ height: 40, padding: "0 18px", borderRadius: 10, border: `1px solid ${T.borderStrong}`, background: "#fff", color: T.ink1, fontSize: 13, fontWeight: 700, cursor: "pointer" }}
-                    >
-                      Download Seat Plan PDF
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </>
+        {step === 3 && examTypeId && (
+          <ExamSeating examId={examTypeId} exam={examTypeTitle} days={days.map((day) => day.date)} setting={seatSettingData?.setting} onSetting={(patch) => void toggleSeatField(patch)} />
         )}
 
         {step === 4 && (

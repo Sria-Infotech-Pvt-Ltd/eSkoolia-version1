@@ -10,32 +10,30 @@ https is required: the camera for QR scanning works only on a secure page.
 
 ## Before updating a server that is already in use
 1. Back up the database: `pg_dump "$DATABASE_URL" -Fc -f eskoolia-before-update.dump`
-2. Copy the `backend/media` folder somewhere safe. It holds uploaded photos and documents.
+2. **Before `git pull`,** copy these folders somewhere safe, and copy them back afterwards: `backend/media`, `backend/academics`, `backend/admissions`, `backend/chat_files`, `backend/staff`, `backend/student_photos`. They hold uploaded photos and documents. Some of them were once in Git; this version takes them out, so the pull deletes those files.
 3. Try the update on a copy of the database first.
 
 ## 1. Settings
-Create `backend/.env` (never commit it):
+Create `backend/.env` from `backend/.env.example` (never commit it):
 
 | Name | Value |
 |---|---|
 | `DJANGO_SETTINGS_MODULE` | `config.settings.production` |
-| `DJANGO_SECRET_KEY` | A long random value. **Required.** Without it the app uses a publicly known key and anyone could forge a login. |
+| `DJANGO_SECRET_KEY` | A long random value. **Required.** The app does not start without it. |
 | `DJANGO_ALLOWED_HOSTS` | The site's host names, separated by commas |
-| `DATABASE_URL` | `postgresql://user:password@host:5432/name`. **Required.** Without it the app quietly uses a local SQLite file. |
+| `DATABASE_URL` | `postgresql://user:password@host:5432/name`. **Required.** The app does not start without it. |
 | `REDIS_URL` | `redis://127.0.0.1:6379/0` |
 | `SETTINGS_FIELD_ENCRYPTION_KEY` | Protects the email and SMS passwords schools save. Keep the same key for good. |
 | `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` | Mailbox used when a school has not set its own |
+| `DJANGO_TRUSTED_ORIGINS` | Only when the site is not on `eskoolia.com`: its addresses, e.g. `https://school.example.com` |
+| `PLATFORM_ADDRESS`, `PLATFORM_PAYMENT_DETAILS` | Your own address and bank details for invoices to schools |
 
 Make the two keys:
 
     python -c "import secrets; print(secrets.token_urlsafe(60))"
     python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
-`manage.py` uses the development settings unless told otherwise, so also set this in the shell before every command below:
-
-    export DJANGO_SETTINGS_MODULE=config.settings.production
-
-If the site is not on `eskoolia.com`, add its address to `CORS_ALLOWED_ORIGIN_REGEXES` in `backend/config/settings/production.py`.
+`manage.py` reads these too. Without `DJANGO_SETTINGS_MODULE` it uses the development settings.
 
 ## 2. Backend
 
@@ -71,7 +69,7 @@ It should say "Every rupee matches." If not, read what it lists, then run it wit
 | Daily jobs | `celery -A config beat -l info` (only one copy) |
 
 Without the last two, scheduled messages, reminders and reported absences do not work.
-Run one web server process: live chat messages are kept in its memory and do not reach a second one.
+Restart all three after every update. Several web server processes may run side by side; they share live messages through Redis.
 Daily jobs run on Indian time (Asia/Kolkata).
 
 ## 4. Website

@@ -3,6 +3,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
+import { ApiError } from "@/lib/api-error";
 import type {
   Homework,
   HomeworkSubmission,
@@ -16,17 +17,9 @@ import type {
   WorkflowStatus,
 } from "@/types/academics";
 
-export class PlanningApiError extends Error {
-  errors?: Record<string, unknown>;
-  constructor(message: string, errors?: Record<string, unknown>) {
-    super(message);
-    this.errors = errors;
-  }
-}
-
 async function throwApiError(res: Response): Promise<never> {
   const body = await res.json().catch(() => ({})) as { message?: string; errors?: Record<string, unknown> };
-  throw new PlanningApiError(body.message ?? "Request failed", body.errors);
+  throw new ApiError(body.message ?? "Request failed", body.errors);
 }
 
 function useFetch<T>(url: string, deps: unknown[] = []) {

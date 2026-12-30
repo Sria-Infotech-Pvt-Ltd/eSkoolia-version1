@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
@@ -67,8 +68,7 @@ function LoginForm() {
     >
       <div style={{ width: "100%", maxWidth: 380 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 32, justifyContent: "center" }}>
-          <img src="/image1.png" alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "contain" }} />
-          <span style={{ fontWeight: 700, fontSize: 17, color: "#fff", letterSpacing: "-0.02em" }}>School ERP</span>
+          <BrandLogo height={52} onDark />
           <span
             style={{
               fontSize: 10, fontWeight: 700, letterSpacing: "0.08em",

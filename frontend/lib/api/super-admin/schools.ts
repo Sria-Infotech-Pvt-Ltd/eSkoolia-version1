@@ -106,14 +106,14 @@ export async function getSchool(tenantId: string): Promise<SchoolTenant> {
 export interface ImpersonateResponse {
   tenant_id: string;
   username: string;
-  access: string;
-  refresh: string;
+  /** Works once, for a minute. The school's sign-in page swaps it for a session. */
+  code: string;
   handoff_url: string;
   expires_in: number;
 }
 
 /**
- * Mint a short-lived impersonation token + handoff URL for a tenant.
+ * The one-minute link that opens a school as its admin.
  */
 export async function impersonateSchool(tenantId: string): Promise<ImpersonateResponse> {
   return apiRequestWithRefresh<ImpersonateResponse>(

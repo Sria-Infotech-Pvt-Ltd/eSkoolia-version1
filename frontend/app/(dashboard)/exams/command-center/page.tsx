@@ -1,311 +1,177 @@
 "use client";
-import { LiveNumber } from "@/components/common/LiveNumber";
-import { ErpTitle } from "@/components/common/ErpPage";
-/**
- * Examination · Command Center — landing hub for the Examination module.
- * Wired to the real backend (apps/exams/views.py::ExamCommandCenterSummaryAPIView,
- * a read-only KPI rollup over live ExamRoutine conflicts, ExamMarkRegister
- * completion and ExamResultPublish/ExamResultModerationFlag readiness) via
- * hooks/useExamsApi.ts — replaces the earlier static mockup. Colors match
- * components/academics/foundation/FoundationWorkspace.tsx (the app's
- * established light hero/card pattern) rather than a bespoke palette.
- */
-import Link from "next/link";
-import {
-  Star, Copy, Calendar, User, Smartphone, AlertTriangle, AlertCircle,
-  CheckSquare, CheckCircle2, Sparkles, Plus, Info, CalendarDays, Users, Edit3,
-} from "lucide-react";
-import { useExamCommandCenterSummary, useExamTypes } from "@/hooks/useExamsApi";
-import type { CommandCenterAttentionItem } from "@/types/exams";
 
-const L = {
-  page: "var(--page, #FAFAFB)",
-  card: "#f8f8fc", cardBorder: "#dfdfea",
-  border: "#E8ECEF", borderStrong: "#D2D7DC",
-  ink1: "#1A1D1F", ink2: "#6F767E", ink3: "#9FA6AD",
-  purple: "#5B4FCF", purpleSoft: "#EEF0FF", hoverSoft: "#F0F2F5",
-  danger: "#DC2626", dangerSoft: "#FEF2F2",
-  warn: "#B45309", warnSoft: "#FFFBEB",
-  ok: "#15803D", okSoft: "#ECFDF5",
-  info: "#2563EB", infoSoft: "#EFF6FF",
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { AlertCircle, AlertTriangle, ArrowRight, CalendarX, Check, CheckCircle2, Clock, Info, PencilLine, Plus, type LucideIcon } from "lucide-react";
+import { ErpPage } from "@/components/common/ErpPage";
+import { LiveNumber } from "@/components/common/LiveNumber";
+import { ExamContextBar } from "@/components/exams/ExamContextBar";
+import s from "@/components/exams/command.module.css";
+import { useExamFocus } from "@/contexts/ExamFocusContext";
+import { useExamCommandCenterSummary } from "@/hooks/useExamsApi";
+import { usePermissions } from "@/hooks/usePermissions";
+import { formatDate } from "@/lib/exam-days";
+import type { ExamBoardTile, ExamStep } from "@/types/exams";
+
+const DO: Record<ExamStep["key"], string> = {
+  setup: "Choose the classes, subjects and marks", timetable: "Give every subject its day", cards: "Make the admit cards",
+  roll: "Take the roll calls", marks: "Collect the marks", results: "Check the results and publish them",
 };
 
-function Eyebrow({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{
-      fontSize: 11, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase",
-      color: L.ink2,
-    }}>
-      {children}
-    </div>
-  );
+type State = ExamBoardTile["state"];
+const STATES: { key: State; words: string; icon: LucideIcon }[] = [
+  { key: "undated", words: "No date yet", icon: CalendarX }, { key: "planned", words: "Timetable ready", icon: Clock }, { key: "marks", words: "Marks coming in", icon: PencilLine },
+  { key: "check", words: "Marks to check", icon: AlertCircle }, { key: "sign_off", words: "Ready to check", icon: CheckCircle2 }, { key: "ready", words: "Ready to publish", icon: CheckCircle2 }, { key: "published", words: "Published", icon: Check },
+];
+const place = (tile: ExamBoardTile) => tile.state === "undated" || tile.state === "planned" ? "/exams/schedule"
+  : tile.state === "marks" ? "/exams/marks-register-create?step=2" : `/exams/result-publish?step=2&class=${tile.class_id}&section=${tile.section_id}`;
+
+/** When the exam is, the way people say it. */
+function when(first: string | null, last: string | null) {
+  if (!first || !last) return "No dates yet";
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const until = Math.round((new Date(`${first}T00:00:00`).getTime() - today.getTime()) / 86400000);
+  const over = new Date(`${last}T00:00:00`).getTime() < today.getTime();
+  const span = first === last ? formatDate(first) : `${formatDate(first)} to ${formatDate(last)}`;
+  return `${span} · ${over ? "written" : until > 1 ? `starts in ${until} days` : until === 1 ? "starts tomorrow" : "running now"}`;
 }
 
-function StatTile({ icon: Icon, iconColor, iconBg, label, value, valueColor, note, noteColor }: {
-  icon: React.ElementType; iconColor: string; iconBg: string;
-  label: string; value: string; valueColor: string; note: string; noteColor: string;
-}) {
-  return (
-    <div className="erp-live" style={{
-      background: "#fff", border: `1px solid ${L.border}`, borderRadius: 14,
-      padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10,
-    }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <Eyebrow>{label}</Eyebrow>
-        <div style={{
-          width: 26, height: 26, borderRadius: 8, background: iconBg, flexShrink: 0,
-          display: "flex", alignItems: "center", justifyContent: "center",
-        }}>
-          <Icon size={13} color={iconColor} strokeWidth={2} />
-        </div>
-      </div>
-      <div style={{ fontSize: 30, fontWeight: 700, color: valueColor, lineHeight: 1 }}><LiveNumber value={value} /></div>
-      <div style={{ fontSize: 12, color: noteColor, lineHeight: 1.4 }}>{note}</div>
-    </div>
-  );
-}
-
-interface ModuleCardProps {
-  icon: React.ElementType; badge: string; title: string;
-  descDot: string; description: string;
-  cta: string; ctaHref: string; ctaVariant: "primary" | "danger" | "outline";
-  span2?: boolean;
-}
-
-function ModuleCard({ icon: Icon, badge, title, descDot, description, cta, ctaHref, ctaVariant, span2 }: ModuleCardProps) {
-  const ctaStyle: React.CSSProperties =
-    ctaVariant === "primary"
-      ? { background: L.purple, border: `1px solid ${L.purple}`, color: "#fff" }
-      : ctaVariant === "danger"
-        ? { background: L.danger, border: `1px solid ${L.danger}`, color: "#fff" }
-        : { background: "#fff", border: `1px solid ${L.borderStrong}`, color: L.ink1 };
-
-  return (
-    <div style={{
-      gridColumn: span2 ? "1 / -1" : undefined,
-      background: "#fff", border: `1px solid ${L.border}`, borderRadius: 16,
-      padding: 22, display: "flex", flexDirection: "column", gap: 14,
-      boxShadow: "0 1px 2px rgba(15,18,34,0.04)",
-    }}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-        <div style={{
-          width: 36, height: 36, borderRadius: 10, background: L.purpleSoft,
-          display: "flex", alignItems: "center", justifyContent: "center",
-        }}>
-          <Icon size={17} color={L.purple} strokeWidth={1.75} />
-        </div>
-        <span style={{
-          fontSize: 10, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase",
-          color: L.ink3, border: `1px solid ${L.borderStrong}`, borderRadius: 999, padding: "3px 9px",
-        }}>
-          {badge}
-        </span>
-      </div>
-
-      <div>
-        <div style={{ fontSize: 16, fontWeight: 700, color: L.ink1, marginBottom: 6 }}>{title}</div>
-        <div style={{ fontSize: 12.5, color: L.ink2, lineHeight: 1.5, display: "flex", gap: 6 }}>
-          <span style={{ color: descDot, flexShrink: 0 }}>●</span>
-          <span>{description}</span>
-        </div>
-      </div>
-
-      <Link
-        href={ctaHref}
-        style={{
-          marginTop: "auto", height: 40, borderRadius: 10, textDecoration: "none",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          fontSize: 13, fontWeight: 600, transition: "opacity 0.15s", ...ctaStyle,
-        }}
-        onMouseEnter={(e) => ((e.currentTarget as HTMLAnchorElement).style.opacity = "0.85")}
-        onMouseLeave={(e) => ((e.currentTarget as HTMLAnchorElement).style.opacity = "1")}
-      >
-        {cta}
-      </Link>
-    </div>
-  );
-}
-
-function AttentionItem({ icon: Icon, color, bg, title, sub }: {
-  icon: React.ElementType; color: string; bg: string; title: string; sub: string;
-}) {
-  return (
-    <div style={{
-      display: "flex", gap: 10, padding: "10px 12px", borderRadius: 10,
-      borderLeft: `3px solid ${color}`, background: bg,
-    }}>
-      <Icon size={15} color={color} strokeWidth={2} style={{ flexShrink: 0, marginTop: 1 }} />
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 12.5, fontWeight: 600, color: L.ink1, lineHeight: 1.35 }}>{title}</div>
-        <div style={{ fontSize: 11, color: L.ink2, marginTop: 2 }}>{sub}</div>
-      </div>
-    </div>
-  );
-}
-
-function QuickAction({ icon: Icon, label, href }: { icon: React.ElementType; label: string; href: string }) {
-  return (
-    <Link
-      href={href}
-      style={{
-        display: "flex", alignItems: "center", gap: 10, padding: "9px 10px", borderRadius: 8,
-        textDecoration: "none", color: L.ink1, fontSize: 12.5, fontWeight: 500,
-        transition: "background 0.12s",
-      }}
-      onMouseEnter={(e) => ((e.currentTarget as HTMLAnchorElement).style.background = L.hoverSoft)}
-      onMouseLeave={(e) => ((e.currentTarget as HTMLAnchorElement).style.background = "transparent")}
-    >
-      <Icon size={14} color={L.purple} strokeWidth={2} />
-      {label}
-    </Link>
-  );
-}
-
-function attentionIcon(severity: CommandCenterAttentionItem["severity"]) {
-  if (severity === "danger") return { icon: AlertTriangle, color: L.danger, bg: L.dangerSoft };
-  if (severity === "warn") return { icon: AlertCircle, color: L.warn, bg: L.warnSoft };
-  return { icon: Info, color: L.info, bg: L.infoSoft };
-}
-
+/** One exam from the setup to the results: what is done, what comes next, how every class stands. */
 export default function ExamCommandCenterPage() {
-  const { data: summary, loading } = useExamCommandCenterSummary();
-  const { data: examTypes } = useExamTypes();
+  const { examTypeId, setExamTypeId, hydrated } = useExamFocus();
+  const { data, loading, error, refetch } = useExamCommandCenterSummary(examTypeId, hydrated);
+  const { can } = usePermissions();
+  const [only, setOnly] = useState<State | null>(null);
 
-  const examTypeCount = examTypes?.count ?? 0;
-  const termTitle = summary?.current_exam_term?.title ?? "no exam in focus";
-  const conflictCount = summary?.conflict_count ?? 0;
-  const marksPercent = summary?.marks_entered_percent ?? 0;
-  const readyCount = summary?.ready_to_publish_count ?? 0;
-  const pendingModeration = summary?.pending_moderation_count ?? 0;
-  
-  const examsScheduledCount = summary?.exams_scheduled_count ?? 0;
-  const invigilatorsAssignedCount = summary?.invigilators_assigned_count ?? 0;
-  const teachersSubmittedMarksCount = summary?.teachers_submitted_marks_count ?? 0;
-  const totalMarksTeachersCount = summary?.total_marks_teachers_count ?? 0;
+  // The server falls back to the nearest exam when none is chosen, or the chosen one is gone.
+  useEffect(() => {
+    if (data?.exam && !data.exams.some((one) => one.id === examTypeId)) setExamTypeId(data.exam.id);
+  }, [data, examTypeId, setExamTypeId]);
+  useEffect(() => setOnly(null), [examTypeId]);
+
+  const chosen = data?.exams.find((one) => one.id === data.exam?.id);
+  const next = data?.steps.find((one) => one.key === data.next);
+  const done = data?.steps.filter((one) => one.state === "done").length ?? 0;
+  const board = useMemo(() => data?.board ?? [], [data]);
+  const classes = useMemo(() => {
+    const rows = new Map<number, { name: string; tiles: ExamBoardTile[] }>();
+    for (const tile of board) {
+      if (only && tile.state !== only) continue;
+      const row = rows.get(tile.class_id) ?? { name: tile.class_name, tiles: [] };
+      row.tiles.push(tile);
+      rows.set(tile.class_id, row);
+    }
+    return [...rows.values()];
+  }, [board, only]);
+  const today = new Date().toLocaleDateString("en-CA");
+  const newExam = can("examination.exam_type.add") ? <Link href="/exams/setup?new=1" className="erp-btn erp-btn--primary"><Plus size={14} />New exam</Link> : undefined;
 
   return (
-    <div className="erp-page">
-      <div className="erp-frame">
-        <ErpTitle title="Exam" accent="Command Center" sub={<>{termTitle} · Setup, schedule, marks and results in the order you use them</>} />
+    <ErpPage title="Exam" accent="Command Center" sub="Every exam from the setup to the results, on one page" actions={newExam}>
+      {error && <p className="erp-notice" role="alert">{error} <button type="button" className="erp-btn erp-btn--small" onClick={() => void refetch()}>Try again</button></p>}
+      {data && !data.exams.length && (
+        <div className="erp-empty"><strong>No exam yet</strong>Give your first exam a name. Its classes, subjects and marks are filled in for you.{newExam}</div>
+      )}
+      {!data && loading && <p className={s.muted} style={{ padding: 24 }}>Opening the exam…</p>}
 
-        {/* Stat tiles */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 14, marginBottom: 20 }}>
-          <StatTile
-            icon={AlertTriangle} iconColor={L.danger} iconBg={L.dangerSoft}
-            label="Needs your action" value={loading ? "…" : String(summary?.needs_action_count ?? 0)} valueColor={L.danger}
-            note={conflictCount > 0 ? `${conflictCount} conflict${conflictCount > 1 ? "s" : ""} in Schedule & Logistics` : "No conflicts detected"} noteColor={L.danger}
-          />
-          
-          <StatTile
-            icon={CalendarDays} iconColor={L.purple} iconBg={L.purpleSoft}
-            label="Exams scheduled" value={loading ? "…" : String(examsScheduledCount)} valueColor={L.ink1}
-            note={`${examsScheduledCount} active schedule blocks`} noteColor={L.ink2}
-          />
+      {data?.exam && chosen && (
+        <>
+          <ExamContextBar options={data.exams} status={<p className={s.muted}>{when(chosen.first, chosen.last)}</p>} />
 
-          <StatTile
-            icon={Users} iconColor={L.info} iconBg={L.infoSoft}
-            label="Invigilators assigned" value={loading ? "…" : String(invigilatorsAssignedCount)} valueColor={L.ink1}
-            note="unique teachers assigned" noteColor={L.ink2}
-          />
+          <section className={s.panel} aria-label="Steps">
+            <div className={s.next}>
+              <p>
+                <span className={s.muted}>{next ? `Next for ${data.exam.title}` : `${done} of ${data.steps.length} steps done`}</span>
+                <strong>{next ? `${DO[next.key]}` : done === data.steps.length ? `${data.exam.title} is finished. All results are out.` : "Nothing to do right now"}</strong>
+                {next && <span className={s.muted}>{next.text}</span>}
+              </p>
+              {next && <Link href={next.link} className={`erp-btn erp-btn--primary ${s.erp}`}>{next.button}<ArrowRight size={15} /></Link>}
+            </div>
+            <nav className={s.way} aria-label="The way through this exam">
+              {data.steps.map((step, index) => (
+                <Link key={step.key} href={step.link} className={`${s.stage} ${s[step.state]} ${step.key === data.next ? s.first : ""}`}>
+                  <span className={s.dot} aria-hidden>{step.state === "done" ? <Check size={16} strokeWidth={3} /> : index + 1}</span>
+                  <b>{step.title}</b>
+                  <span>{step.text}</span>
+                </Link>
+              ))}
+            </nav>
+          </section>
 
-          <StatTile
-            icon={Edit3} iconColor={L.ok} iconBg={L.okSoft}
-            label="Marks Submission" value={loading ? "…" : `${teachersSubmittedMarksCount}/${totalMarksTeachersCount}`} valueColor={L.ink1}
-            note="teachers submitted vs assigned" noteColor={L.ink2}
-          />
-
-          <StatTile
-            icon={CheckSquare} iconColor={L.ok} iconBg={L.okSoft}
-            label="Marks entered" value={loading ? "…" : `${marksPercent}%`} valueColor={L.ok}
-            note={termTitle} noteColor={L.ink2}
-          />
-          <StatTile
-            icon={CheckCircle2} iconColor={L.ok} iconBg={L.okSoft}
-            label="Ready to publish" value={loading ? "…" : String(readyCount)} valueColor={L.ink1}
-            note="class/section scope(s) fully entered, unmoderated-clear, unpublished" noteColor={L.ink2}
-          />
-        </div>
-
-        {/* Modules + sidebar */}
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)", gap: 20, alignItems: "start" }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            <ModuleCard
-              icon={Star} badge="Set once"
-              title="Exam Configuration"
-              descDot={examTypeCount > 0 ? L.ok : L.warn}
-              description={examTypeCount > 0 ? `${examTypeCount} exam type${examTypeCount > 1 ? "s" : ""} configured` : "No exam types configured yet"}
-              cta="Review configuration" ctaHref="/exams/exam-type" ctaVariant="outline"
-            />
-            <ModuleCard
-              icon={Copy} badge="Per cycle"
-              title="Exam Setup"
-              descDot={L.warn}
-              description="Configure classes, subjects and mark distribution for each exam"
-              cta="Go to Exam Setup" ctaHref="/exams/setup" ctaVariant="primary"
-            />
-            <ModuleCard
-              icon={Calendar} badge="Every cycle"
-              title="Schedule & Logistics"
-              descDot={conflictCount > 0 ? L.danger : L.ok}
-              description={conflictCount > 0 ? `${conflictCount} conflict${conflictCount > 1 ? "s" : ""} in the timetable` : "No scheduling conflicts detected"}
-              cta={conflictCount > 0 ? "Resolve conflicts" : "Open schedule"} ctaHref="/exams/schedule" ctaVariant={conflictCount > 0 ? "danger" : "outline"}
-            />
-            <ModuleCard
-              icon={User} badge="During exam"
-              title="Conduct & Marks"
-              descDot={marksPercent >= 100 ? L.ok : L.warn}
-              description={`${marksPercent}% marks entered for ${termTitle}`}
-              cta="View entry status" ctaHref="/exams/marks-register-create" ctaVariant="outline"
-            />
-            <ModuleCard
-              icon={Smartphone} badge="After marks are in"
-              title="Results & Reports"
-              descDot={readyCount > 0 ? L.ok : L.warn}
-              description={
-                readyCount > 0
-                  ? `${readyCount} class/section ready to publish`
-                  : pendingModeration > 0
-                    ? `${pendingModeration} result(s) pending moderation`
-                    : "No sections ready to publish yet"
-              }
-              cta="Go to results & reports" ctaHref="/exams/result-publish" ctaVariant="outline"
-              span2
-            />
-          </div>
-
-          {/* Sidebar */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <div style={{ background: "#fff", border: `1px solid ${L.border}`, borderRadius: 14, padding: 16 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }}>
-                <Sparkles size={14} color={L.purple} strokeWidth={2} />
-                <span style={{ fontSize: 13, fontWeight: 700, color: L.ink1 }}>Needs attention</span>
+          <div className={s.columns}>
+            <section className={s.panel} aria-label="Classes">
+              <div className={s.head}>
+                <h2>How every class stands</h2>
+                <div className={s.filters}>
+                  {STATES.map((state) => {
+                    const count = board.filter((one) => one.state === state.key).length;
+                    return count > 0 && <button key={state.key} type="button" className={s.filter} aria-pressed={only === state.key} onClick={() => setOnly(only === state.key ? null : state.key)}>{state.words} <LiveNumber value={count} /></button>;
+                  })}
+                </div>
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {loading && <div style={{ fontSize: 12, color: L.ink3 }}>Loading…</div>}
-                {!loading && (summary?.needs_attention.length ?? 0) === 0 && (
-                  <div style={{ fontSize: 12, color: L.ink3 }}>Nothing needs attention right now.</div>
-                )}
-                {(summary?.needs_attention ?? []).map((item, i) => {
-                  const { icon, color, bg } = attentionIcon(item.severity);
-                  return <AttentionItem key={i} icon={icon} color={color} bg={bg} title={item.title} sub={item.detail} />;
+              {!board.length && <p className={s.muted}>The classes show here once the exam is set up.</p>}
+              <div className={s.grid}>
+                {classes.map((row) => (
+                  <div key={row.name} className={s.line}>
+                    <b>{row.name}</b>
+                    <div className={s.tiles}>
+                      {row.tiles.map((tile) => {
+                        const Icon = STATES.find((one) => one.key === tile.state)?.icon ?? Clock;
+                        return (
+                          <Link key={tile.section_id} href={place(tile)} className={`${s.tile} ${s[tile.state] ?? ""}`}
+                            title={[tile.class_teacher && `Class teacher: ${tile.class_teacher}`, `${tile.students} students`, tile.average !== null && `Class average ${tile.average}%`].filter(Boolean).join("\n")}>
+                            <b>{tile.section_name}</b>
+                            <small>{tile.text}{tile.state === "published" && tile.average !== null ? ` · average ${Math.round(tile.average)}%` : ""}</small>
+                            <Icon size={14} />
+                            {tile.state === "marks" && <span className={s.meter}><i style={{ width: `${tile.percent}%` }} /></span>}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <div className={s.side}>
+              <section className={s.panel} aria-label="Needs attention">
+                <div className={s.head}><h2>Needs attention</h2></div>
+                {!data.needs_attention.length && <p className={s.fine}><CheckCircle2 size={16} />Nothing is waiting for you.</p>}
+                {data.needs_attention.map((one) => {
+                  const Icon = one.severity === "danger" ? AlertTriangle : one.severity === "warn" ? AlertCircle : Info;
+                  return <Link key={one.title} href={one.link} className={`${s.todo} ${s[one.severity] ?? ""}`}><Icon size={16} /><span>{one.title}<small>{one.detail}</small></span><ArrowRight size={14} /></Link>;
                 })}
-              </div>
-            </div>
+              </section>
 
-            <div style={{ background: "#fff", border: `1px solid ${L.border}`, borderRadius: 14, padding: 16 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                <Plus size={14} color={L.ink2} strokeWidth={2} />
-                <span style={{ fontSize: 13, fontWeight: 700, color: L.ink1 }}>Quick actions</span>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <QuickAction icon={Plus} label="New exam setup" href="/exams/setup" />
-                <QuickAction icon={CheckSquare} label="Report card permissions" href="/exams/result-publish" />
-                <QuickAction icon={Calendar} label="Room & invigilator roster" href="/exams/schedule" />
-              </div>
+              <section className={s.panel} aria-label="Exam days">
+                <div className={s.head}><h2>Exam days</h2>{data.days.length > 0 && <span className={s.muted}>{data.days.length} {data.days.length === 1 ? "day" : "days"}</span>}</div>
+                {!data.days.length && <p className={s.muted}>The days show here once the timetable is made.</p>}
+                <div className={s.days}>
+                  {data.days.map((day) => {
+                    const date = new Date(`${day.date}T00:00:00`);
+                    return (
+                      <Link key={day.date} href={`/exams/schedule?date=${day.date}`} className={`${s.day} ${day.date === today ? s.today : ""}`}>
+                        <span className={s.date}>{date.toLocaleDateString("en-GB", { weekday: "short" })}<b>{date.getDate()}</b>{date.toLocaleDateString("en-GB", { month: "short" })}</span>
+                        <span>{day.classes} {day.classes === 1 ? "section" : "sections"}, {day.students} students<small title={day.subjects.join(", ")}>{day.subjects.join(", ")}</small></span>
+                        {day.clash ? <span className={`${s.tag} ${s.bad}`}>Clash</span> : day.held ? <span className={`${s.tag} ${day.called === day.papers ? s.good : ""}`}>{day.called === day.papers ? "Roll taken" : `Roll ${day.called}/${day.papers}`}</span> : day.date === today ? <span className={s.tag}>Today</span> : <span />}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className={s.panel} aria-label="Also here">
+                <div className={s.more}>
+                  <Link href="/exams/exam-type" className="erp-btn erp-btn--small">Grades and exam names</Link>
+                  <Link href="/exams/schedule?step=3" className="erp-btn erp-btn--small">Seating</Link>
+                  <Link href="/exams/schedule?step=4" className="erp-btn erp-btn--small">Online exams</Link>
+                </div>
+              </section>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </ErpPage>
   );
 }

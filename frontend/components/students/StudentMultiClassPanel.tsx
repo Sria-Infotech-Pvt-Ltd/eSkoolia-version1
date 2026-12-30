@@ -7,7 +7,6 @@ import { API_BASE_URL } from "@/lib/api";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 
 interface EnrolledStudent { id?:number; classId?:number; name:string; admissionNo:string; rollNo:string; className:string; sectionName:string; academicYear:string; }
-interface AISuggestion { lang2:string; lang3:string; sport:string; art:string; }
 interface MockStudent { id:number; name:string; admNo:string; rollNo:string; status:"done"|"partial"|"empty"; optionalSubjects?:string[]; optionalByCategory?:Record<string,string[]>; }
 interface MockSection {
   id:number;
@@ -35,7 +34,8 @@ const CATEGORY_META: Record<CategoryKey, {title:string; tag:string; multi:boolea
   co_curricular:   { title:"Co-curricular",     tag:"CC", multi:true,  cssVar:"--tag-cc" },
   optional:        { title:"Optional Subjects", tag:"OP", multi:true,  cssVar:"--tag-op" },
 };
-type CategoryConfig = { mandatory:string[] } & Record<CategoryKey, string[]>;
+type Popular = Partial<Record<CategoryKey,{name:string;count:number}[]>>;
+type CategoryConfig = { mandatory:string[]; popular?:Popular } & Record<CategoryKey, string[]>;
 const EMPTY_CATEGORY_CONFIG: CategoryConfig = {
   mandatory:[], first_language:[], second_language:[], third_language:[],
   sport:[], club:[], co_curricular:[], optional:[],
@@ -152,24 +152,48 @@ function PreviewBadges({mandatoryCount,selections}:{mandatoryCount:number;select
   );
 }
 
-// ─ AIBanner ─
-function AIBanner({suggestion,loading,className,section,onApply}:{suggestion:AISuggestion|null;loading:boolean;className:string;section:string;onApply:(s:AISuggestion)=>void;}) {
-  if (!loading && !suggestion) return null;
+/** The choice most classmates made of each kind. One language is not offered twice; nothing chosen yet, no suggestion. */
+export function classmatesChoice(popular:Popular|undefined):Partial<Record<CategoryKey,string>> {
+  const picked:Partial<Record<CategoryKey,string>>={};
+  const taken=new Set<string>();
+  for(const key of CATEGORY_ORDER){
+    const single=!CATEGORY_META[key].multi;
+    const best=popular?.[key]?.find(o=>!single||!taken.has(o.name));
+    if(!best) continue;
+    picked[key]=best.name;
+    if(single) taken.add(best.name);
+  }
+  return picked;
+}
+/** Puts the suggestion in the choices; what is already ticked in lists where several can be chosen stays. */
+export function withSuggestion(selections:Record<string,string|string[]>,suggestion:Partial<Record<CategoryKey,string>>) {
+  const next={...selections};
+  for(const key of CATEGORY_ORDER){
+    const name=suggestion[key];
+    if(!name) continue;
+    if(CATEGORY_META[key].multi){
+      const now=Array.isArray(next[key])?next[key] as string[]:[];
+      next[key]=now.includes(name)?now:[...now,name];
+    } else next[key]=name;
+  }
+  return next;
+}
+
+// ─ SmartBanner ─
+function SmartBanner({popular,className,onApply}:{popular:Popular|undefined;className:string;onApply:(s:Partial<Record<CategoryKey,string>>)=>void;}) {
+  const suggestion=classmatesChoice(popular);
+  const picks=CATEGORY_ORDER.filter(key=>suggestion[key]);
+  if(!picks.length) return null;
   return (
     <div className={s.aiBanner}>
       <span className={s.aiBannerIcon}><SparkleIcon size={16} color="#fff" /></span>
-      {loading ? <div className={s.aiBannerSkeleton}/> : suggestion ? (
-        <p className={s.aiBannerText}>
-          <strong>AI suggestion</strong> &mdash; Peers in <strong>{className}&ndash;{section}</strong> most commonly chose{" "}
-          <strong>{suggestion.lang2}</strong> (2nd lang), <strong>{suggestion.lang3}</strong> (3rd lang),{" "}
-          <strong>{suggestion.sport}</strong> &amp; <strong>{suggestion.art}</strong>. Apply this combination?
-        </p>
-      ) : null}
-      {!loading && suggestion && (
-        <button className={s.aiBannerApply} onClick={()=>onApply(suggestion)}>
-          <SparkleIcon size={11} color="var(--ink)"/> Apply
-        </button>
-      )}
+      <p className={s.aiBannerText}>
+        <strong>Smart suggestion</strong> &mdash; Classmates in <strong>{className}</strong> most often chose{" "}
+        {picks.map((key,i)=><span key={key}>{i>0?", ":""}<strong>{suggestion[key]}</strong> ({CATEGORY_META[key].title.toLowerCase()})</span>)}. Apply this combination?
+      </p>
+      <button type="button" className={s.aiBannerApply} onClick={()=>onApply(suggestion)}>
+        <SparkleIcon size={11} color="var(--ink)"/> Apply
+      </button>
     </div>
   );
 }
@@ -553,8 +577,6 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
   const updateCard=(id:CategoryKey,def:CardDef)=>setCardDefs(prev=>prev.map(c=>c.id===id?{...c,title:def.title,options:def.options}:c));
 
   const [selections,setSelections]=useState<Record<string,string|string[]>>({});
-  const [aiSug,setAiSug]=useState<AISuggestion|null>(null);
-  const [aiLoading,setAiLoading]=useState(false);
   const [saving,setSaving]=useState(false);
   const [saveErr,setSaveErr]=useState("");
 
@@ -570,16 +592,6 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
     }
     setSelections(initial);
     setSaveErr("");
-    const ctrl=new AbortController();
-    const timer=setTimeout(()=>ctrl.abort(),3000);
-    (async()=>{
-      setAiLoading(true); setAiSug(null);
-      try{
-        const r=await fetch("/api/ai-subject-suggest",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({className:cls.label,section:"A"}),signal:ctrl.signal});
-        if(r.ok)setAiSug(await r.json());
-      }catch{}finally{clearTimeout(timer);setAiLoading(false);}
-    })();
-    return()=>{ctrl.abort();clearTimeout(timer);};
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[student?.id,cls?.id]);
 
@@ -587,17 +599,6 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
     const h=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose();};
     window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);
   },[onClose]);
-
-  const applySuggestion=(sg:AISuggestion)=>{
-    setSelections(prev=>{
-      const next={...prev};
-      if("second_language" in next) next.second_language=sg.lang2;
-      if("third_language" in next) next.third_language=sg.lang3;
-      if("sport" in next) next.sport=[sg.sport];
-      if("co_curricular" in next) next.co_curricular=[sg.art];
-      return next;
-    });
-  };
 
   const setSelection=(id:CategoryKey,v:string|string[])=>{
     setSelections(prev=>{
@@ -651,7 +652,7 @@ function EditModal({cls,student,onClose,onSave}:{cls:MockClass|null;student:Mock
           </div>
         </div>
         <div className={s.modalBody}>
-          <AIBanner suggestion={aiSug} loading={aiLoading} className={cls.label} section="A" onApply={applySuggestion}/>
+          <SmartBanner popular={catConfig?.popular} className={cls.label} onApply={sg=>setSelections(prev=>withSuggestion(prev,sg))}/>
           <div className={s.mandatoryCard}>
             <div className={s.moduleHeader}>
               <span className={s.moduleTitle}><LockIcon/> Mandatory subjects <span className={s.moduleTitleSub}>(auto-checked, locked)</span></span>
@@ -798,20 +799,10 @@ export function StudentMultiClassPanel() {
       setSavingEnrolled(false);
     }
   };
-  const [aiSug,setAiSug]=useState<AISuggestion|null>(null);const[aiLoading,setAiLoading]=useState(false);
   const [editStudent,setEditStudent]=useState<MockStudent|null>(null);
   const [editClass,setEditClass]=useState<MockClass|null>(null);
 
   const enrolledIdx=classList.findIndex(c=>c.label===enrolled.className);
-
-  const fetchAI=useCallback(async(cn:string,sec:string)=>{
-    if(!cn||!sec)return;setAiLoading(true);setAiSug(null);
-    try{const r=await fetch("/api/ai-subject-suggest",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({className:cn,section:sec})});if(r.ok)setAiSug(await r.json());}
-    catch{}finally{setAiLoading(false);}
-  },[]);
-
-  useEffect(()=>{if(enrolled.className&&enrolled.sectionName)fetchAI(enrolled.className,enrolled.sectionName);},[enrolled.className,enrolled.sectionName,fetchAI]);
-
 
   // School-wide activity ticker: every sport/club/co_curricular/optional subject configured in
   // Academics ▸ Foundation ▸ Subjects, with its real assigned-student count (0 if none yet).
@@ -899,7 +890,7 @@ export function StudentMultiClassPanel() {
               <div className={s.assignCardTitle}>Assign subjects to enrolled student</div>
               <div className={s.assignCardSub}>
                 {hasEnrolledContext
-                  ?<>Details auto-populate from enrollment. Pick optional subjects — AI suggests based on class &amp; peer patterns.</>
+                  ?<>Details auto-populate from enrollment. Pick optional subjects — what classmates chose is suggested.</>
                   :<>Opens automatically when a student is redirected here from Student Enroll &middot; Submit.</>}
               </div>
             </div>
@@ -910,20 +901,11 @@ export function StudentMultiClassPanel() {
           </div>
           {assignOpen&&<>
           <div className={s.roGrid}>
-            {[{label:"Student Name",value:enrolled.name||"—",mono:false},{label:"Admission No.",value:enrolled.admissionNo||"—",mono:true},{label:"Roll No.",value:enrolled.rollNo||"—",mono:true},{label:"Class",value:enrolled.className||"—",mono:false},{label:"Section",value:enrolled.sectionName||"—",mono:false},{label:"Academic Year",value:enrolled.academicYear||"2026-27",mono:false}].map(f=>(
+            {[{label:"Student Name",value:enrolled.name||"—",mono:false},{label:"Admission No.",value:enrolled.admissionNo||"—",mono:true},{label:"Roll No.",value:enrolled.rollNo||"—",mono:true},{label:"Class",value:enrolled.className||"—",mono:false},{label:"Section",value:enrolled.sectionName||"—",mono:false},{label:"Academic Year",value:enrolled.academicYear||"—",mono:false}].map(f=>(
               <div key={f.label} className={s.roField}><label>{f.label}</label><input readOnly value={f.value} className={`${s.roInput} ${f.mono?s.roInputMono:""}`}/></div>
             ))}
           </div>
-          <AIBanner suggestion={aiSug} loading={aiLoading} className={enrolled.className||"Grade 8"} section={enrolled.sectionName||"A"} onApply={sg=>{
-            setSelections(prev=>{
-              const next={...prev};
-              if("second_language" in next) next.second_language=sg.lang2;
-              if("third_language" in next) next.third_language=sg.lang3;
-              if("sport" in next) next.sport=[sg.sport];
-              if("co_curricular" in next) next.co_curricular=[sg.art];
-              return next;
-            });
-          }}/>
+          <SmartBanner popular={catConfig?.popular} className={enrolled.className} onApply={sg=>setSelections(prev=>withSuggestion(prev,sg))}/>
           <div className={s.modulesCol}>
             <div className={s.mandatoryCard}>
               <div className={s.moduleHeader}>

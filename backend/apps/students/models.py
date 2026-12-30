@@ -1,5 +1,6 @@
 
 from django.db import models
+from django.utils import timezone
 import uuid
 
 
@@ -405,6 +406,36 @@ class StudentLeaving(models.Model):
             models.UniqueConstraint(fields=["student"], condition=models.Q(status="open"), name="uq_student_leaving_open"),
         ]
         indexes = [models.Index(fields=["school", "status"], name="idx_student_leaving_status")]
+
+
+class SickBayVisit(models.Model):
+    """One visit of a student to the sick bay. See sick_bay.py."""
+
+    IN_CARE, CONTACTED, EN_ROUTE, SENT_HOME, RECOVERED = "in_care", "contacted", "en_route", "sent_home", "recovered"
+    STATUSES = [  # in the order a visit goes through them
+        (IN_CARE, "In care"), (CONTACTED, "Parent told"), (EN_ROUTE, "Parent on the way"),
+        (SENT_HOME, "Sent home"), (RECOVERED, "Back in class"),
+    ]
+    CLOSED = (SENT_HOME, RECOVERED)
+
+    school = models.ForeignKey("tenancy.School", on_delete=models.CASCADE, related_name="sick_bay_visits")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="sick_bay_visits")
+    complaint = models.CharField(max_length=200)
+    care_given = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, choices=STATUSES, default=IN_CARE)
+    arrived_at = models.DateTimeField(default=timezone.now)
+    parent_told_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    recorded_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "student_sick_bay_visits"
+        ordering = ["-arrived_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["student"], condition=models.Q(closed_at__isnull=True), name="uq_sick_bay_open_visit"),
+        ]
+        indexes = [models.Index(fields=["school", "closed_at"], name="idx_sick_bay_school_closed")]
 
 
 class StudentMultiClassRecord(models.Model):

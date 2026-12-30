@@ -1,250 +1,178 @@
-'use client';
-import { useState, useRef, useCallback } from 'react';
-import { X, Pin, MoreHorizontal, GripHorizontal } from 'lucide-react';
-
-const NOTE_COLORS = {
-  yellow: { bg: '#FEF3C7', border: '#F59E0B', text: '#92400E' },
-  pink:   { bg: '#FCE7F3', border: '#DB2777', text: '#831843' },
-  green:  { bg: '#D1FAE5', border: '#059669', text: '#065F46' },
-  blue:   { bg: '#DBEAFE', border: '#3B82F6', text: '#1E3A5F' },
-  purple: { bg: '#EDE9FE', border: '#7C3AED', text: '#3B0764' },
-};
-
-export interface NoteData {
-  id: string;
-  route: string;
-  color: keyof typeof NOTE_COLORS;
-  text: string;
-  position_x: number;
-  position_y: number;
-  width?: number;
-  height?: number;
-  pinned: boolean;
-  updated_at?: string;
-  author_initials?: string;
-}
+"use client";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { X, Pin, MoreHorizontal, GripHorizontal } from "lucide-react";
+import { NOTE_COLORS, NOTE_LABELS, changeNote, deleteNote, noteLook, saveNotesNow, type Note } from "@/lib/notes";
 
 const MIN_WIDTH = 200;
 const MIN_HEIGHT = 140;
+const EDGE = 8;
+const TOP_BAR = 64;
 
-interface Props {
-  note: NoteData;
-  index: number;
-  onDelete: (id: string) => void;
-  onUpdate: (id: string, patch: Partial<NoteData>) => void;
+const soft = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+const between = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
+
+/** Where a note is shown: its own place, or the nearest one that is inside this screen. */
+export function placeOnScreen(note: { position_x: number; position_y: number; width: number; height: number }, screen: { width: number; height: number }) {
+  const width = between(note.width, MIN_WIDTH, screen.width - 2 * EDGE);
+  const height = between(note.height, MIN_HEIGHT, screen.height - TOP_BAR - EDGE);
+  return {
+    width, height,
+    x: between(note.position_x, EDGE, screen.width - width - EDGE),
+    y: between(note.position_y, TOP_BAR, screen.height - height - EDGE),
+  };
 }
 
-const COLOR_SWATCHES = Object.entries(NOTE_COLORS).map(([key]) => key as keyof typeof NOTE_COLORS);
+interface Props { note: Note; index: number; screen: { width: number; height: number }; focus?: boolean }
 
-export function StickyNoteCard({ note, index, onDelete, onUpdate }: Props) {
-  const [text, setText] = useState(note.text);
-  const [pos, setPos] = useState({ x: note.position_x, y: note.position_y });
-  const [size, setSize] = useState({ width: note.width ?? 240, height: note.height ?? 160 });
-  const [dragging, setDragging] = useState(false);
-  const [resizing, setResizing] = useState(false);
+export function StickyNoteCard({ note, index, screen, focus }: Props) {
+  const [box, setBox] = useState<ReturnType<typeof placeOnScreen> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sure, setSure] = useState(false);
+  const [over, setOver] = useState(false);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const dragOffset = useRef({ x: 0, y: 0 });
 
-  const nc = NOTE_COLORS[note.color] ?? NOTE_COLORS.yellow;
-  const rotation = (index % 2 === 0 ? -1 : 1) * ((index % 3) * 0.8);
+  const look = noteLook(note.color);
+  const shown = box ?? placeOnScreen(note, screen);
+  const tilt = (index % 2 === 0 ? -1 : 1) * ((index % 3) * 0.8);
 
-  // Stamp updated_at optimistically; onUpdate (PageNotesPanel) mirrors the
-  // patch to localStorage immediately and to the backend in the background.
-  const save = useCallback((patch: Partial<NoteData>) => {
-    onUpdate(note.id, { ...patch, updated_at: new Date().toISOString() });
-  }, [note.id, onUpdate]);
+  useEffect(() => { if (focus) textRef.current?.focus(); }, [focus]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (e: PointerEvent) => { if (!cardRef.current?.contains(e.target as Node)) { setMenuOpen(false); setSure(false); } };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [menuOpen]);
 
-
-  // Drag logic
-  const startDrag = (e: React.MouseEvent) => {
-    const el = cardRef.current;
-    if (!el) return;
-    setDragging(true);
-    dragOffset.current = { x: e.clientX - pos.x, y: e.clientY - pos.y };
-
-    const move = (me: MouseEvent) => {
-      const nx = me.clientX - dragOffset.current.x;
-      const ny = me.clientY - dragOffset.current.y;
-      setPos({ x: nx, y: ny });
-    };
-    const up = () => {
-      setDragging(false);
-      setPos(p => {
-        save({ position_x: p.x, position_y: p.y });
-        return p;
-      });
-      document.removeEventListener('mousemove', move);
-      document.removeEventListener('mouseup', up);
-    };
-    document.addEventListener('mousemove', move);
-    document.addEventListener('mouseup', up);
-  };
-
-  const startResize = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  // One way of moving and resizing for mouse, pen and finger; the place is saved once, on letting go.
+  const follow = (e: ReactPointerEvent, kind: "move" | "size") => {
+    if (e.button !== 0 || (kind === "move" && (e.target as HTMLElement).closest("button"))) return;
     e.preventDefault();
-    setResizing(true);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const startW = size.width;
-    const startH = size.height;
-
-    const move = (me: MouseEvent) => {
-      const nw = Math.max(MIN_WIDTH, startW + (me.clientX - startX));
-      const nh = Math.max(MIN_HEIGHT, startH + (me.clientY - startY));
-      setSize({ width: nw, height: nh });
+    const start = { px: e.clientX, py: e.clientY, ...shown };
+    let last = shown;
+    const move = (to: PointerEvent) => {
+      const dx = to.clientX - start.px;
+      const dy = to.clientY - start.py;
+      last = kind === "move"
+        ? placeOnScreen({ position_x: start.x + dx, position_y: start.y + dy, width: start.width, height: start.height }, screen)
+        : {
+            ...last,
+            width: between(start.width + dx, MIN_WIDTH, screen.width - start.x - EDGE),
+            height: between(start.height + dy, MIN_HEIGHT, screen.height - start.y - EDGE),
+          };
+      setBox(last);
     };
-    const up = () => {
-      setResizing(false);
-      setSize(s => {
-        save({ width: s.width, height: s.height });
-        return s;
-      });
-      document.removeEventListener('mousemove', move);
-      document.removeEventListener('mouseup', up);
+    const done = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", done);
+      document.removeEventListener("pointercancel", done);
+      setBox(null);
+      if (last === shown) return;
+      changeNote(note.key, kind === "move"
+        ? { position_x: Math.round(last.x), position_y: Math.round(last.y) }
+        : { width: Math.round(last.width), height: Math.round(last.height) });
     };
-    document.addEventListener('mousemove', move);
-    document.addEventListener('mouseup', up);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", done);
+    document.addEventListener("pointercancel", done);
   };
 
-  const changeColor = (color: keyof typeof NOTE_COLORS) => {
-    save({ color });
-    setMenuOpen(false);
-  };
-
-  const togglePin = () => save({ pinned: !note.pinned });
-
-  const deleteNote = () => {
-    onDelete(note.id);
-  };
+  const icon = { background: "none", border: "none", cursor: "pointer", padding: 2 } as const;
+  const item = { width: "100%", textAlign: "left", padding: "6px 10px", border: "none", background: "none", cursor: "pointer", fontSize: 12, borderRadius: 6 } as const;
+  const status = note.state === "failed" ? "Not saved yet, trying again" : note.state === "saving" ? "Saving…"
+    : `Saved ${new Date(note.updated_at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`;
 
   return (
     <div
       ref={cardRef}
+      role="group"
+      aria-label={`Sticky note, ${NOTE_LABELS[note.color] ?? "Reminder"}`}
+      className="sticky-note"
+      onMouseEnter={() => setOver(true)}
+      onMouseLeave={() => setOver(false)}
       style={{
-        position: 'fixed',
-        left: pos.x, top: pos.y,
-        width: size.width, height: size.height,
-        background: nc.bg,
-        border: `1px solid ${nc.border}40`,
-        borderRadius: 14,
-        boxShadow: '0 8px 24px rgba(15,18,34,0.12)',
-        transform: `rotate(${rotation}deg)`,
-        zIndex: dragging || resizing ? 410 : 400,
-        transition: dragging || resizing ? 'none' : 'box-shadow 0.15s, transform 0.15s',
-        userSelect: dragging || resizing ? 'none' : 'auto',
-        cursor: dragging ? 'grabbing' : 'default',
-        display: 'flex', flexDirection: 'column',
+        position: "fixed", left: shown.x, top: shown.y, width: shown.width, height: shown.height,
+        background: look.bg, border: `1px solid ${soft(look.line, 25)}`, borderRadius: 14,
+        boxShadow: "0 8px 24px rgba(15,18,34,0.12)",
+        rotate: over || box ? "0deg" : `${tilt}deg`,
+        zIndex: box || menuOpen ? 410 : 400,
+        transition: box ? "none" : "box-shadow 0.15s, rotate 0.15s",
+        userSelect: box ? "none" : "auto",
+        display: "flex", flexDirection: "column",
       }}
-      onMouseEnter={e => { if (!dragging) (e.currentTarget.style.transform = `rotate(0deg) scale(1.02)`); }}
-      onMouseLeave={e => { if (!dragging) (e.currentTarget.style.transform = `rotate(${rotation}deg)`); }}
     >
-      {/* Top bar */}
       <div
-        style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '8px 10px 4px', cursor: 'grab' }}
-        onMouseDown={startDrag}
+        style={{ display: "flex", alignItems: "center", gap: 4, padding: "8px 10px 4px", cursor: box ? "grabbing" : "grab", touchAction: "none" }}
+        onPointerDown={(e) => follow(e, "move")}
       >
-        <GripHorizontal size={12} color={nc.border} strokeWidth={2} style={{ flexShrink: 0 }} />
-
-        {/* Color swatches */}
-        <div style={{ display: 'flex', gap: 4, flex: 1 }}>
-          {COLOR_SWATCHES.map(c => (
+        <GripHorizontal size={12} color={look.line} strokeWidth={2} style={{ flexShrink: 0 }} />
+        <div style={{ display: "flex", gap: 4, flex: 1 }}>
+          {NOTE_COLORS.map((c) => (
             <button
               key={c}
-              onClick={() => changeColor(c)}
+              type="button"
+              title={NOTE_LABELS[c]}
+              aria-label={`Colour: ${NOTE_LABELS[c]}`}
+              aria-pressed={note.color === c}
+              onClick={() => changeNote(note.key, { color: c })}
               style={{
-                width: 12, height: 12, borderRadius: '50%',
-                background: NOTE_COLORS[c].bg,
-                border: `1.5px solid ${NOTE_COLORS[c].border}`,
-                cursor: 'pointer', padding: 0,
-                transform: note.color === c ? 'scale(1.3)' : 'scale(1)',
-                transition: 'transform 0.15s',
+                width: 12, height: 12, borderRadius: "50%", background: noteLook(c).bg, border: `1.5px solid ${noteLook(c).line}`,
+                cursor: "pointer", padding: 0, transform: note.color === c ? "scale(1.3)" : "scale(1)", transition: "transform 0.15s",
               }}
             />
           ))}
         </div>
-
-        <button onClick={togglePin} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, opacity: note.pinned ? 1 : 0.4 }}>
-          <Pin size={12} color={nc.border} strokeWidth={2} fill={note.pinned ? nc.border : 'none'} />
+        <button type="button" title={note.pinned ? "Unpin" : "Pin to the home page"} aria-label={note.pinned ? "Unpin" : "Pin to the home page"}
+          onClick={() => changeNote(note.key, { pinned: !note.pinned })} style={{ ...icon, opacity: note.pinned ? 1 : 0.4 }}>
+          <Pin size={12} color={look.line} strokeWidth={2} fill={note.pinned ? look.line : "none"} />
         </button>
-
-        <div style={{ position: 'relative' }}>
-          <button onClick={() => setMenuOpen(v => !v)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>
-            <MoreHorizontal size={13} color={nc.text} strokeWidth={2} />
+        <div style={{ position: "relative" }}>
+          <button type="button" aria-label="More" aria-expanded={menuOpen} onClick={() => { setMenuOpen((v) => !v); setSure(false); }} style={icon}>
+            <MoreHorizontal size={13} color={look.text} strokeWidth={2} />
           </button>
           {menuOpen && (
-            <div style={{
-              position: 'absolute', right: 0, top: '100%',
-              background: '#fff', border: '1px solid var(--bd)',
-              borderRadius: 9, boxShadow: 'var(--sh-3)', padding: 4, zIndex: 420, width: 130,
-            }}
-              onClick={e => e.stopPropagation()}
-            >
-              {['Archive', 'Delete'].map(action => (
-                <button
-                  key={action}
-                  onClick={() => { if (action === 'Delete') deleteNote(); setMenuOpen(false); }}
-                  style={{
-                    width: '100%', textAlign: 'left', padding: '6px 10px',
-                    border: 'none', background: 'none', cursor: 'pointer', fontSize: 12,
-                    color: action === 'Delete' ? 'var(--err)' : 'var(--ink-1)',
-                    borderRadius: 6,
-                  }}
-                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-2)')}
-                  onMouseLeave={e => (e.currentTarget.style.background = 'none')}
-                >{action}</button>
-              ))}
+            <div style={{ position: "absolute", right: 0, top: "100%", background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 9, boxShadow: "var(--sh-3)", padding: 4, zIndex: 420, width: 150 }}>
+              <button type="button" onClick={() => changeNote(note.key, { archived: true })} style={{ ...item, color: "var(--ink-1)" }}>Archive</button>
+              <button type="button" onClick={() => (sure ? void deleteNote(note.key) : setSure(true))} style={{ ...item, color: "var(--err)" }}>
+                {sure ? "Delete for good?" : "Delete"}
+              </button>
             </div>
           )}
         </div>
-
-        <button onClick={deleteNote} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>
-          <X size={12} color={nc.text} strokeWidth={2} />
+        <button type="button" title="Put away (it stays under All notes, Archived)" aria-label="Put this note away" onClick={() => changeNote(note.key, { archived: true })} style={icon}>
+          <X size={12} color={look.text} strokeWidth={2} />
         </button>
       </div>
 
-      {/* Text body */}
       <textarea
-        value={text}
-        onChange={e => {
-          const newText = e.currentTarget.value;
-          setText(newText);
-          if (debounceRef.current) clearTimeout(debounceRef.current);
-          debounceRef.current = setTimeout(() => save({ text: newText }), 600);
-        }}
+        ref={textRef}
+        aria-label="Note"
+        placeholder="Write a note for this page…"
+        maxLength={5000}
+        value={note.text}
+        onChange={(e) => changeNote(note.key, { text: e.target.value })}
+        onBlur={() => void saveNotesNow()}
         style={{
-          flex: 1, padding: '4px 12px 8px',
-          fontSize: 12.5, lineHeight: 1.5, color: nc.text,
-          outline: 'none', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          minHeight: 80, resize: 'none', border: 'none', background: 'transparent',
-          fontFamily: 'inherit',
+          flex: 1, padding: "4px 12px 8px", fontSize: 12.5, lineHeight: 1.5, color: look.text, outline: "none",
+          whiteSpace: "pre-wrap", wordBreak: "break-word", minHeight: 60, resize: "none", border: "none", background: "transparent", fontFamily: "inherit",
         }}
-        onFocus={e => { (e.currentTarget.parentElement as HTMLDivElement).style.boxShadow = `0 12px 32px rgba(15,18,34,0.2), 0 0 0 2px ${nc.border}40`; }}
-        onBlur={e => { (e.currentTarget.parentElement as HTMLDivElement).style.boxShadow = '0 8px 24px rgba(15,18,34,0.12)'; }}
       />
 
-      {/* Resize handle */}
       <div
-        onMouseDown={startResize}
+        aria-hidden
+        onPointerDown={(e) => follow(e, "size")}
         style={{
-          position: 'absolute', right: 4, bottom: 4, width: 14, height: 14,
-          borderRight: `2px solid ${nc.border}80`, borderBottom: `2px solid ${nc.border}80`,
-          cursor: 'se-resize', borderRadius: 1,
+          position: "absolute", right: 4, bottom: 4, width: 14, height: 14, touchAction: "none",
+          borderRight: `2px solid ${soft(look.line, 50)}`, borderBottom: `2px solid ${soft(look.line, 50)}`, cursor: "se-resize", borderRadius: 1,
         }}
       />
 
-      {/* Footer */}
-      <div style={{ padding: '0 10px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span style={{ fontSize: 9.5, fontFamily: 'monospace', color: `${nc.text}80` }}>
-          {note.updated_at ? new Date(note.updated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Unsaved'}
-        </span>
+      <div style={{ padding: "0 22px 8px 10px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+        <span role="status" style={{ fontSize: 9.5, color: note.state === "failed" ? "var(--err)" : look.text, opacity: note.state === "failed" ? 1 : 0.7 }}>{status}</span>
         {note.author_initials && (
-          <span style={{
-            width: 18, height: 18, borderRadius: '50%', background: `${nc.border}30`,
-            color: nc.border, fontSize: 9, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>{note.author_initials}</span>
+          <span style={{ width: 18, height: 18, borderRadius: "50%", background: soft(look.line, 19), color: look.text, fontSize: 9, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {note.author_initials}
+          </span>
         )}
       </div>
     </div>

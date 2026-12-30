@@ -3,6 +3,7 @@
 /** A teacher shares day-to-day updates, announcements and reminders with the parents of a class they teach. */
 import { useEffect, useState } from "react";
 import { ClassUpdateCard } from "@/components/ClassUpdateCard";
+import { UPDATE_IDEAS, blanksIn } from "@/lib/update-ideas";
 import { deleteClassUpdate, fetchClassUpdates, fetchMyClasses, postClassUpdate, type ClassUpdateItem, type ClassUpdateKind, type MyClass } from "@/lib/api/teacher";
 
 const field: React.CSSProperties = { width: "100%", minHeight: 40, padding: "9px 12px", borderRadius: 9, border: "1px solid var(--bd)", fontSize: 13.5, color: "var(--ink-1)", background: "var(--bg-1)", fontFamily: "inherit" };
@@ -33,6 +34,8 @@ export default function TeacherUpdatesPage() {
     e.preventDefault();
     const target = classes?.find((c) => keyOf(c) === chosen);
     if (!target) return;
+    const blanks = blanksIn(`${form.title} ${form.message}`);
+    if (blanks.length && !window.confirm(`Still to fill in: ${blanks.join(", ")}. Share it like this?`)) return;
     setBusy(true);
     try {
       const sent = await postClassUpdate({ class_id: target.class_id, section_id: target.section_id, kind: form.kind, title: form.title.trim(), message: form.message.trim() });
@@ -76,6 +79,20 @@ export default function TeacherUpdatesPage() {
                 <option value="reminder">Reminder</option>
               </select>
             </label>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-3)" }}>Start from</span>
+            {UPDATE_IDEAS.map((idea) => (
+              <button key={idea.name} type="button"
+                onClick={() => {
+                  const own = form.message.trim() && !UPDATE_IDEAS.some((i) => i.message === form.message);
+                  if (own && !window.confirm("Replace what you have written?")) return;
+                  setForm({ kind: idea.kind, title: idea.title, message: idea.message });
+                }}
+                style={{ height: 28, padding: "0 11px", borderRadius: 20, border: "1px solid var(--bd)", background: "var(--pu-soft)", color: "var(--pu)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+                {idea.name}
+              </button>
+            ))}
           </div>
           <label style={label}>Title
             <input required maxLength={150} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} style={field} />

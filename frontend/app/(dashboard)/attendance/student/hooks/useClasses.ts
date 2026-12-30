@@ -2,30 +2,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ClassInfo } from '../types';
-import { getToken, getRefreshToken, CLASS_LEVEL_MAP, CLASS_SUB_LABELS } from '../utils/attendanceHelpers';
+import { getToken, getRefreshToken, CLASS_SUB_LABELS } from '../utils/attendanceHelpers';
 import { API_BASE_URL } from '@/lib/api';
+import { refreshAccessToken } from '@/lib/api-auth';
 import { sortAcademicsClasses } from '@/lib/classOrdering';
-
-async function refreshAccessToken(): Promise<string | null> {
-  const refresh = getRefreshToken();
-  if (!refresh) return null;
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.access) {
-      localStorage.setItem('school_erp_access_token', data.access);
-      return data.access;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 interface DjangoSection {
   id: number;
@@ -40,61 +20,26 @@ interface DjangoClass {
   id: number;
   name: string;
   numeric_order: number | null;
+  level?: string | null;
   sections: DjangoSection[];
   total_students?: number;
 }
 
-function levelFromNumericOrder(order: number | null, name: string): ClassInfo['level'] {
-  // Migration 0015: LKG=1, UKG=2, Grade N = N+2 (so Grade 5=7, Grade 6=8, Grade 8=10, Grade 9=11)
-  const upper = (name ?? '').trim().toUpperCase();
-  if (upper === 'NURSERY' || upper === 'LKG' || upper === 'UKG') return 'primary';
-  const m = name.match(/(\d+)/);
-  if (m) {
-    const n = parseInt(m[1], 10);
-    if (n <= 5) return 'primary';
-    if (n <= 8) return 'middle';
-    return 'secondary';
-  }
-  if (order && order > 0 && order < 900) {
-    // numeric_order = grade_number + 2, so grade = order - 2
-    const grade = order - 2;
-    if (grade <= 5) return 'primary';
-    if (grade <= 8) return 'middle';
-    return 'secondary';
-  }
-  return 'primary';
-}
-
-function extractClassNumber(name: string): number | null {
-  // Try CLASS_LEVEL_MAP first (exact match)
-  if (CLASS_LEVEL_MAP[name]) {
-    const mapped = CLASS_LEVEL_MAP[name];
-    if (mapped === 'primary') return 1;
-    if (mapped === 'middle') return 6;
-    return 9;
-  }
-  // Extract leading/trailing number from name (handles "Class 6", "Grade 6", "6", "VI" etc.)
-  const match = name.match(/\d+/);
-  if (match) return parseInt(match[0], 10);
-  // Roman numerals
-  const ROMAN: Record<string, number> = {
-    I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8,
-    IX: 9, X: 10, XI: 11, XII: 12,
-  };
-  const upper = name.trim().toUpperCase();
-  for (const [roman, val] of Object.entries(ROMAN)) {
-    if (upper === roman || upper === `CLASS ${roman}` || upper === `GRADE ${roman}`) return val;
-  }
-  return null;
-}
+const LEVELS: Record<string, { level: ClassInfo['level']; label: string }> = {
+  pre_primary: { level: 'primary', label: 'Pre-Primary' },
+  primary: { level: 'primary', label: 'Primary' },
+  middle: { level: 'middle', label: 'Middle School' },
+  secondary: { level: 'secondary', label: 'Secondary' },
+  senior_secondary: { level: 'secondary', label: 'Senior Secondary' },
+};
 
 function mapDjangoClassToClassInfo(raw: DjangoClass): ClassInfo {
-  const level = levelFromNumericOrder(raw.numeric_order, raw.name);
+  const { level, label } = LEVELS[raw.level ?? ''] ?? { level: 'primary' as const, label: '' };
   const totalStudents = raw.total_students ?? 0;
   const rawName = raw.name.trim();
   const isNumericOnly = /^\d+$/.test(rawName);
   const displayLabel = isNumericOnly ? `Grade ${rawName}` : rawName;
-  const subLabel = CLASS_SUB_LABELS[displayLabel] ?? CLASS_SUB_LABELS[rawName] ?? '';
+  const subLabel = CLASS_SUB_LABELS[rawName] ?? label;
   return {
     id: raw.id,
     name: raw.name,
@@ -177,8 +122,6 @@ export function useClasses(date: string) {
       sectionsByClass = {};
     }
 
-    // Use the shared sortAcademicsClasses utility which correctly handles
-    // LKG→1, UKG→2, Grade 1→3 ... Grade 10→12 (per migration 0015)
     const sorted = sortAcademicsClasses(list);
     return sorted.map((rawClass) => {
       // Sections from the classes API are authoritative for class membership.

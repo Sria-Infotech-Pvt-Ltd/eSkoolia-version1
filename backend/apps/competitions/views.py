@@ -100,7 +100,7 @@ class AIReviewView(APIView):
         results = []
         for raw in items:
             item = ReviewItem.from_validated(raw)
-            data = get_or_generate_review(item, user=request.user)
+            data = get_or_generate_review(item, user=request.user, turn=raw["turn"])
             results.append({
                 "student_id": item.student_id,
                 "competition_id": item.competition_id,

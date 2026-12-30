@@ -3,6 +3,8 @@
 // Reports). Mirrors frontend/types/hr.ts's role for the HR module — import
 // from here instead of redeclaring per-page ad hoc types.
 
+import type { ReportCardExtras } from "@/lib/api/parent";
+
 export interface PaginatedExams<T> {
   count: number;
   next: string | null;
@@ -173,6 +175,8 @@ export interface ExamPlanStudentRecord {
   roll_no: string;
   first_name: string;
   last_name: string;
+  photo?: string | null;
+  guardian_name?: string;
 }
 
 // Distinct from ExamPlanStudentRecord above — /exam-report/index/ (backing
@@ -206,7 +210,8 @@ export interface ExamAttendanceStudentRow {
   first_name: string;
   last_name: string;
   roll_no: string;
-  attendance_type: "P" | "A";
+  /** Empty while nobody has called the child. */
+  attendance_type: "P" | "A" | "";
 }
 
 export interface ExamMarksProgressRow {
@@ -219,8 +224,92 @@ export interface ExamMarksProgressRow {
   teacher_name: string;
   entered: number;
   total: number;
-  status: "complete" | "in_progress" | "not_started";
+  status: "complete" | "in_progress" | "not_started" | "no_setup";
 }
+
+/** One subject of one class in one exam. */
+export interface ExamPaperOverview {
+  subject_id: number;
+  subject_name: string;
+  class_id: number;
+  class_name: string;
+  section_id: number | null;
+  section_name: string;
+  teacher_id: number | null;
+  teacher_name: string;
+  entered: number;
+  total: number;
+  status: "complete" | "in_progress" | "not_started" | "no_setup";
+  handed_in: boolean;
+  average: number | null;
+  exam_date: string | null;
+  start_time: string;
+  room: string;
+  /** The day has come, so the roll call can be taken. */
+  held: boolean;
+  called: number;
+  present: number;
+  students: number;
+}
+
+export type ExamSectionState = "marks" | "check" | "sign_off" | "ready" | "published";
+
+export interface ExamSectionOverview {
+  class_id: number;
+  class_name: string;
+  section_id: number | null;
+  section_name: string;
+  class_teacher: string;
+  students: number;
+  students_ready: number;
+  subjects: number;
+  subjects_ready: number;
+  average: number | null;
+  average_before: number | null;
+  pass_rate: number | null;
+  weakest: { subject: string; average: number } | null;
+  flags: number;
+  given_back: number;
+  signed_off: boolean;
+  published: boolean;
+  state: ExamSectionState;
+  papers: ExamPaperOverview[];
+}
+
+export interface ExamSheetCell { marks: string | null; grade: string; absent: boolean; partly: boolean; called: "P" | "A" | "" }
+
+export interface ExamSheetRow {
+  student_id: number;
+  roll_no: string;
+  admission_no: string;
+  name: string;
+  cells: Record<string, ExamSheetCell>;
+  percent: number | null;
+  grade: string;
+}
+
+export interface ExamSectionSheet {
+  section: ExamSectionOverview;
+  papers: ExamPaperOverview[];
+  rows: ExamSheetRow[];
+  grades: { grade: string; students: number }[];
+  top: { name: string; percent: number; place: number }[];
+}
+
+export interface ExamClash {
+  id: string;
+  kind: "room" | "class" | "teacher";
+  title: string;
+  detail: string;
+  exam_date: string;
+  /** The two exams of the timetable that are in each other's way. */
+  exams: number[];
+  fix: { slot: number; what: string; why: string } | null;
+}
+
+export interface ExamDays { exam: number | null; clashes: ExamClash[]; days: { date: string; exams: number }[] }
+
+export interface ExamPaperDay { subject: string; date: string; start_time: string; end_time: string; room: string }
 
 export interface ExamMarksProgressSummary {
   rows: ExamMarksProgressRow[];
@@ -345,6 +434,8 @@ export interface ExamResultPublishSearchResponse {
   published_at: string | null;
   principal_signoff: boolean;
   pending_moderation_count: number;
+  /** Marks sent back to the teacher and not saved again yet, as "Name (Subject)". */
+  given_back?: string[];
 }
 
 export interface MeritListRow {
@@ -375,6 +466,7 @@ export interface StudentReportResponse {
   grand_total: string;
   average_gpa: string;
   result_published: boolean;
+  card: ReportCardExtras;
 }
 
 // ─── Command Center ───────────────────────────────────────────────────────────
@@ -382,20 +474,56 @@ export interface CommandCenterAttentionItem {
   severity: "danger" | "warn" | "info";
   title: string;
   detail: string;
+  link: string;
 }
 
+export interface ExamStep {
+  key: "setup" | "timetable" | "cards" | "roll" | "marks" | "results";
+  title: string;
+  /** later: waits for an earlier step or for the exam day */
+  state: "done" | "now" | "later";
+  text: string;
+  button: string;
+  link: string;
+  done: number;
+  total: number;
+}
+
+export interface ExamBoardTile {
+  class_id: number; class_name: string; section_id: number; section_name: string; class_teacher: string; students: number;
+  state: "undated" | "planned" | "marks" | "check" | "sign_off" | "ready" | "published";
+  percent: number; text: string;
+  average: number | null; average_before: number | null; pass_rate: number | null;
+}
+
+export interface ExamDraftStart {
+  exam: number; classes: { id: number; name: string }[]; subjects: { id: number; name: string }[]; start: string; end: string; planned: number;
+}
+export interface ExamDraftWishes {
+  exam: number; first: string; rest: number; again: boolean;
+  /** Days with a school event that may be used all the same */
+  use: string[];
+  order: number[]; groups: { class_ids: number[]; start: string; end: string }[];
+}
+export interface ExamDraft {
+  papers: { date: string; start: string; end: string; class_id: number; class_name: string; section_id: number | null; section_name: string; subject_id: number; subject: string; students: number; room: string; teacher: string }[];
+  problems: string[]; kept: number; skipped: { date: string; why: string; can_use: boolean }[]; token: string;
+}
+export interface ExamRoomSeats {
+  room: string; start: string; end: string; invigilators: string[]; papers: string[];
+  seats: { seat: number; student: number; name: string; roll_no: string; admission_no: string; class_name: string; subject: string }[];
+}
+
+export interface ExamBoardDay { date: string; classes: number; students: number; subjects: string[]; clash: boolean; held: boolean; called: number; papers: number }
+
 export interface CommandCenterSummary {
-  current_exam_term: { id: number; title: string } | null;
-  needs_action_count: number;
-  conflict_count: number;
-  marks_entered_percent: number;
-  ready_to_publish_count: number;
-  pending_moderation_count: number;
+  exam: { id: number; title: string } | null;
+  exams: { id: number; title: string; first: string | null; last: string | null }[];
+  steps: ExamStep[];
+  next: ExamStep["key"] | null;
   needs_attention: CommandCenterAttentionItem[];
-  exams_scheduled_count: number;
-  invigilators_assigned_count: number;
-  teachers_submitted_marks_count: number;
-  total_marks_teachers_count: number;
+  board: ExamBoardTile[];
+  days: ExamBoardDay[];
 }
 
 // ─── Online Exam (Schedule & Logistics · Step 4) ──────────────────────────────

@@ -24,6 +24,7 @@
  */
 
 import { AuthImage } from "@/components/shared/AuthImage";
+import { ReportCardSheet } from "@/components/exams/ReportCardSheet";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -43,6 +44,7 @@ import {
 import {
   fetchStudentCredentials,
   fetchStudentProfile,
+  fetchStudentReportCard,
   resetStudentPortalPassword,
   type AttendanceRecord,
   type BehaviourRecord,
@@ -55,7 +57,9 @@ import {
   type StudentOverview,
   type StudentProfile,
 } from "@/lib/api/teacher";
-import { usePermissions } from "@/hooks/usePermissions";
+import type { ChildReportCard } from "@/lib/api/parent";
+import { printElement } from "@/lib/document-branding";
+import { addNote, changeNote, deleteNote, loadNotes, noteLook, saveNotesNow, studentNotesRoute, useNotes } from "@/lib/notes";
 
 // ── Tab config ────────────────────────────────────────────────────────────────
 
@@ -169,10 +173,38 @@ function OverviewTab({ overview }: { overview: StudentOverview }) {
   );
 }
 
-function AcademicTab({ marks }: { marks: ExamMarkRow[] }) {
-  const { can } = usePermissions();
-  const canManage = can("results.manage");
+/** Opens the published report card inside the tab, ready to print. */
+function ReportCardOf({ studentId }: { studentId: number }) {
+  const [card, setCard] = useState<ChildReportCard | null>(null);
+  const [state, setState] = useState<"closed" | "loading" | "open" | "failed">("closed");
+  const sheet = useRef<HTMLDivElement>(null);
+  const toggle = () => {
+    if (state === "open") return setState("closed");
+    setState("loading");
+    fetchStudentReportCard(studentId).then((data) => { setCard(data); setState("open"); }).catch(() => setState("failed"));
+  };
+  const button = { padding: "6px 12px", borderRadius: 8, border: "1px solid var(--line,#dbe4f0)", background: "#fff", fontSize: 12, fontWeight: 600, color: "var(--ink,#15172A)", cursor: "pointer" } as const;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <button type="button" onClick={toggle} disabled={state === "loading"} style={button}>
+          {state === "loading" ? "Opening…" : state === "open" ? "Hide report card" : "Report card"}
+        </button>
+        {state === "open" && !!card?.rows.length && (
+          <button type="button" style={button} onClick={() => { if (sheet.current) void printElement(sheet.current, `Report Card: ${card.name}`); }}>Print</button>
+        )}
+        {state === "failed" && <span role="alert" style={{ fontSize: 12, color: "var(--danger)" }}>Could not open the report card.</span>}
+      </div>
+      {state === "open" && card && (
+        <div style={{ marginTop: 12 }}>
+          {card.rows.length ? <ReportCardSheet ref={sheet} data={card} /> : <p style={{ fontSize: 12.5, color: "var(--muted,#5B5E72)" }}>No published results yet.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
 
+function AcademicTab({ marks, studentId, reportCard }: { marks: ExamMarkRow[]; studentId: number; reportCard: boolean }) {
   if (marks.length === 0) {
     return (
       <div style={{ textAlign: "center", padding: "40px 16px" }}>
@@ -192,7 +224,7 @@ function AcademicTab({ marks }: { marks: ExamMarkRow[] }) {
 
   return (
     <div>
-      {!canManage && (
+      {reportCard && <ReportCardOf studentId={studentId} />}
         <div style={{
           display: "flex", alignItems: "center", gap: 6,
           padding: "7px 12px", borderRadius: 8, marginBottom: 16,
@@ -200,9 +232,8 @@ function AcademicTab({ marks }: { marks: ExamMarkRow[] }) {
           fontSize: 11, color: "#B45309",
         }}>
           <AlertCircle size={12} />
-          View only — contact admin to request edit access
+          Marks are entered and corrected on the Exams page
         </div>
-      )}
       {Object.entries(byTerm).map(([term, rows]) => (
         <div key={term} style={{ marginBottom: 20 }}>
           <p style={{
@@ -654,8 +685,7 @@ function AccountCard({
 }
 
 function CredentialsTab({ studentPk }: { studentPk: number }) {
-  const { can } = usePermissions();
-  const canReset = can("students.manage");
+  const canReset = true; // the server only opens this tab to someone who manages logins
 
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState<string | null>(null);
@@ -730,22 +760,49 @@ function CredentialsTab({ studentPk }: { studentPk: number }) {
   );
 }
 
-function PlaceholderTab({ label, sprint }: { label: string; sprint: string }) {
+/** The teacher's own notes about a student. They are kept with their sticky notes, so nobody else reads them. */
+function NotesTab({ studentPk }: { studentPk: number }) {
+  const route = studentNotesRoute(studentPk);
+  const { notes, ready, failed } = useNotes();
+  const here = notes.filter((n) => n.route === route && !n.archived);
+  useEffect(() => () => { void saveNotesNow(); }, []);
+
+  if (!ready && !here.length) {
+    return failed
+      ? <p style={{ fontSize: 13, color: "var(--muted,#5B5E72)" }}>Your notes could not be loaded. <button type="button" onClick={() => void loadNotes()} style={{ background: "none", border: "none", color: "var(--brand,#6D4AFF)", fontWeight: 600, cursor: "pointer" }}>Try again</button></p>
+      : <Skeleton h={90} />;
+  }
   return (
-    <div style={{ textAlign: "center", padding: "48px 16px" }}>
-      <div style={{
-        display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: 40, height: 40, borderRadius: "50%",
-        background: "var(--soft,#EEEAFF)", marginBottom: 12,
-      }}>
-        <BookOpen size={18} color="var(--brand,#6D4AFF)" />
-      </div>
-      <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink,#15172A)", marginBottom: 4 }}>
-        {label}
-      </p>
-      <p style={{ fontSize: 12, color: "var(--muted,#5B5E72)" }}>
-        Coming in {sprint}
-      </p>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <p style={{ fontSize: 12, color: "var(--muted,#5B5E72)", margin: 0 }}>Only you can read these notes.</p>
+      {here.map((note) => {
+        const look = noteLook(note.color);
+        return (
+          <div key={note.key} style={{ background: look.bg, borderLeft: `3px solid ${look.line}`, borderRadius: 8, padding: 10 }}>
+            <textarea
+              aria-label="Note about this student" value={note.text} rows={4} maxLength={5000} autoFocus={note.id === null}
+              placeholder="For example: needs help with fractions, speak to the parents on Friday"
+              onChange={(e) => changeNote(note.key, { text: e.target.value })}
+              style={{ width: "100%", border: "none", background: "transparent", resize: "vertical", fontSize: 13, lineHeight: 1.5, color: look.text, outline: "none", fontFamily: "inherit" }}
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: "var(--muted,#5B5E72)" }}>
+              <span>{note.state === "failed" ? "Not saved yet, trying again" : note.state === "saving" ? "Saving…" : new Date(note.updated_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span>
+              <button
+                type="button" onClick={() => { if (!note.text.trim() || window.confirm("Delete this note?")) void deleteNote(note.key); }}
+                style={{ background: "none", border: "none", color: "var(--red,#E0463A)", fontSize: 11, fontWeight: 600, cursor: "pointer" }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      <button
+        type="button" onClick={() => addNote(route, "yellow", { x: 80, y: 120 })}
+        style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, fontSize: 12, fontWeight: 600, background: "var(--soft,#EEEAFF)", color: "var(--brand,#6D4AFF)", border: "none", cursor: "pointer" }}
+      >
+        <StickyNote size={13} /> Add a note
+      </button>
     </div>
   );
 }
@@ -762,8 +819,6 @@ export function StudentProfileDrawer({ studentPk, onClose }: StudentProfileDrawe
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>("overview");
-
-  const { can } = usePermissions();
 
   // Close on Escape key
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -937,7 +992,7 @@ export function StudentProfileDrawer({ studentPk, onClose }: StudentProfileDrawe
                 <OverviewTab overview={profile.overview} />
               )}
               {activeTab === "academic" && profile.academic && (
-                <AcademicTab marks={profile.academic.marks} />
+                <AcademicTab marks={profile.academic.marks} studentId={profile.overview.id} reportCard={profile.academic.report_card} />
               )}
               {activeTab === "attendance" && profile.attendance && (
                 <AttendanceTab
@@ -961,7 +1016,7 @@ export function StudentProfileDrawer({ studentPk, onClose }: StudentProfileDrawe
                 <CredentialsTab studentPk={studentPk!} />
               )}
               {activeTab === "notes" && (
-                <PlaceholderTab label="Teacher Notes" sprint="a future sprint" />
+                <NotesTab studentPk={studentPk} />
               )}
             </div>
           </>

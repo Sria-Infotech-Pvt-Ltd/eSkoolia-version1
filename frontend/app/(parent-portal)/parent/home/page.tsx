@@ -1,5 +1,6 @@
 "use client";
 
+import { UpcomingEvents } from "@/components/calendar/UpcomingEvents";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -202,7 +203,7 @@ function ParentCenter({
           </p>
         </div>
         {/* Meta chips */}
-        <div style={{ display: "flex", gap: 0, border: "1px solid var(--bd)", borderRadius: 9, overflow: "hidden", background: "#fff", flexShrink: 0 }}>
+        <div style={{ display: "flex", gap: 0, border: "1px solid var(--bd)", borderRadius: 9, overflowX: "auto", background: "#fff", maxWidth: "100%" }}>
           <div style={{ padding: "8px 14px", borderRight: "1px solid var(--bd)" }}>
             <div style={{ fontSize: 9.5, fontWeight: 700, color: "var(--ink-3)", letterSpacing: "0.08em", textTransform: "uppercase" }}>Academic Year</div>
             <div style={{ fontFamily: "var(--font-mono,'JetBrains Mono',ui-monospace,monospace)", fontSize: 13, fontWeight: 600, color: "var(--ink-1)", marginTop: 3 }}>{academicYear || "-"}</div>
@@ -275,7 +276,7 @@ export default function ParentHomePage() {
     : "";
 
   const showLeft  = isEnabled("parent-attendance") || isEnabled("parent-results");
-  const showRight = isEnabled("parent-notices")    || isEnabled("parent-fees");
+  const showRight = isEnabled("parent-calendar") || isEnabled("parent-notices")    || isEnabled("parent-fees");
 
   return (
     <div
@@ -306,6 +307,7 @@ export default function ParentHomePage() {
       <div className="home-right-rail" style={{ minWidth: 0, overflow: "hidden" }}>
         {showRight && (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {isEnabled("parent-calendar") && selectedChild && <UpcomingEvents href="/parent/calendar" childId={selectedChild.id} />}
             {isEnabled("parent-notices") && <ParentNoticesWidget />}
             {isEnabled("parent-fees")    && <ParentFeesWidget />}
           </div>

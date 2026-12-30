@@ -5,11 +5,11 @@ import { ErpSwitch } from "@/components/common/ErpSwitch";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { CLASS_POSITIONS, classNameProblem, classPayload, ownNameOf, placeOf } from "@/lib/class-positions";
 import { compareAcademicsClasses, sortAcademicsClasses } from "@/lib/classOrdering";
 
 type AcademicYear = { id: number; name: string; start_date: string; end_date: string; is_current: boolean };
 type SchoolClass = { id: number; name: string; numeric_order: number; sections: Section[] };
-type ClassOption = { value: string; label: string; disabled?: boolean };
 type Section = { id: number; school_class: number; name: string; capacity: number };
 type Subject = { id: number; name: string; code: string; subject_type: string };
 
@@ -330,41 +330,9 @@ function AcademicYearsSection() {
 }
 
 // ─── Classes ─────────────────────────────────────────────────────────────────
-const DEFAULT_CLASS_OPTIONS: ClassOption[] = [
-  { value: "Nursery", label: "Nursery" },
-  { value: "LKG", label: "LKG" },
-  { value: "UKG", label: "UKG" },
-  ...Array.from({ length: 12 }, (_, index) => {
-    const grade = index + 1;
-    return { value: `Grade ${grade}`, label: `Grade ${grade}` };
-  }),
-];
-
-function normalizeClassName(value: string): string {
-  const cleaned = (value || "").trim().replace(/\s+/g, " ");
-  if (!cleaned) return "";
-
-  const upper = cleaned.toUpperCase();
-  if (upper === "NURSERY") return "Nursery";
-  if (upper === "LKG") return "LKG";
-  if (upper === "UKG") return "UKG";
-
-  const gradeMatch = upper.match(/^GRADE\s*([1-9]|1[0-2])$/);
-  if (gradeMatch) {
-    return `Grade ${Number(gradeMatch[1])}`;
-  }
-
-  const numericMatch = upper.match(/^([1-9]|1[0-2])$/);
-  if (numericMatch) {
-    return `Grade ${Number(numericMatch[1])}`;
-  }
-
-  return cleaned;
-}
-
 function ClassesSection() {
   const [items, setItems] = useState<SchoolClass[]>([]);
-  const [classOptions, setClassOptions] = useState<ClassOption[]>(DEFAULT_CLASS_OPTIONS);
+  const [ownName, setOwnName] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(10);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -430,57 +398,14 @@ function ClassesSection() {
   };
   useEffect(() => { load(); }, []);
 
-  useEffect(() => {
-    let active = true;
-
-    const loadClassOptions = async () => {
-      try {
-        const response = await apiFetch<ClassOption[]>('/api/v1/core/classes/options/');
-        if (active && Array.isArray(response) && response.length) {
-          setClassOptions(response);
-        }
-      } catch {
-        if (active) {
-          setClassOptions(DEFAULT_CLASS_OPTIONS);
-        }
-      }
-    };
-
-    void loadClassOptions();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const classDropdownOptions = useMemo(() => {
-    const allowedOptions = classOptions.length ? classOptions : DEFAULT_CLASS_OPTIONS;
-    const normalizedCurrentValue = normalizeClassName(name);
-    if (isEditMode && name && !allowedOptions.some((option) => option.value === normalizedCurrentValue)) {
-      return [{ value: name, label: `Current value: ${name}`, disabled: true }, ...allowedOptions];
-    }
-    return allowedOptions;
-  }, [classOptions, isEditMode, name]);
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmedName = name.trim();
+    const payload = classPayload(name, ownName);
     const nextErrors: { name?: string } = {};
-    const canonicalName = normalizeClassName(trimmedName);
-    const allowedClassOptions = classOptions.length ? classOptions : DEFAULT_CLASS_OPTIONS;
-
-    if (!trimmedName) {
-      nextErrors.name = "Class name is required.";
-    } else if (trimmedName.length < 1 || trimmedName.length > 50) {
-      nextErrors.name = "Class name must be between 1 and 50 characters.";
-    } else if (!allowedClassOptions.some((option) => option.value === canonicalName)) {
-      nextErrors.name = "Select Nursery, LKG, UKG, or Grade 1 to Grade 12.";
-    } else if (items.some((row) => {
-      if (editingId && row.id === editingId) {
-        return false;
-      }
-      return normalizeClassName(row.name || "") === canonicalName;
-    })) {
+    const problem = classNameProblem(name, ownName);
+    if (problem) {
+      nextErrors.name = problem;
+    } else if (items.some((row) => row.id !== editingId && row.name.toLowerCase() === payload.name.toLowerCase())) {
       nextErrors.name = "Class name already exists.";
     }
 
@@ -493,13 +418,12 @@ function ClassesSection() {
 
     try {
       setSaving(true); setError(""); setSuccess(""); setFieldErrors({});
-      const payload = { name: canonicalName };
       await apiFetch(
         editingId ? `/api/v1/core/classes/${editingId}/` : "/api/v1/core/classes/",
         { method: editingId ? "PATCH" : "POST", body: JSON.stringify(payload) }
       );
       const wasEditing = editingId;
-      setName(""); setEditingId(null);
+      setName(""); setOwnName(""); setEditingId(null);
       setSuccess(wasEditing ? "Class updated successfully." : "Class added successfully.");
       window.requestAnimationFrame(() => {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -512,7 +436,8 @@ function ClassesSection() {
 
   const edit = (row: SchoolClass) => {
     setEditingId(row.id);
-    setName(normalizeClassName(row.name || "") || row.name || "");
+    setName(placeOf(row));
+    setOwnName(ownNameOf(row));
     setError("");
     setSuccess("");
     setFieldErrors({});
@@ -524,6 +449,7 @@ function ClassesSection() {
   const reset = () => {
     setEditingId(null);
     setName("");
+    setOwnName("");
     setError("");
     setSuccess("");
     setFieldErrors({});
@@ -633,17 +559,16 @@ function ClassesSection() {
                 name: undefined,
               }));
             }}
-            onBlur={() => setName((prev) => normalizeClassName(prev))}
             style={{ ...classFieldStyle, borderColor: fieldErrors.name ? "#dc2626" : "var(--line)" }}
           >
             <option value="" disabled>Select a class</option>
-            {classDropdownOptions.map((option) => (
-              <option key={option.value} value={option.value} disabled={option.disabled}>
-                {option.label}
-              </option>
-            ))}
+            {CLASS_POSITIONS.map((place) => <option key={place} value={place}>{place}</option>)}
           </select>
           <span style={classErrorStyle}>{fieldErrors.name || ""}</span>
+        </div>
+        <div>
+          <label htmlFor="own-class-name" style={classLabelStyle}>Your school calls it</label>
+          <input id="own-class-name" value={ownName} maxLength={50} onChange={(e) => setOwnName(e.target.value)} placeholder="Class 5, Std V… (empty: same name)" style={classFieldStyle} />
         </div>
         <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
           <button type="submit" disabled={saving} style={{ ...erpButtonColors("var(--primary)"),  height: 36, padding: "0 14px", borderRadius: 8, cursor: "pointer" }}>{saving ? "Saving..." : isEditMode ? "Update" : "Add"}</button>

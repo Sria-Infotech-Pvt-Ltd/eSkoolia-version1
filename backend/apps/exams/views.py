@@ -2,10 +2,11 @@ from decimal import Decimal
 from datetime import date as dt_date
 from calendar import monthrange
 
+from apps.core.refusals import refuse
 from apps.core.deletion import KeepsRecords
 from apps.access_control.permission_classes import user_may
 from django.db import transaction
-from django.db.models import Avg, Max, Min
+from django.db.models import Avg, Count
 from django.db.models import Q
 from django.utils import timezone
 from django.contrib.auth import get_user_model
@@ -21,19 +22,17 @@ from apps.core.models import AcademicYear, Class, ClassRoom, Section, Subject
 from apps.hr.models import Staff
 from apps.students.models import Student
 
-from . import marks
+from . import admit_cards, clashes, drafting, journey, marks, moderation, overview, remarks, report_card, roll_call, seating
 from .forms import ExamTypeModelForm
 from .models import (
     AdmitCard,
     AdmitCardSetting,
     Exam,
     ExamAttendance,
-    ExamAttendanceChild,
     ExamGradeScale,
     ExamGradeScaleGroup,
     ExamMark,
     ExamMarkRegister,
-    ExamMarkRegisterPart,
     ExamResultModerationFlag,
     ExamResultPublish,
     ExamRoutine,
@@ -46,7 +45,7 @@ from .models import (
     SeatPlan,
     SeatPlanSetting,
 )
-from .setup import remove_setup, set_parts
+from .setup import plan, remove_setup, save_plan, set_parts
 from .serializers import (
     AdmitCardSerializer,
     AdmitCardSettingSerializer,
@@ -61,6 +60,7 @@ from .serializers import (
     ExamMarkRegisterSearchRequestSerializer,
     ExamMarkRegisterSerializer,
     ExamMarkRegisterStoreRequestSerializer,
+    ExamRemarksRequestSerializer,
     ExamReportStudentSearchRequestSerializer,
     ExamResultModerationFlagSerializer,
     ExamResultPublishSearchRequestSerializer,
@@ -541,6 +541,33 @@ class ExamSetupStoreAPIView(ExamTenantMixin, APIView):
         return Response({"message": "Operation successful"}, status=status.HTTP_201_CREATED)
 
 
+class ExamSetupPlanAPIView(ExamTenantMixin, APIView):
+    """
+    GET  /api/v1/exams/exam-setup/plan/?exam=<id>[&like=<id>|0]   the whole setup, and a suggestion for every class
+    POST /api/v1/exams/exam-setup/plan/ {exam, token, classes}    make the exam exactly this, or change nothing
+    """
+
+    def _exam(self, request, asked):
+        exam = ExamType.objects.filter(pk=asked, **self.school_filter(request)).select_related("academic_year").first() if str(asked or "").isdigit() else None
+        if exam is None:
+            raise ValidationError({"detail": "Choose an exam of your school."})
+        school = self.get_school(request)
+        return school, exam, exam.academic_year or self.get_current_academic_year(school.id)
+
+    def get(self, request):
+        school, exam, year = self._exam(request, request.query_params.get("exam"))
+        like = request.query_params.get("like")
+        return Response(plan(school, exam, year, like=int(like) if like and like.isdigit() else None))
+
+    @transaction.atomic
+    def post(self, request):
+        school, exam, year = self._exam(request, request.data.get("exam"))
+        if year is None:
+            raise ValidationError({"detail": "No academic year is set as current. Please set it in Academics first."})
+        save_plan(school, exam, year, request.user, request.data.get("classes"), request.data.get("token"))
+        return Response(plan(school, exam, year))
+
+
 class ExamSetupSubjectByClassAPIView(ExamTenantMixin, APIView):
     def get(self, request):
         class_id = request.query_params.get("class_id")
@@ -689,6 +716,9 @@ class ExamScheduleStoreAPIView(ExamTenantMixin, APIView):
         section_id = data.get("section_id")
         exam_type_id = data["exam_type_id"]
 
+        if not Class.objects.filter(pk=class_id, school=school).exists():
+            return Response({"class_id": ["Choose a class of your school."]}, status=status.HTTP_400_BAD_REQUEST)
+
         base_qs = ExamRoutine.objects.filter(
             school=school,
             school_class_id=class_id,
@@ -706,11 +736,11 @@ class ExamScheduleStoreAPIView(ExamTenantMixin, APIView):
             if row_section_id:
                 section = Section.objects.filter(id=row_section_id, school_class_id=class_id).first()
                 if not section:
-                    return Response({"section": ["Selected section does not belong to selected class."]}, status=status.HTTP_400_BAD_REQUEST)
+                    return refuse({"section": ["Selected section does not belong to selected class."]})
 
             subject = Subject.objects.filter(id=subject_id, **self.school_filter(request)).first()
             if not subject:
-                return Response({"subject": ["Selected subject does not belong to your school."]}, status=status.HTTP_400_BAD_REQUEST)
+                return refuse({"subject": ["Selected subject does not belong to your school."]})
 
             teacher_id = row.get("teacher_id")
             teacher = None
@@ -870,7 +900,10 @@ class ExamCommandCenterDetailAPIView(ExamTenantMixin, APIView):
             context={"request": request, "school": school},
         )
         serializer.is_valid(raise_exception=True)
+        before = (instance.exam_date, instance.start_time, instance.end_time, instance.room, instance.teacher_id)
         obj = serializer.save()
+        from apps.communication import events
+        events.exam_slot_changed(obj, before, by=request.user)
         return Response(ExamCommandCenterScheduleSerializer(obj).data)
 
     @transaction.atomic
@@ -882,237 +915,96 @@ class ExamCommandCenterDetailAPIView(ExamTenantMixin, APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-def _detect_routine_conflicts(school_id):
-    """Bulk-scan the school's ExamRoutine rows for the same overlap types ExamRoutine.clean() rejects
-    at save time (room / class+section / teacher double-booking) so Command Center can surface a live
-    count without re-running .clean() (and its extra queries) per row."""
-    from .models import SHARED_EXAM_ROOMS
+class ExamScheduleDraftAPIView(ExamTenantMixin, APIView):
+    """
+    GET  ?exam=<id>                        what a draft starts from: classes, subjects, the usual hours
+    POST {exam, first, rest, groups, …}    a draft, nothing is stored; with {save: true, token} the draft that was shown is stored
+    """
 
-    routines = list(
-        ExamRoutine.objects.filter(school_id=school_id)
-        .select_related("exam_term", "school_class", "section", "subject", "teacher")
-        .order_by("exam_date", "start_time")
-    )
-    by_date = {}
-    for row in routines:
-        by_date.setdefault(row.exam_date, []).append(row)
+    def _exam(self, request, asked):
+        exam = ExamType.objects.filter(pk=asked, **self.school_filter(request)).select_related("academic_year").first() if str(asked or "").isdigit() else None
+        if exam is None:
+            raise ValidationError({"detail": "Choose an exam of your school."})
+        school = self.get_school(request)
+        return school, exam, exam.academic_year or self.get_current_academic_year(school.id)
 
-    def overlaps(a, b):
-        return a.start_time < b.end_time and b.start_time < a.end_time
+    def get(self, request):
+        school, exam, _ = self._exam(request, request.query_params.get("exam"))
+        setups = ExamSetup.objects.filter(school=school, exam_term=exam).order_by()
+        usual = ExamRoutine.objects.filter(school=school).order_by().values("start_time", "end_time").annotate(n=Count("id")).order_by("-n", "start_time").first()
+        return Response({
+            "exam": exam.pk,
+            "classes": [{"id": pk, "name": name} for pk, name, _ in setups.values_list("school_class_id", "school_class__name", "school_class__numeric_order").distinct().order_by("school_class__numeric_order", "school_class__name")],
+            "subjects": [{"id": row["subject_id"], "name": row["subject__name"]} for row in setups.values("subject_id", "subject__name").annotate(n=Count("section", distinct=True)).order_by("-n", "subject__name")],
+            "start": f"{usual['start_time']:%H:%M}" if usual else "09:00", "end": f"{usual['end_time']:%H:%M}" if usual else "12:00",
+            "planned": ExamRoutine.objects.filter(school=school, exam_term=exam).count(),
+        })
 
-    conflicts = []
-    seen_pairs = set()
-    for day_rows in by_date.values():
-        for i, a in enumerate(day_rows):
-            for b in day_rows[i + 1 :]:
-                if not overlaps(a, b):
-                    continue
-                pair_key = tuple(sorted((a.id, b.id)))
-                if pair_key in seen_pairs:
-                    continue
+    @transaction.atomic
+    def post(self, request):
+        if not request.user.has_permission_code("examination.exam_schedule.edit"):
+            raise PermissionDenied("You do not have permission to change the exam timetable.")
+        school, exam, year = self._exam(request, request.data.get("exam"))
+        wishes, teachers = drafting.read_wishes(school, exam, request.data), list(self.get_teachers(request))
+        if request.data.get("save") is True:
+            return Response(drafting.save(school, exam, year, teachers, wishes, request.data.get("token"), by=request.user))
+        return Response(drafting.draft(school, exam, year, teachers, wishes))
 
-                room_a = (a.room or "").strip().upper()
-                room_b = (b.room or "").strip().upper()
-                if room_a and room_a == room_b and room_a not in SHARED_EXAM_ROOMS:
-                    seen_pairs.add(pair_key)
-                    conflicts.append(
-                        {
-                            "conflict_type": "room_conflict",
-                            "title": f"Room {a.room} double-booked",
-                            "detail": f"{a.exam_term.title} · {a.exam_date.isoformat()}, {a.start_time.strftime('%H:%M')}",
-                            "exam_date": a.exam_date.isoformat(),
-                        }
-                    )
-                    continue
 
-                if a.school_class_id == b.school_class_id and (a.section_id or None) == (b.section_id or None):
-                    seen_pairs.add(pair_key)
-                    class_name = a.school_class.name
-                    section_name = a.section.name if a.section else "All"
-                    conflicts.append(
-                        {
-                            "conflict_type": "class_conflict",
-                            "title": f"{class_name}-{section_name} double-booked",
-                            "detail": f"{a.subject.name} and {b.subject.name} overlap on {a.exam_date.isoformat()}",
-                            "exam_date": a.exam_date.isoformat(),
-                        }
-                    )
-                    continue
+class ExamScheduleSeatingAPIView(ExamTenantMixin, APIView):
+    """GET ?exam=<id>&date=YYYY-MM-DD: every room of that day with its seats."""
 
-                if a.teacher_id and a.teacher_id == b.teacher_id:
-                    seen_pairs.add(pair_key)
-                    teacher_name = (
-                        f"{(a.teacher.first_name or '').strip()} {(a.teacher.last_name or '').strip()}".strip()
-                        or a.teacher.username
-                    )
-                    conflicts.append(
-                        {
-                            "conflict_type": "teacher_conflict",
-                            "title": f"Invigilator clash — {teacher_name}",
-                            "detail": f"{a.exam_term.title} · {a.exam_date.isoformat()}, {a.start_time.strftime('%H:%M')}",
-                            "exam_date": a.exam_date.isoformat(),
-                        }
-                    )
+    def get(self, request):
+        exam = request.query_params.get("exam") or ""
+        try:
+            date = dt_date.fromisoformat(request.query_params.get("date") or "")
+        except ValueError:
+            raise ValidationError({"detail": "Choose an exam day."}) from None
+        return Response(seating.day(self.get_school(request).id, int(exam) if exam.isdigit() else 0, date))
 
-    return conflicts
+
+class ExamScheduleClashesAPIView(ExamTenantMixin, APIView):
+    """
+    GET  ?exam=<id>              clashes from today on, each with a suggestion that was checked
+    POST {id, agreed} | {all: true, exam?}   carry out one suggestion, or all of them
+    """
+
+    def get(self, request):
+        asked = request.query_params.get("exam") or ""
+        school, exam = self.get_school(request), int(asked) if asked.isdigit() else None
+        days = ExamRoutine.objects.filter(school=school, exam_term_id=exam).order_by("exam_date").values("exam_date").annotate(exams=Count("id")) if exam else ()
+        return Response({
+            "exam": exam,
+            "clashes": clashes.find(school.id, exam_term_id=exam, teachers=self.get_teachers(request)),
+            "days": [{"date": day["exam_date"].isoformat(), "exams": day["exams"]} for day in days],
+        })
+
+    def post(self, request):
+        if not request.user.has_permission_code("examination.exam_schedule.edit"):
+            raise PermissionDenied("You do not have permission to change the exam timetable.")
+        one, everything, exam = request.data.get("id"), request.data.get("all") is True, str(request.data.get("exam") or "")
+        if not one and not everything:
+            raise ValidationError({"detail": "Choose a suggestion."})
+        done = clashes.settle(
+            self.get_school(request), by=request.user, teachers=self.get_teachers(request), clash_id=None if everything else str(one),
+            agreed=str(request.data.get("agreed") or ""), exam_term_id=int(exam) if exam.isdigit() else None)
+        return Response({"done": done})
 
 
 class ExamCommandCenterSummaryAPIView(ExamTenantMixin, APIView):
-    """Read-only KPI rollup backing the Command Center dashboard: live conflict count, marks-entered
-    percentage for the most active exam term, and how many class/section scopes are ready to publish."""
+    """GET ?exam=<id>: the steps of one exam. Without an exam: the one running today, else the next, else the last."""
 
     def get(self, request):
         school = self.get_school(request)
-        school_id = school.id
-
-        conflicts = _detect_routine_conflicts(school_id)
-
-        # The exam running today, else the next one, else the last one held.
-        today = timezone.localdate()
-        spans = list(
-            ExamRoutine.objects.filter(school_id=school_id, exam_term__active_status=True, exam_date__isnull=False)
-            .order_by().values("exam_term_id").annotate(first=Min("exam_date"), last=Max("exam_date"))
-        )
-        running = [s for s in spans if s["first"] <= today <= s["last"]]
-        coming = sorted((s for s in spans if s["first"] > today), key=lambda s: s["first"])
-        held = sorted((s for s in spans if s["last"] < today), key=lambda s: s["last"], reverse=True)
-        chosen = next(iter(running + coming + held), None)
-        current_term = (
-            ExamType.objects.filter(school_id=school_id, id=chosen["exam_term_id"]).first() if chosen else None
-        ) or ExamType.objects.filter(school_id=school_id).order_by("-created_at").first()
-
-        needs_attention = [
-            {"severity": "danger", "title": c["title"], "detail": c["detail"]} for c in conflicts[:4]
-        ]
-
-        marks_percent = 0
-        pending_moderation_count = 0
-        ready_to_publish_count = 0
-        term_payload = None
-        exams_scheduled_count = 0
-        invigilators_assigned_count = 0
-        teachers_submitted_marks_count = 0
-        total_marks_teachers_count = 0
-
-        if current_term:
-            exams_scheduled_count = ExamRoutine.objects.filter(school_id=school_id, exam_term=current_term).count()
-            invigilators_assigned_count = ExamRoutine.objects.filter(
-                school_id=school_id, exam_term=current_term, teacher__isnull=False
-            ).values("teacher_id").distinct().count()
-
-            # Find how many unique teachers have submitted marks
-            teachers_submitted_marks_count = ExamMarkRegister.objects.filter(
-                school_id=school_id, exam_term=current_term, is_locked=True, submitted_by__isnull=False
-            ).values("submitted_by_id").distinct().count()
-
-            # Find total unique teachers assigned to teach the subjects configured in this exam setup
-            from apps.academics.models import ClassSubjectAssignment
-            exam_class_ids = ExamSetup.objects.filter(school=school_id, exam_term=current_term).values_list("school_class_id", flat=True)
-            total_marks_teachers_count = ClassSubjectAssignment.objects.filter(
-                school_id=school_id, school_class_id__in=exam_class_ids, active_status=True
-            ).values("teacher_id").distinct().count()
-
-            scopes = (
-                ExamRoutine.objects.filter(school_id=school_id, exam_term=current_term)
-                .order_by()  # the default order would repeat each class once per paper
-                .values("school_class_id", "section_id")
-                .distinct()
-            )
-
-            expected_total = 0
-            entered_total = ExamMarkRegister.objects.filter(school_id=school_id, exam_term=current_term).count()
-
-            ready_count = 0
-            for scope in scopes:
-                class_id = scope["school_class_id"]
-                section_id = scope["section_id"]
-
-                subject_ids = list(
-                    ExamRoutine.objects.filter(
-                        school_id=school_id,
-                        exam_term=current_term,
-                        school_class_id=class_id,
-                        section_id=section_id,
-                    ).order_by().values_list("subject_id", flat=True).distinct()
-                )
-                student_qs = Student.objects.filter(school_id=school_id, current_class_id=class_id, is_active=True)
-                if section_id:
-                    student_qs = student_qs.filter(current_section_id=section_id)
-                student_count = student_qs.count()
-                scope_expected = student_count * len(subject_ids)
-                expected_total += scope_expected
-
-                scope_entered = ExamMarkRegister.objects.filter(
-                    school_id=school_id,
-                    exam_term=current_term,
-                    school_class_id=class_id,
-                    section_id=section_id,
-                ).count()
-
-                already_published = ExamResultPublish.objects.filter(
-                    school_id=school_id,
-                    exam_term=current_term,
-                    school_class_id=class_id,
-                    section_id=section_id,
-                    is_published=True,
-                ).exists()
-
-                pending_flags = ExamResultModerationFlag.objects.filter(
-                    school_id=school_id,
-                    exam_term=current_term,
-                    school_class_id=class_id,
-                    section_id=section_id,
-                    status=ExamResultModerationFlag.STATUS_PENDING,
-                ).count()
-                pending_moderation_count += pending_flags
-
-                if scope_expected > 0 and scope_entered >= scope_expected and pending_flags == 0 and not already_published:
-                    ready_count += 1
-
-            ready_to_publish_count = ready_count
-            marks_percent = round((entered_total / expected_total) * 100) if expected_total else 0
-
-            term_payload = {"id": current_term.id, "title": current_term.title}
-
-            if pending_moderation_count:
-                needs_attention.append(
-                    {
-                        "severity": "info",
-                        "title": f"{pending_moderation_count} result(s) pending moderation",
-                        "detail": current_term.title,
-                    }
-                )
-            elif expected_total and marks_percent < 100:
-                missing = expected_total - entered_total
-                needs_attention.append(
-                    {
-                        "severity": "warn",
-                        "title": f"{missing} mark(s) still to be entered",
-                        "detail": current_term.title,
-                    }
-                )
-
-        needs_action_modules = set()
-        if conflicts:
-            needs_action_modules.add("Schedule & Logistics")
-        if pending_moderation_count:
-            needs_action_modules.add("Results & Reports")
-
-        return Response(
-            {
-                "current_exam_term": term_payload,
-                "needs_action_count": len(needs_action_modules),
-                "conflict_count": len(conflicts),
-                "marks_entered_percent": marks_percent,
-                "ready_to_publish_count": ready_to_publish_count,
-                "pending_moderation_count": pending_moderation_count,
-                "needs_attention": needs_attention[:6],
-                "exams_scheduled_count": exams_scheduled_count,
-                "invigilators_assigned_count": invigilators_assigned_count,
-                "teachers_submitted_marks_count": teachers_submitted_marks_count,
-                "total_marks_teachers_count": total_marks_teachers_count,
-            }
-        )
+        exams, chosen = journey.exams_of(school.id)
+        asked = request.query_params.get("exam")
+        if asked and asked.isdigit():
+            chosen = ExamType.objects.filter(school=school, pk=asked).first() or chosen
+        steps, attention, board, days = journey.journey(school.id, chosen) if chosen else ([], [], [], [])
+        return Response({
+            "exam": {"id": chosen.pk, "title": chosen.title} if chosen else None, "exams": exams,
+            "steps": steps, "next": journey.next_step(steps), "needs_attention": attention[:6], "board": board, "days": days,
+        })
 
 
 class ExamRoomListAPIView(ExamTenantMixin, APIView):
@@ -1264,221 +1156,56 @@ class ExamAttendanceIndexAPIView(ExamTenantMixin, APIView):
 
 
 class ExamAttendanceCreateSearchAPIView(ExamTenantMixin, APIView):
-    """Parity for exam attendance create search flow."""
+    """The roll call of one exam. A child nobody has called yet has an empty mark, never "present"."""
 
     def post(self, request):
         serializer = ExamAttendanceSearchRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        school = self.get_school(request)
+        exam_term_id, subject_id, class_id = data["exam"], data["subject"], data["class"]
+        section_id, exam_date = data.get("section") or None, data.get("exam_date")
 
-        exam_term_id = data["exam"]
-        subject_id = data["subject"]
-        class_id = data["class"]
-        section_id = data.get("section")
-        exam_date = data.get("exam_date")
-        if section_id in (0, "0"):
-            section_id = None
-
-        schedule_qs = ExamRoutine.objects.filter(
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            subject_id=subject_id,
-            **self.school_filter(request),
-        )
-        if section_id:
-            schedule_qs = schedule_qs.filter(section_id=section_id)
-
-        if not schedule_qs.exists():
+        slots = roll_call.slots_of(school.id, exam_term_id, class_id, subject_id, section_id)
+        if not slots.exists():
             return Response({"message": "You have to create exam schedule first"}, status=status.HTTP_400_BAD_REQUEST)
-
         if exam_date:
-            if not schedule_qs.filter(exam_date=exam_date).exists():
+            if not slots.filter(exam_date=exam_date).exists():
                 return Response({"message": "No exam scheduled for selected date."}, status=status.HTTP_400_BAD_REQUEST)
             if exam_date > timezone.localdate():
                 return Response({"message": "Cannot record attendance for a future exam date."}, status=status.HTTP_400_BAD_REQUEST)
 
-        students_qs = Student.objects.filter(
-            current_class_id=class_id,
-            is_active=True,
-            **self.school_filter(request),
-        ).values("id", "admission_no", "first_name", "last_name", "roll_no", "current_section_id")
-        if section_id:
-            students_qs = students_qs.filter(current_section_id=section_id)
-        students_qs = students_qs.order_by("id")
-
-        if not students_qs.exists():
+        rows = roll_call.sheet(school.id, exam_term_id, class_id, subject_id, section_id)
+        if not rows:
             return Response({"message": "No students found in selected class/section."}, status=status.HTTP_400_BAD_REQUEST)
-
-        attendance_qs = ExamAttendance.objects.filter(
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            subject_id=subject_id,
-            **self.school_filter(request),
-        )
-        if section_id:
-            attendance_qs = attendance_qs.filter(section_id=section_id)
-        attendance = attendance_qs.first()
-        child_map = {}
-        if attendance:
-            child_map = {
-                row["student_id"]: row["attendance_type"]
-                for row in attendance.children.values("student_id", "attendance_type")
-            }
-
-        student_rows = []
-        for student in students_qs:
-            child_attendance_type = child_map.get(student["id"])
-            student_rows.append(
-                {
-                    "student_record_id": student["id"],
-                    "student": student["id"],
-                    "class": class_id,
-                    "section": section_id or student["current_section_id"],
-                    "admission_no": student["admission_no"],
-                    "first_name": student["first_name"],
-                    "last_name": student["last_name"],
-                    "roll_no": student["roll_no"],
-                    "attendance_type": child_attendance_type or "P",
-                }
-            )
-
-        class_obj = Class.objects.filter(id=class_id, **self.school_filter(request)).first()
-        section_obj = Section.objects.filter(id=section_id).first() if section_id else None
-        subject_obj = Subject.objects.filter(id=subject_id, **self.school_filter(request)).first()
-
-        exam_attendance_childs = []
-        if attendance:
-            exam_attendance_childs = list(
-                attendance.children.values(
-                    "id",
-                    "student_id",
-                    "student_record_id",
-                    "school_class_id",
-                    "section_id",
-                    "attendance_type",
-                    "student__admission_no",
-                    "student__first_name",
-                    "student__last_name",
-                    "student__roll_no",
-                )
-            )
-            exam_attendance_childs = [
-                {
-                    "id": row["id"],
-                    "student": row["student_id"],
-                    "student_record_id": row["student_record_id"],
-                    "admission_no": row["student__admission_no"],
-                    "first_name": row["student__first_name"],
-                    "last_name": row["student__last_name"],
-                    "roll_no": row["student__roll_no"],
-                    "school_class": row["school_class_id"],
-                    "section": row["section_id"],
-                    "attendance_type": row["attendance_type"],
-                }
-                for row in exam_attendance_childs
-            ]
-
-        return Response(
-            {
-                "students": student_rows,
-                "exam_attendance_childs": exam_attendance_childs,
-                "search_info": {
-                    "class_name": class_obj.name if class_obj else "",
-                    "section_name": section_obj.name if section_obj else "All Sections",
-                    "subject_name": subject_obj.name if subject_obj else "",
-                },
-                "exam_id": exam_term_id,
-                "subject_id": subject_id,
-                "class_id": class_id,
-                "section_id": section_id,
-                "exam_date": str(exam_date) if exam_date else "",
-            }
-        )
+        about = {
+            "class_name": Class.objects.filter(id=class_id, school=school).values_list("name", flat=True).first() or "",
+            "section_name": (Section.objects.filter(id=section_id, school_class__school=school).values_list("name", flat=True).first() or "") if section_id else "All Sections",
+            "subject_name": Subject.objects.filter(id=subject_id, school=school).values_list("name", flat=True).first() or "",
+        }
+        return Response({
+            "students": [{
+                "student_record_id": one.pk, "student": one.pk, "class": class_id, "section": one.current_section_id,
+                "admission_no": one.admission_no, "first_name": one.first_name, "last_name": one.last_name, "roll_no": one.roll_no,
+                "attendance_type": kind,
+            } for one, kind in rows],
+            "search_info": about, "exam_id": exam_term_id, "subject_id": subject_id, "class_id": class_id, "section_id": section_id,
+            "exam_date": str(exam_date) if exam_date else "",
+        })
 
 
 class ExamAttendanceStoreAPIView(ExamTenantMixin, APIView):
-    """Parity for exam attendance store flow."""
+    """Saves the roll call; see roll_call.save for what is refused."""
 
-    @transaction.atomic
     def post(self, request):
         serializer = ExamAttendanceStoreRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        exam_term_id = data["exam_id"]
-        subject_id = data["subject_id"]
-        class_id = data["class_id"]
-        section_id = data.get("section_id")
-        if section_id in (0, "0"):
-            section_id = None
-
-        school = self.get_school(request)
-        current_year = self.get_current_academic_year(school.id)
-
-        attendance = ExamAttendance.objects.filter(
-            school=school,
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            subject_id=subject_id,
-        ).first()
-        if not attendance:
-            attendance = ExamAttendance.objects.create(
-                school=school,
-                academic_year=current_year,
-                exam_term_id=exam_term_id,
-                school_class_id=class_id,
-                section_id=section_id,
-                subject_id=subject_id,
-            )
-
-        attendance.children.all().delete()
-
-        requested_student_ids = []
-        for _, attendance_data in data["attendance"].items():
-            if not isinstance(attendance_data, dict):
-                continue
-            student_id = attendance_data.get("student")
-            if student_id:
-                requested_student_ids.append(student_id)
-
-        student_rows = Student.objects.filter(
-            id__in=requested_student_ids,
-            **self.school_filter(request),
-        ).values("id", "current_section_id")
-        valid_students = {row["id"]: row["current_section_id"] for row in student_rows}
-
-        children = []
-        for record_id, attendance_data in data["attendance"].items():
-            if not isinstance(attendance_data, dict):
-                continue
-            student_id = attendance_data.get("student")
-            if not student_id:
-                continue
-
-            student_section_id = valid_students.get(student_id)
-            if student_section_id is None and student_id not in valid_students:
-                continue
-
-            row_class_id = attendance_data.get("class") or class_id
-            row_section_id = attendance_data.get("section") or section_id or student_section_id
-            attendance_type = attendance_data.get("attendance_type") or "P"
-            if attendance_type not in {"P", "A"}:
-                attendance_type = "P"
-
-            children.append(
-                ExamAttendanceChild(
-                    attendance=attendance,
-                    student_id=student_id,
-                    student_record_id=int(record_id) if str(record_id).isdigit() else student_id,
-                    school_class_id=row_class_id,
-                    section_id=row_section_id,
-                    attendance_type=attendance_type,
-                )
-            )
-
-        ExamAttendanceChild.objects.bulk_create(children)
-        return Response({"message": "Operation successful"}, status=status.HTTP_200_OK)
+        data, school = serializer.validated_data, self.get_school(request)
+        called = {int(row["student"]): row.get("attendance_type") for row in data["attendance"].values() if str(row.get("student") or "").isdigit()}
+        saved = roll_call.save(
+            school=school, academic_year=self.get_current_academic_year(school.id), exam_term_id=data["exam_id"], class_id=data["class_id"],
+            subject_id=data["subject_id"], section_id=data.get("section_id") or None, called=called)
+        return Response({"message": "Operation successful", "saved": saved})
 
 
 class ExamAttendanceReportSearchAPIView(ExamTenantMixin, APIView):
@@ -1639,6 +1366,17 @@ class ExamMarksRegisterStoreAPIView(ExamTenantMixin, APIView):
         return Response({"message": "Operation successful", **done})
 
 
+class ExamMarksRemarksAPIView(ExamTenantMixin, APIView):
+    """Ready remarks for the marks sheet on the screen. Nothing is saved."""
+
+    def post(self, request):
+        serializer = ExamRemarksRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return Response({"remarks": remarks.suggest(
+            self.get_school(request).id, data["exam"], data["class"], data["subject"], data.get("section") or None, data["students"])})
+
+
 class ExamMarksRegisterUnlockAPIView(ExamTenantMixin, APIView):
     """Give a handed-in marks sheet back to its teacher for correction."""
 
@@ -1703,82 +1441,55 @@ class ExamMarksRegisterReportSearchAPIView(ExamTenantMixin, APIView):
 
 
 class ExamMarksProgressSummaryAPIView(ExamTenantMixin, APIView):
-    """Per subject+class+section entered-vs-roster counts, backing the Conduct & Marks monitor table."""
+    """How many marks are in, per subject and class, with the teacher who has to enter them."""
 
     def get(self, request):
-        exam_term_id = request.query_params.get("exam")
-        class_id = request.query_params.get("class_id")
-        section_id = request.query_params.get("section")
-        if not exam_term_id:
+        ids = {name: request.query_params.get(name) or None for name in ("exam", "class_id", "section")}
+        if not ids["exam"] or not all(value is None or value.isdigit() for value in ids.values()):
             return Response({"detail": "exam is required."}, status=status.HTTP_400_BAD_REQUEST)
+        book = overview.ExamBook(self.get_school(request).id, int(ids["exam"]), class_id=ids["class_id"], section_id=ids["section"])
+        return Response(overview.progress(book))
 
-        scope_qs = ExamRoutine.objects.filter(exam_term_id=exam_term_id, **self.school_filter(request)).select_related(
-            "school_class", "section", "subject", "teacher"
-        )
-        if class_id:
-            scope_qs = scope_qs.filter(school_class_id=class_id)
-        if section_id:
-            scope_qs = scope_qs.filter(section_id=section_id)
 
-        rows = []
-        for routine in scope_qs.order_by("subject__name", "school_class__name"):
-            student_qs = Student.objects.filter(
-                current_class_id=routine.school_class_id,
-                is_active=True,
-                **self.school_filter(request),
-            )
-            if routine.section_id:
-                student_qs = student_qs.filter(current_section_id=routine.section_id)
-            total = student_qs.count()
+class ExamMarksOverviewAPIView(ExamTenantMixin, APIView):
+    """
+    GET  ?exam=<id>                          every class: roll call, marks, checks and how far its result is
+    GET  ?exam=<id>&class_id=<id>&section=<id>   the same for one class, with every student's marks
+    POST {exam, class_id?, section?, subject?}   remind the teachers whose marks are missing
+    """
 
-            entered = ExamMarkRegister.objects.filter(
-                exam_term_id=exam_term_id,
-                school_class_id=routine.school_class_id,
-                section_id=routine.section_id,
-                subject_id=routine.subject_id,
-                **self.school_filter(request),
-            ).count()
+    def _resolve_permission_code(self):
+        if self.request.method == "POST":
+            return ("examination.marks_register.view", "examination.result_publish.view")
+        return ("examination.marks_register.view", "examination.result_publish.view", "examination.exam_attendance.view")
 
-            if total == 0:
-                row_status = "not_started"
-            elif entered >= total:
-                row_status = "complete"
-            elif entered == 0:
-                row_status = "not_started"
+    def _book(self, request, asked):
+        school, ids = self.get_school(request), {}
+        for name in ("exam", "class_id", "section", "subject"):
+            value = asked.get(name)
+            if value in (None, ""):
+                ids[name] = None
+            elif str(value).isdigit():
+                ids[name] = int(value)
             else:
-                row_status = "in_progress"
+                raise ValidationError({"detail": "Choose an exam and a class from the lists."})
+        term = ExamType.objects.filter(school=school, pk=ids["exam"]).first()
+        if term is None:
+            raise ValidationError({"detail": "Choose an exam of your school."})
+        return school, overview.ExamBook(school.id, term.pk, class_id=ids["class_id"], section_id=ids["section"]), ids
 
-            teacher_name = ""
-            if routine.teacher_id:
-                first = (routine.teacher.first_name or "").strip()
-                last = (routine.teacher.last_name or "").strip()
-                teacher_name = f"{first} {last}".strip() or routine.teacher.username
+    def get(self, request):
+        _, book, ids = self._book(request, request.query_params)
+        if ids["class_id"] and ids["section"]:
+            where = (ids["class_id"], ids["section"])
+            if where not in book.students:
+                raise ValidationError({"detail": "This class has no students or no exam to show."})
+            return Response({"section": book.summary(where), **book.sheet(where)})
+        return Response({"sections": [book.summary(where) for where in book.places]})
 
-            rows.append(
-                {
-                    "subject_id": routine.subject_id,
-                    "subject_name": routine.subject.name,
-                    "class_id": routine.school_class_id,
-                    "class_name": routine.school_class.name,
-                    "section_id": routine.section_id,
-                    "section_name": routine.section.name if routine.section else "All",
-                    "teacher_name": teacher_name,
-                    "entered": entered,
-                    "total": total,
-                    "status": row_status,
-                }
-            )
-
-        total_entered = sum(r["entered"] for r in rows)
-        total_expected = sum(r["total"] for r in rows)
-        return Response(
-            {
-                "rows": rows,
-                "total_entered": total_entered,
-                "total_expected": total_expected,
-                "percent": round((total_entered / total_expected) * 100) if total_expected else 0,
-            }
-        )
+    def post(self, request):
+        school, book, ids = self._book(request, request.data)
+        return Response(overview.remind(school, book, by=request.user, subject_id=ids["subject"]))
 
 
 class ExamResultPublishIndexAPIView(ExamTenantMixin, APIView):
@@ -1833,13 +1544,7 @@ class ExamResultPublishSearchAPIView(ExamTenantMixin, APIView):
         class_obj = Class.objects.filter(id=class_id, **self.school_filter(request)).first()
         section_obj = Section.objects.filter(id=section_id).first() if section_id else None
 
-        pending_moderation_count = ExamResultModerationFlag.objects.filter(
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            status=ExamResultModerationFlag.STATUS_PENDING,
-            **self.school_filter(request),
-        ).count()
+        pending_moderation_count, given_back = moderation.before_publishing(self.get_school(request).id, exam_term_id, class_id, section_id)
 
         return Response(
             {
@@ -1853,6 +1558,7 @@ class ExamResultPublishSearchAPIView(ExamTenantMixin, APIView):
                 "published_at": str(published_row.published_at) if published_row and published_row.published_at else None,
                 "principal_signoff": bool(published_row.principal_signoff) if published_row else False,
                 "pending_moderation_count": pending_moderation_count,
+                "given_back": given_back,
             }
         )
 
@@ -1891,20 +1597,22 @@ class ExamResultPublishStoreAPIView(ExamTenantMixin, APIView):
                 {"message": f"Some marks are missing for {', '.join(unfinished[:5])}{more}. Fill them in before publishing."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        current_year = self.get_current_academic_year(school.id)
-
-        pending_flags = ExamResultModerationFlag.objects.filter(
-            school=school,
-            exam_term_id=exam_term_id,
-            school_class_id=class_id,
-            section_id=section_id,
-            status=ExamResultModerationFlag.STATUS_PENDING,
-        ).count()
-        if pending_flags:
+        book = overview.ExamBook(school.id, exam_term_id, class_id=class_id, section_id=section_id)
+        missing = overview.missing_marks(book)
+        if missing:
+            more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
             return Response(
-                {"message": f"{pending_flags} moderation flag(s) still need review before publishing."},
+                {"message": f"Marks are still missing: {'; '.join(missing[:5])}{more}. Enter them, or mark the students absent, before publishing."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        current_year = self.get_current_academic_year(school.id)
+
+        pending_flags, given_back = moderation.before_publishing(school.id, exam_term_id, class_id, section_id)
+        if pending_flags or given_back:
+            message = (
+                f"{pending_flags} flagged mark(s) still need a decision before publishing." if pending_flags
+                else f"Waiting for the corrected marks of {', '.join(given_back[:5])}.")
+            return Response({"message": message}, status=status.HTTP_400_BAD_REQUEST)
 
         publish_row, _ = ExamResultPublish.objects.get_or_create(
             school=school,
@@ -2018,6 +1726,11 @@ class ExamReportIndexAPIView(ExamTenantMixin, APIView):
         )
 
 
+def _card(student, exam_term_id):
+    rows = [row for row in marks.results_of(student, published_only=False) if row["exam_term_id"] == exam_term_id]
+    return report_card.card_of(student, rows)
+
+
 class ExamReportStudentSearchAPIView(ExamTenantMixin, APIView):
     """Parity for student marksheet report search."""
 
@@ -2049,6 +1762,8 @@ class ExamReportStudentSearchAPIView(ExamTenantMixin, APIView):
         section_obj = Section.objects.filter(id=section_id).first() if section_id else None
         exam_obj = ExamType.objects.filter(id=exam_term_id, **self.school_filter(request)).first()
         student_obj = registers.first().student
+        if request.user.resolve_portal_type() == "teacher" and not report_card.teacher_may_open(request.user, student_obj):
+            raise PermissionDenied("The school has not opened this child's report card to you.")
 
         publish_qs = ExamResultPublish.objects.filter(
             exam_term_id=exam_term_id,
@@ -2098,6 +1813,7 @@ class ExamReportStudentSearchAPIView(ExamTenantMixin, APIView):
                 "grand_total": str(grand_total.quantize(Decimal("0.01"))),
                 "average_gpa": str(avg_gpa.quantize(Decimal("0.01"))),
                 "result_published": bool(publish_row.is_published) if publish_row else False,
+                "card": _card(student_obj, exam_term_id),
             }
         )
 
@@ -2218,6 +1934,8 @@ class ExamReportStudentPrintAPIView(ExamTenantMixin, APIView):
         section_obj = Section.objects.filter(id=section_id).first() if section_id else None
         exam_obj = ExamType.objects.filter(id=exam_term_id, **self.school_filter(request)).first()
         student_obj = registers.first().student
+        if request.user.resolve_portal_type() == "teacher" and not report_card.teacher_may_open(request.user, student_obj):
+            raise PermissionDenied("The school has not opened this child's report card to you.")
 
         publish_qs = ExamResultPublish.objects.filter(
             exam_term_id=exam_term_id,
@@ -2267,6 +1985,7 @@ class ExamReportStudentPrintAPIView(ExamTenantMixin, APIView):
                 "grand_total": str(grand_total.quantize(Decimal("0.01"))),
                 "average_gpa": str(avg_gpa.quantize(Decimal("0.01"))),
                 "result_published": bool(publish_row.is_published) if publish_row else False,
+                "card": _card(student_obj, exam_term_id),
                 "print": True,
             }
         )
@@ -2451,20 +2170,16 @@ class ExamResultModerationFlagViewSet(SchoolScopedModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):
-        flag = self.get_object()
-        flag.status = ExamResultModerationFlag.STATUS_APPROVED
-        flag.resolved_by = request.user
-        flag.resolved_at = timezone.now()
-        flag.save(update_fields=["status", "resolved_by", "resolved_at", "updated_at"])
-        return Response(ExamResultModerationFlagSerializer(flag).data)
+        return self._decide(request, approved=True)
 
     @action(detail=True, methods=["post"], url_path="reject")
     def reject(self, request, pk=None):
-        flag = self.get_object()
-        flag.status = ExamResultModerationFlag.STATUS_REJECTED
-        flag.resolved_by = request.user
-        flag.resolved_at = timezone.now()
-        flag.save(update_fields=["status", "resolved_by", "resolved_at", "updated_at"])
+        return self._decide(request, approved=False)
+
+    def _decide(self, request, approved):
+        with transaction.atomic():
+            flag = self.get_object()
+            moderation.decide(flag, approved=approved, by=request.user)
         return Response(ExamResultModerationFlagSerializer(flag).data)
 
 
@@ -2883,7 +2598,7 @@ class ExamPlanAdmitCardSearchAPIView(ExamTenantMixin, APIView):
             **self.school_filter(request),
         ).exists()
         if not has_schedule:
-            return Response({"message": "Exam schedule is not ready."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"message": "This class has no timetable for this exam yet."}, status=status.HTTP_400_BAD_REQUEST)
 
         students = Student.objects.filter(
             current_class_id=data["class"],
@@ -2914,9 +2629,12 @@ class ExamPlanAdmitCardSearchAPIView(ExamTenantMixin, APIView):
                         "roll_no": s.roll_no,
                         "first_name": s.first_name,
                         "last_name": s.last_name,
+                        "photo": s.photo or None,
+                        "guardian_name": s.guardian.full_name if s.guardian_id else "",
                     }
-                    for s in students
+                    for s in marks.in_roll_order(students.select_related("guardian"))
                 ],
+                "papers": admit_cards.papers_of(self.get_school(request).id, data["exam"], data["class"], data["section"]),
                 "old_admit_ids": old_ids,
             }
         )
@@ -3008,6 +2726,7 @@ class ExamPlanAdmitCardGenerateAPIView(ExamTenantMixin, APIView):
             )
             if created:
                 created_rows.append(row)
+        admit_cards.tell_parents(school, exam_type_id, [row.student_id for row in created_rows], by=request.user)
 
         cards = AdmitCard.objects.filter(
             school=school,
@@ -3024,6 +2743,19 @@ class ExamPlanAdmitCardGenerateAPIView(ExamTenantMixin, APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class ExamPlanAdmitCardMakeAllAPIView(ExamTenantMixin, APIView):
+    """POST {exam}: admit cards for every class of the exam at once."""
+
+    @transaction.atomic
+    def post(self, request):
+        asked = request.data.get("exam")
+        school = self.get_school(request)
+        exam = ExamType.objects.filter(pk=asked, school=school).first() if str(asked or "").isdigit() else None
+        if exam is None:
+            raise ValidationError({"detail": "Choose an exam of your school."})
+        return Response(admit_cards.make_all(school, exam, self.get_current_academic_year(school.id), request.user))
 
 
 class ExamPlanSeatPlanIndexAPIView(ExamTenantMixin, APIView):
@@ -3053,7 +2785,7 @@ class ExamPlanSeatPlanSearchAPIView(ExamTenantMixin, APIView):
             **self.school_filter(request),
         ).exists()
         if not has_schedule:
-            return Response({"message": "Exam schedule is not ready."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"message": "This class has no timetable for this exam yet."}, status=status.HTTP_400_BAD_REQUEST)
 
         students = Student.objects.filter(
             current_class_id=data["class"],
@@ -3294,7 +3026,6 @@ class ExamMarksSubmissionStatusAPIView(ExamTenantMixin, APIView):
         ).select_related("school_class", "section", "subject")
 
         # Aggregate registered marks per (class, section, subject)
-        from django.db.models import Count
         register_counts = {}
         locked_counts = {}
         for reg in ExamMarkRegister.objects.filter(
@@ -3390,7 +3121,6 @@ class ExamAdmitCardFeeCheckAPIView(ExamTenantMixin, APIView):
 
     def post(self, request):
         from .models import ExamFeeGate
-        from django.db.models import Sum
 
         school = self.get_school(request)
         gate = ExamFeeGate.objects.filter(school=school).first()
@@ -3446,8 +3176,7 @@ class ExamAdmitCardFeeOverrideAPIView(ExamTenantMixin, APIView):
     """
 
     def post(self, request):
-        from .models import ExamFeeGate, ExamAdmitCardFeeOverride
-        from django.db.models import Sum
+        from .models import ExamAdmitCardFeeOverride
 
         school = self.get_school(request)
 

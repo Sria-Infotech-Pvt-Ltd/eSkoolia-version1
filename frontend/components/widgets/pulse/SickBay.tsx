@@ -1,273 +1,198 @@
 'use client';
-import { useEffect, useState, useCallback } from 'react';
-import { Thermometer, CheckCircle2, Phone, Plus, Trash2, Pencil, X, Check, ChevronRight } from 'lucide-react';
-import { getAccessToken } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/api';
 
-interface SickEntry {
-  id: string;
-  studentName: string;
-  class: string;
-  section: string;
+/** Students in the sick bay now. Everything is saved on the server, so the whole office sees the same list. */
+import { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, ChevronRight, Phone, Plus, Thermometer, Trash2, X } from 'lucide-react';
+import { usePermissions } from '@/hooks/usePermissions';
+import { apiRequestWithRefresh } from '@/lib/api-auth';
+
+const URL = '/api/v1/students/sick-bay/';
+
+type Status = 'in_care' | 'contacted' | 'en_route' | 'sent_home' | 'recovered';
+
+interface Visit {
+  id: number;
+  student_name: string;
+  class_name: string;
+  parent_phone: string;
   complaint: string;
-  loggedAt: string;
-  status: 'in_care' | 'contacted' | 'en_route' | 'sent_home' | 'recovered';
-  parentContact: string;
+  care_given: string;
+  status: Status;
+  status_label: string;
+  arrived_at: string;
 }
 
-type Status = SickEntry['status'];
+interface Found { id: number; name: string; class_name: string; admission_no: string }
 
-const STATUS_ORDER: Status[] = ['in_care', 'contacted', 'en_route', 'sent_home', 'recovered'];
-
-const STATUS_CONFIG: Record<Status, { label: string; bg: string; text: string; dot: string; next: string }> = {
-  in_care:   { label: 'In care',          bg: '#FEF3C7', text: '#92400E', dot: '#F59E0B', next: 'Contact parent' },
-  contacted: { label: 'Contacted',        bg: '#FFEDD5', text: '#9A3412', dot: '#F97316', next: 'En route'       },
-  en_route:  { label: 'En route',         bg: '#DBEAFE', text: '#1E40AF', dot: '#3B82F6', next: 'Sent home'      },
-  sent_home: { label: 'Sent home',        bg: '#D1FAE5', text: '#065F46', dot: '#22C55E', next: 'Recovered'      },
-  recovered: { label: 'Recovered',        bg: '#E5E7EB', text: '#374151', dot: '#9CA3AF', next: ''               },
+/** What staff can do next from each step. The first one is the usual one. */
+const NEXT: Record<Status, { to: Status; label: string }[]> = {
+  in_care: [{ to: 'contacted', label: 'Tell parent' }, { to: 'recovered', label: 'Back in class' }],
+  contacted: [{ to: 'en_route', label: 'Parent on the way' }, { to: 'sent_home', label: 'Sent home' }, { to: 'recovered', label: 'Back in class' }],
+  en_route: [{ to: 'sent_home', label: 'Sent home' }, { to: 'recovered', label: 'Back in class' }],
+  sent_home: [],
+  recovered: [],
 };
 
-const LS_KEY = 'eskoolia_sickbay';
-function loadLS(): SickEntry[] {
-  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(d) ? d : []; } catch { return []; }
-}
-function saveLS(d: SickEntry[]) { try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch {} }
+const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+const input: React.CSSProperties = { width: '100%', fontSize: 12, padding: '7px 9px', border: '1px solid var(--bd)', borderRadius: 7, color: 'var(--ink-1)', background: 'var(--bg-1)' };
+const small: React.CSSProperties = { fontSize: 11, fontWeight: 600, padding: '4px 9px', borderRadius: 7, border: '1px solid var(--bd)', background: 'var(--bg-1)', color: 'var(--ink-2)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 };
 
-function formatTime(iso: string) {
-  try {
-    if (iso.includes(':') && !iso.includes('T')) return iso;
-    return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-  } catch { return iso; }
+function AddVisit({ onDone }: { onDone: () => void }) {
+  const [text, setText] = useState('');
+  const [found, setFound] = useState<Found[]>([]);
+  const [student, setStudent] = useState<Found | null>(null);
+  const [complaint, setComplaint] = useState('');
+  const [care, setCare] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (student || text.trim().length < 2) { setFound([]); return; }
+    let current = true;
+    const wait = setTimeout(() => {
+      apiRequestWithRefresh<{ results: Found[] }>(`${URL}students/?q=${encodeURIComponent(text.trim())}`, { silent401: true })
+        .then((r) => { if (current) setFound(r.results); })
+        .catch(() => { if (current) setFound([]); });
+    }, 250);
+    return () => { current = false; clearTimeout(wait); };
+  }, [text, student]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!student) { setError('Choose the student from the list.'); return; }
+    if (!complaint.trim()) { setError('Write what is wrong.'); return; }
+    setBusy(true);
+    try {
+      await apiRequestWithRefresh(URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student: student.id, complaint: complaint.trim(), care_given: care.trim() }),
+      });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save. Please try again.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} style={{ display: 'grid', gap: 6, background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 10, padding: 10, marginBottom: 10 }}>
+      {student ? (
+        <div style={{ ...input, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span><strong>{student.name}</strong> · {student.class_name}</span>
+          <button type="button" aria-label="Choose another student" onClick={() => { setStudent(null); setText(''); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--ink-3)', display: 'flex' }}><X size={12} /></button>
+        </div>
+      ) : (
+        <div>
+          <input aria-label="Student" value={text} onChange={(e) => { setText(e.target.value); setError(''); }} placeholder="Student name or admission no. *" autoFocus style={input} />
+          {found.map((s) => (
+            <button key={s.id} type="button" onClick={() => setStudent(s)}
+              style={{ display: 'block', width: '100%', textAlign: 'left', fontSize: 12, padding: '6px 9px', border: 'none', borderBottom: '1px solid var(--bd)', background: 'var(--bg-1)', color: 'var(--ink-1)', cursor: 'pointer' }}>
+              {s.name} <span style={{ color: 'var(--ink-3)' }}>· {s.class_name} · {s.admission_no}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <input aria-label="What is wrong" value={complaint} maxLength={200} onChange={(e) => { setComplaint(e.target.value); setError(''); }} placeholder="What is wrong? *" style={input} />
+      <input aria-label="Care given" value={care} maxLength={300} onChange={(e) => setCare(e.target.value)} placeholder="Care given (optional)" style={input} />
+      {error && <div role="alert" style={{ fontSize: 11.5, color: 'var(--danger)' }}>{error}</div>}
+      <button type="submit" disabled={busy} style={{ ...small, justifySelf: 'end', background: 'var(--pu)', color: 'var(--bg-1)', borderColor: 'var(--pu)' }}>{busy ? 'Saving…' : 'Add to sick bay'}</button>
+    </form>
+  );
 }
 
 export function SickBay() {
-  const [entries, setEntries] = useState<SickEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { can } = usePermissions();
+  const [visits, setVisits] = useState<Visit[]>([]);
+  const [finished, setFinished] = useState<Visit[]>([]);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [adding, setAdding] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [addForm, setAddForm] = useState({ studentName: '', class: '', section: '', complaint: '', parentContact: '' });
-  const [editForm, setEditForm] = useState<Partial<SickEntry>>({});
+  const [busy, setBusy] = useState<number | null>(null);
+  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
 
-  const fetchData = useCallback(() => {
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/sickbay/active/`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => {
-        const data = Array.isArray(d) && d.length ? d : loadLS();
-        setEntries(data); saveLS(data); setLoading(false);
-      })
-      .catch(() => { setEntries(loadLS()); setLoading(false); });
-  }, []);
+  const load = useCallback(() => apiRequestWithRefresh<{ results: Visit[]; finished_today: Visit[] }>(URL, { cache: 'no-store', silent401: true })
+    .then((r) => { setVisits(r.results); setFinished(r.finished_today); setState('ready'); })
+    .catch(() => setState('failed')), []);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
-
-  const saveAll = (next: SickEntry[]) => { setEntries(next); saveLS(next); };
-
-  const advanceStatus = (id: string) => {
-    const entry = entries.find(e => e.id === id);
-    if (!entry) return;
-    const idx = STATUS_ORDER.indexOf(entry.status);
-    const nextStatus = STATUS_ORDER[idx + 1];
-    if (!nextStatus) return;
-    const next = nextStatus === 'recovered'
-      ? entries.filter(e => e.id !== id)
-      : entries.map(e => e.id === id ? { ...e, status: nextStatus } : e);
-    saveAll(next);
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/sickbay/${id}/`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ status: nextStatus }),
-    }).catch(() => {});
+  const change = async (visit: Visit, options: RequestInit, done: (answer: { parent_messaged?: boolean } | undefined) => string) => {
+    setBusy(visit.id);
+    setMessage(null);
+    try {
+      const answer = await apiRequestWithRefresh<{ parent_messaged?: boolean } | undefined>(`${URL}${visit.id}/`, options);
+      setMessage({ text: done(answer) });
+      await load();
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : 'Could not save. Please try again.', bad: true });
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const deleteEntry = (id: string) => {
-    saveAll(entries.filter(e => e.id !== id));
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/sickbay/${id}/`, {
-      method: 'DELETE',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    }).catch(() => {});
-  };
+  const move = (visit: Visit, to: Status, label: string) => change(
+    visit,
+    { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: to }) },
+    (answer) => {
+      if (answer?.parent_messaged === true) return `The parent of ${visit.student_name} has been sent a message.`;
+      if (answer?.parent_messaged === false) return `This parent has no login, so no message was sent. Please call ${visit.parent_phone || 'the parent'}.`;
+      return `${visit.student_name}: ${label}.`;
+    });
 
-  const addEntry = () => {
-    if (!addForm.studentName.trim() || !addForm.complaint.trim()) return;
-    const now = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-    const entry: SickEntry = {
-      id: `local-${Date.now()}`,
-      studentName: addForm.studentName.trim(),
-      class: addForm.class.trim() || '-',
-      section: addForm.section.trim() || '-',
-      complaint: addForm.complaint.trim(),
-      loggedAt: now,
-      status: 'in_care',
-      parentContact: addForm.parentContact.trim(),
-    };
-    saveAll([...entries, entry]);
-    setAddForm({ studentName: '', class: '', section: '', complaint: '', parentContact: '' });
-    setShowAddForm(false);
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/sickbay/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(entry),
-    }).catch(() => {});
-  };
-
-  const startEdit = (e: SickEntry) => {
-    setEditingId(e.id);
-    setEditForm({ studentName: e.studentName, class: e.class, section: e.section, complaint: e.complaint, parentContact: e.parentContact, status: e.status });
-  };
-
-  const saveEdit = (id: string) => {
-    saveAll(entries.map(e => e.id === id ? { ...e, ...editForm } : e));
-    setEditingId(null);
-    const token = getAccessToken();
-    fetch(`${API_BASE_URL}/api/sickbay/${id}/`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(editForm),
-    }).catch(() => {});
-  };
-
-  const visible = showAll ? entries : entries.slice(0, 3);
-
+  const shown = showAll ? visits : visits.slice(0, 4);
   return (
-    <div style={{ background: '#fff', border: '1px solid var(--bd)', borderRadius: 16, padding: 14, boxShadow: 'var(--sh-1)' }}>
-      {/* Header */}
+    <section aria-label="Sick bay" style={{ background: 'var(--bg-1)', border: '1px solid var(--bd)', borderRadius: 16, padding: 14, boxShadow: 'var(--sh-1)' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <div style={{ width: 20, height: 20, borderRadius: 6, background: '#FEE2E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Thermometer size={11} color="#E0463A" strokeWidth={2} />
-          </div>
-          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Sick Bay</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {entries.length > 0 && (
-            <span style={{ fontSize: 10, fontWeight: 700, background: '#FEE2E2', color: '#E0463A', padding: '2px 6px', borderRadius: 20 }}>
-              {entries.length}
-            </span>
-          )}
-          <button
-            onClick={() => setShowAddForm(v => !v)}
-            style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 10, fontWeight: 600, color: showAddForm ? '#fff' : '#E0463A', background: showAddForm ? '#E0463A' : '#FEE2E2', border: 'none', borderRadius: 6, padding: '3px 7px', cursor: 'pointer' }}
-          >
-            {showAddForm ? <X size={9} strokeWidth={2.5} /> : <Plus size={9} strokeWidth={2.5} />}
-            {showAddForm ? 'Cancel' : 'Add'}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, fontWeight: 700, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          <Thermometer size={13} color="var(--danger)" /> Sick Bay{visits.length ? ` (${visits.length})` : ''}
+        </span>
+        {can('student_info.sick_bay.add') && (
+          <button type="button" onClick={() => { setAdding((v) => !v); setMessage(null); }} style={small}>
+            {adding ? <X size={11} /> : <Plus size={11} />}{adding ? 'Cancel' : 'Add'}
           </button>
-        </div>
+        )}
       </div>
 
-      {/* Add form */}
-      {showAddForm && (
-        <div style={{ background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 10, padding: '10px 12px', marginBottom: 10 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-2)', marginBottom: 8 }}>New sick bay entry</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 6 }}>
-              <input value={addForm.studentName} onChange={e => setAddForm(f => ({ ...f, studentName: e.target.value }))} placeholder="Student name *" style={{ fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--bd)', borderRadius: 7, outline: 'none' }} />
-              <input value={addForm.class} onChange={e => setAddForm(f => ({ ...f, class: e.target.value }))} placeholder="Class" style={{ fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--bd)', borderRadius: 7, outline: 'none' }} />
-              <input value={addForm.section} onChange={e => setAddForm(f => ({ ...f, section: e.target.value }))} placeholder="Sec" style={{ fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--bd)', borderRadius: 7, outline: 'none' }} />
-            </div>
-            <input value={addForm.complaint} onChange={e => setAddForm(f => ({ ...f, complaint: e.target.value }))} placeholder="Complaint / reason *" style={{ fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--bd)', borderRadius: 7, outline: 'none' }} />
-            <input value={addForm.parentContact} onChange={e => setAddForm(f => ({ ...f, parentContact: e.target.value }))} placeholder="Parent contact (optional)" style={{ fontSize: 11.5, padding: '5px 8px', border: '1px solid var(--bd)', borderRadius: 7, outline: 'none' }} />
-            <button onClick={addEntry} style={{ alignSelf: 'flex-end', fontSize: 11.5, fontWeight: 600, padding: '5px 14px', border: 'none', borderRadius: 8, background: '#E0463A', color: '#fff', cursor: 'pointer' }}>Add entry</button>
+      {adding && <AddVisit onDone={() => { setAdding(false); setMessage({ text: 'Added to the sick bay.' }); void load(); }} />}
+      {message && <div role="status" style={{ fontSize: 11.5, marginBottom: 8, color: message.bad ? 'var(--danger)' : 'var(--ok)' }}>{message.text}</div>}
+      {state === 'loading' && <div style={{ fontSize: 12, color: 'var(--ink-3)', textAlign: 'center', padding: '12px 0' }}>Loading…</div>}
+      {state === 'failed' && <div role="alert" style={{ fontSize: 12, color: 'var(--ink-2)' }}>Could not load the sick bay. <button type="button" onClick={() => void load()} style={small}>Try again</button></div>}
+      {state === 'ready' && visits.length === 0 && (
+        <div style={{ textAlign: 'center', padding: '10px 0', fontSize: 11.5, color: 'var(--ink-2)' }}>
+          <CheckCircle2 size={20} color="var(--ok)" strokeWidth={1.5} style={{ display: 'block', margin: '0 auto 5px' }} />No students in care now
+        </div>
+      )}
+
+      {shown.map((v) => (
+        <div key={v.id} style={{ padding: '8px 10px', background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 10, marginBottom: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: 'var(--ink-1)' }}>
+            <span><strong>{v.student_name}</strong> <span style={{ color: 'var(--ink-3)' }}>{v.class_name}</span></span>
+            <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{v.status_label}</span>
           </div>
-        </div>
-      )}
-
-      {loading && <div style={{ fontSize: 12, color: 'var(--ink-3)', textAlign: 'center', padding: '12px 0' }}>Loading…</div>}
-
-      {!loading && entries.length === 0 && (
-        <div style={{ textAlign: 'center', padding: '12px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-          <CheckCircle2 size={20} color="#22C55E" strokeWidth={1.5} />
-          <span style={{ fontSize: 11.5, color: 'var(--ink-2)', fontWeight: 500 }}>No students in care today</span>
-        </div>
-      )}
-
-      {!loading && visible.map(entry => {
-        const s = STATUS_CONFIG[entry.status];
-        const isEditing = editingId === entry.id;
-        return (
-          <div key={entry.id} style={{ borderRadius: 10, marginBottom: 6 }}>
-            {isEditing ? (
-              <div style={{ background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 10, padding: '9px 10px' }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-2)', marginBottom: 7 }}>Edit entry</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 5 }}>
-                    <input value={editForm.studentName || ''} onChange={e => setEditForm(f => ({ ...f, studentName: e.target.value }))} placeholder="Name" style={{ fontSize: 11, padding: '4px 7px', border: '1px solid var(--bd)', borderRadius: 6, outline: 'none' }} />
-                    <input value={editForm.class || ''} onChange={e => setEditForm(f => ({ ...f, class: e.target.value }))} placeholder="Class" style={{ fontSize: 11, padding: '4px 7px', border: '1px solid var(--bd)', borderRadius: 6, outline: 'none' }} />
-                    <input value={editForm.section || ''} onChange={e => setEditForm(f => ({ ...f, section: e.target.value }))} placeholder="Sec" style={{ fontSize: 11, padding: '4px 7px', border: '1px solid var(--bd)', borderRadius: 6, outline: 'none' }} />
-                  </div>
-                  <input value={editForm.complaint || ''} onChange={e => setEditForm(f => ({ ...f, complaint: e.target.value }))} placeholder="Complaint" style={{ fontSize: 11, padding: '4px 7px', border: '1px solid var(--bd)', borderRadius: 6, outline: 'none' }} />
-                  <input value={editForm.parentContact || ''} onChange={e => setEditForm(f => ({ ...f, parentContact: e.target.value }))} placeholder="Parent contact" style={{ fontSize: 11, padding: '4px 7px', border: '1px solid var(--bd)', borderRadius: 6, outline: 'none' }} />
-                  <select value={editForm.status || 'in_care'} onChange={e => setEditForm(f => ({ ...f, status: e.target.value as Status }))} style={{ fontSize: 11, padding: '4px 7px', border: '1px solid var(--bd)', borderRadius: 6, outline: 'none' }}>
-                    {Object.entries(STATUS_CONFIG).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                  </select>
-                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                    <button onClick={() => setEditingId(null)} style={{ fontSize: 11, padding: '3px 10px', border: '1px solid var(--bd)', borderRadius: 6, background: 'none', cursor: 'pointer', color: 'var(--ink-2)' }}>Cancel</button>
-                    <button onClick={() => saveEdit(entry.id)} style={{ fontSize: 11, fontWeight: 600, padding: '3px 12px', border: 'none', borderRadius: 6, background: '#E0463A', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <Check size={10} strokeWidth={2.5} />Save
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* Compact single-row entry */
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '7px 8px', background: 'var(--bg-0)', border: '1px solid var(--bd)', borderRadius: 10 }}>
-                {/* Status dot */}
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: s.dot, flexShrink: 0 }} />
-
-                {/* Name + complaint */}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-1)' }}>{entry.studentName}</span>
-                  <span style={{ fontSize: 11, color: 'var(--ink-3)', marginLeft: 4 }}>{entry.class}{entry.section}</span>
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-3)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {entry.complaint} · {formatTime(entry.loggedAt)}
-                  </div>
-                </div>
-
-                {/* Status badge — click to advance */}
-                {s.next ? (
-                  <button
-                    onClick={() => advanceStatus(entry.id)}
-                    title={`Advance to: ${s.next}`}
-                    style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 9.5, fontWeight: 600, padding: '2px 7px', borderRadius: 20, background: s.bg, color: s.text, border: 'none', cursor: 'pointer', flexShrink: 0 }}
-                  >
-                    {s.label}
-                    <ChevronRight size={8} strokeWidth={2.5} />
-                  </button>
-                ) : (
-                  <span style={{ fontSize: 9.5, fontWeight: 600, padding: '2px 7px', borderRadius: 20, background: s.bg, color: s.text, flexShrink: 0 }}>
-                    {s.label}
-                  </span>
-                )}
-
-                {/* Actions */}
-                {entry.parentContact && (
-                  <a href={`tel:${entry.parentContact}`} onClick={e => e.stopPropagation()} title="Call parent" style={{ display: 'flex', padding: 3, color: '#3B82F6', textDecoration: 'none', borderRadius: 4, flexShrink: 0 }}>
-                    <Phone size={11} strokeWidth={2} />
-                  </a>
-                )}
-                <button onClick={() => startEdit(entry)} title="Edit" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--ink-3)', display: 'flex', padding: 3, borderRadius: 4, flexShrink: 0 }}>
-                  <Pencil size={10} strokeWidth={2} />
-                </button>
-                <button onClick={() => deleteEntry(entry.id)} title="Delete" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#E0463A', display: 'flex', padding: 3, borderRadius: 4, flexShrink: 0 }}>
-                  <Trash2 size={10} strokeWidth={2} />
-                </button>
-              </div>
+          <div style={{ fontSize: 11, color: 'var(--ink-3)', margin: '2px 0 6px', overflowWrap: 'anywhere' }}>
+            {v.complaint}{v.care_given ? ` · ${v.care_given}` : ''} · since {time(v.arrived_at)}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {can('student_info.sick_bay.edit') && NEXT[v.status].map((step, n) => (
+              <button key={step.to} type="button" disabled={busy === v.id} onClick={() => void move(v, step.to, step.label)}
+                style={n ? small : { ...small, color: 'var(--pu)', borderColor: 'var(--pu)' }}>{step.label}{n === 0 && <ChevronRight size={10} />}</button>
+            ))}
+            {v.parent_phone && <a href={`tel:${v.parent_phone}`} aria-label={`Call the parent of ${v.student_name}`} style={{ ...small, textDecoration: 'none' }}><Phone size={10} /> {v.parent_phone}</a>}
+            {v.status === 'in_care' && can('student_info.sick_bay.delete') && (
+              <button type="button" aria-label={`Remove ${v.student_name}, added by mistake`} title="Added by mistake" disabled={busy === v.id} style={small}
+                onClick={() => { if (window.confirm(`Remove ${v.student_name} from the sick bay? Do this only if it was added by mistake.`)) void change(v, { method: 'DELETE' }, () => 'Removed.'); }}>
+                <Trash2 size={10} />
+              </button>
             )}
           </div>
-        );
-      })}
-
-      {entries.length > 3 && (
-        <button onClick={() => setShowAll(v => !v)} style={{ fontSize: 11, color: 'var(--pu)', background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0', width: '100%', textAlign: 'center' }}>
-          {showAll ? '▲ Show less' : `+${entries.length - 3} more`}
-        </button>
+        </div>
+      ))}
+      {visits.length > 4 && <button type="button" onClick={() => setShowAll((v) => !v)} style={{ ...small, border: 'none', color: 'var(--pu)' }}>{showAll ? 'Show less' : `${visits.length - 4} more`}</button>}
+      {finished.length > 0 && (
+        <details style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 4 }}>
+          <summary style={{ cursor: 'pointer' }}>Finished today ({finished.length})</summary>
+          {finished.map((v) => <div key={v.id} style={{ padding: '4px 0', color: 'var(--ink-3)' }}>{v.student_name} ({v.class_name}): {v.complaint}. {v.status_label}.</div>)}
+        </details>
       )}
-    </div>
+    </section>
   );
 }

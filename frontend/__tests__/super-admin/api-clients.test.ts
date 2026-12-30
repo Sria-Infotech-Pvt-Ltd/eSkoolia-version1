@@ -154,8 +154,7 @@ describe('Super Admin API clients', () => {
       jsonResponse({
         tenant_id: 'tnt-1',
         username: 'admin',
-        access: 'a',
-        refresh: 'r',
+        code: 'one-time',
         handoff_url: 'http://acme.localhost/login?impersonate=1',
         expires_in: 300,
       })

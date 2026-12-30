@@ -5,9 +5,7 @@ import { getAccessToken } from '@/lib/auth';
 const markAbsentAction: BotAction = {
   id: 'mark-absent',
   label: 'Mark Absent',
-  // Same permission code that gates the Attendance module in lib/routes.ts's
-  // MODULES array — reuse it rather than inventing a second code for the bot.
-  requiredPermissionCode: 'student_info.student_attendance.view',
+  requiredPermissionCode: 'student_info.student_attendance.add',
   requiresConfirmation: true,
   description: 'Mark a student absent for a given date with a reason.',
   parameters: {

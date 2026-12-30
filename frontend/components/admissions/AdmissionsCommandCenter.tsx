@@ -138,18 +138,17 @@ function generateAITip(form: DrawerForm, sources: ApiAdminSetup[], classes: ApiS
   const gradeName = gradeLabel(classes.find((c) => String(c.id) === form.school_class)?.name, "");
   const parentFirst = form.full_name.split(" ")[0] || "there";
   let headline = "AI Insight";
-  let insight = "Follow up within 24 hours for best conversion rates.";
+  let insight = "Call back within a day, while the family is still deciding.";
   if (sourceName.toLowerCase().includes("instagram") || sourceName.toLowerCase().includes("facebook")) {
     headline = "Social Media Lead";
-    insight = `Social media leads like ${parentFirst} convert best when contacted within 2 hours.`;
+    insight = `${parentFirst} wrote from social media: a quick reply, the same day, works best.`;
   } else if (sourceName.toLowerCase().includes("word") || sourceName.toLowerCase().includes("mouth")) {
     headline = "Referral Lead";
-    insight = `${parentFirst} was referred. Mention the family who sent them.`;
+    insight = `${parentFirst} was referred by a family who knows the school. Ask who, and thank them.`;
   } else if (sourceName.toLowerCase().includes("google")) {
     headline = "Google Search Lead";
-    insight = `${parentFirst} was actively searching - respond within 30 minutes.`;
+    insight = `${parentFirst} is comparing schools right now: call back as soon as you can.`;
   }
-  if (gradeName) insight += ` Ask about ${gradeName} first.`;
   const visitDate = form.preferred_visit_date ? `on ${form.preferred_visit_date}` : "this week";
   const suggestedMsg = `Hi ${parentFirst}! Thank you for your interest. Can you visit ${visitDate}? We have limited seats for ${gradeName || "the grade"}. - Admissions Team`;
   return { headline, insight, suggestedMsg };
@@ -487,20 +486,23 @@ export function AdmissionsCommandCenter() {
   };
   const handleConversionChoice = (choiceKey: string) => {
     if (!callInquiry) return;
-    const msgMap: Record<string, string> = {
-      fee_structure: `Dear ${callInquiry.full_name.split(" ")[0]},\n\nCongratulations on your admission!\n\nFee structure: [Fee details to be shared]\n\nPayment modes: Online / DD / Challan\n\nAdmissions Team`,
-      school_tour: `Dear ${callInquiry.full_name.split(" ")[0]},\n\nWelcome to our school family!\n\nTours available Mon-Fri 9AM-12PM, Sat 9AM-11AM.\n\nPlease reply with your preferred date!\n\nAdmissions Team`,
-      parent_visit: `Dear ${callInquiry.full_name.split(" ")[0]},\n\nThank you for choosing us!\n\nMeetings: Weekdays 10AM-4PM, Sat 10AM-12PM.\n\nPlease confirm your preferred time!\n\nAdmissions Team`,
-      document_collection: `Dear ${callInquiry.full_name.split(" ")[0]},\n\nDocuments needed:\n- Birth certificate\n- Previous school TC\n- Report card (last 2 years)\n- 4 passport photos\n- Aadhar card copy\n\nAdmissions Team`,
-      form_filling: `Dear ${callInquiry.full_name.split(" ")[0]},\n\nPlease fill the official enrollment form.\n\nOur team will guide you. Contact us to schedule.\n\nAdmissions Team`,
+    const greeting = `Dear ${callInquiry.full_name.split(" ")[0] || "Parent"},`;
+    const messages: Record<string, string> = {
+      fee_structure: "Congratulations on the admission!\n\nOur office will share the fee structure and the ways to pay with you. Please write to us with any questions.",
+      school_tour: "Welcome to our school family!\n\nWe would love to show you around the school. Please reply with a day and time that suit you.",
+      parent_visit: "Thank you for choosing us!\n\nWe would like to meet you at the school. Please reply with a day and time that suit you.",
+      document_collection: "Please keep these papers ready for the admission:\n- Birth certificate\n- Transfer certificate from the last school\n- Last report card\n- Passport size photos\n- Aadhaar card copy",
+      form_filling: "Please fill in the school's admission form. Our office will gladly help you with it.",
     };
     setShowCallModal(false); setCallStep("contact");
-    if (callInquiry.phone && msgMap[choiceKey]) openWhatsApp(callInquiry, msgMap[choiceKey], "Message sent to a family ready to join");
+    if (!messages[choiceKey]) return;
+    // Shown for reading and changing first: only the school knows its timings and papers.
+    openWAModal(callInquiry, [`${greeting}\n\n${messages[choiceKey]}\n\nAdmissions Team`]);
   };
 
-  const openWAModal = (inq: ApiInquiry) => {
+  const openWAModal = (inq: ApiInquiry, ready?: string[]) => {
     if (!inq.phone) { toast.error("No phone number available."); return; }
-    const msgs = generateWhatsAppMessages(inq);
+    const msgs = ready ?? generateWhatsAppMessages(inq);
     setWAInquiry(inq); setWAMessages(msgs); setWASelected(0); setWAEdited(msgs[0]); setWACopied(false); setShowWAModal(true);
   };
   const copyWAMessage = async () => {

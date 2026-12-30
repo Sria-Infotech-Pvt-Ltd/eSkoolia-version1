@@ -260,7 +260,7 @@ function ClassCard({ cls, isOpen, onToggle, activeSectionId, onSectionChange, st
           <span className="text-[13px] font-semibold text-[#0B0B14] whitespace-nowrap">{cls.display_label}</span>
           {cls.sub_label && <span className="text-[10px] text-[#9CA0AE] mt-0.5 whitespace-nowrap">{cls.sub_label}</span>}
         </div>
-        <div className="flex flex-wrap gap-1.5 ml-2 items-center">
+        <div className="flex flex-wrap gap-1.5 ml-2 items-center min-w-0">
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FAFAFD] text-[#3A3A4A] border border-[#E6E6EC] whitespace-nowrap">{cls.total_students} {cls.total_students === 1 ? 'student' : 'students'}</span>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E4F6ED] text-[#0A8C5A] whitespace-nowrap">{totalPresent} present</span>
           {totalAbsent > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE8EE] text-[#C2264E] whitespace-nowrap">{totalAbsent} absent</span>}

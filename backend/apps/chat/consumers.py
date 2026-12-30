@@ -6,8 +6,11 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 class ChatConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
+        # The website sends its token as a second "protocol", which no log keeps. ?token= still works for other clients.
+        offered = self.scope.get("subprotocols") or []
+        by_header = len(offered) == 2 and offered[0] == "bearer"
         query = parse_qs(self.scope.get("query_string", b"").decode())
-        token = (query.get("token") or [None])[0]
+        token = offered[1] if by_header else (query.get("token") or [None])[0]
 
         if not token:
             await self.close(code=4001)
@@ -21,7 +24,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         self.user = user
         self.user_group = f"user_{user.id}"
         await self.channel_layer.group_add(self.user_group, self.channel_name)
-        await self.accept()
+        await self.accept(subprotocol="bearer" if by_header else None)
 
     async def disconnect(self, close_code):
         if hasattr(self, "user_group"):

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import styles from './ChatWindow.module.css';
 import { getAccessToken } from '@/lib/auth';
+import { keepLive } from '@/lib/live-connection';
 import { chatRequest } from '@/lib/chatApi';
 import { API_BASE_URL } from '@/lib/api';
 
@@ -94,8 +95,6 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ activeUser, activeGroup, onClos
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const baseTitleRef = useRef<string>('Eskoolia');
   const unreadNotificationCountRef = useRef<number>(0);
   const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'disconnected'>('disconnected');
@@ -542,92 +541,38 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ activeUser, activeGroup, onClos
   };
 
   useEffect(() => {
-    const token = getAccessToken();
+    return keepLive('/ws/chat/', (data) => {
+      const payload = data as { type?: string; message?: any } | null;
+      if (payload?.type !== 'chat_message' || !payload.message) return;
 
-    if (!token) {
-      setWsStatus('disconnected');
-      return;
-    }
+      const incoming = normalizeMessage(payload.message);
+      const fromId = payload.message?.from_user?.id;
+      const toId = payload.message?.to_user?.id;
+      const incomingSenderId = Number(incoming?.sender?.id || 0);
+      const isOwnIncoming = currentUserId !== null && incomingSenderId === currentUserId;
+      const isCurrentConversation = Boolean(activeUser && (fromId === activeUser.user_id || toId === activeUser.user_id));
 
-    let unmounted = false;
-
-    const connect = () => {
-      if (unmounted) {
-        return;
-      }
-
-      setWsStatus('connecting');
-      const wsUrl = `${API_BASE_URL.replace('http://', 'ws://').replace('https://', 'wss://')}/ws/chat/?token=${token}`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setWsStatus('connected');
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload?.type !== 'chat_message' || !payload?.message) {
-            return;
-          }
-
-          const incoming = normalizeMessage(payload.message);
-          const fromId = payload.message?.from_user?.id;
-          const toId = payload.message?.to_user?.id;
-          const incomingSenderId = Number(incoming?.sender?.id || 0);
-          const isOwnIncoming = currentUserId !== null && incomingSenderId === currentUserId;
-          const isCurrentConversation = Boolean(activeUser && (fromId === activeUser.user_id || toId === activeUser.user_id));
-
-          if (!isOwnIncoming) {
-            notifyIncomingMessage(incoming, isCurrentConversation);
-            if (incomingSenderId > 0) {
-              onIncomingMessage?.({
-                fromUserId: incomingSenderId,
-                sender: incoming.sender || DEFAULT_SENDER,
-                preview: incoming.message || '',
-                createdAt: incoming.created_at || new Date().toISOString(),
-              });
-            }
-          }
-
-          if (isCurrentConversation) {
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === incoming.id)) {
-                return prev;
-              }
-              return [...prev, incoming];
-            });
-          }
-        } catch (err) {
-          console.error('WebSocket parse error:', err);
+      if (!isOwnIncoming) {
+        notifyIncomingMessage(incoming, isCurrentConversation);
+        if (incomingSenderId > 0) {
+          onIncomingMessage?.({
+            fromUserId: incomingSenderId,
+            sender: incoming.sender || DEFAULT_SENDER,
+            preview: incoming.message || '',
+            createdAt: incoming.created_at || new Date().toISOString(),
+          });
         }
-      };
-
-      ws.onclose = () => {
-        if (unmounted) {
-          return;
-        }
-        setWsStatus('disconnected');
-        reconnectTimerRef.current = setTimeout(connect, 3000);
-      };
-
-      ws.onerror = () => {
-        setWsStatus('disconnected');
-      };
-    };
-
-    connect();
-
-    return () => {
-      unmounted = true;
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
       }
-      if (wsRef.current) {
-        wsRef.current.close();
+
+      if (isCurrentConversation) {
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === incoming.id)) {
+            return prev;
+          }
+          return [...prev, incoming];
+        });
       }
-    };
+    }, setWsStatus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeUser?.user_id, currentUserId, onIncomingMessage]);
 

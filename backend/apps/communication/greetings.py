@@ -1,10 +1,6 @@
-"""Birthday and festival wishes, once a day, school by school.
-
-Copy to: backend/apps/communication/greetings.py
-Schedule in backend/config/celery.py (beat_schedule):
-    "daily-greetings": {"task": "communication.send_daily_greetings", "schedule": crontab(hour=8, minute=15)},
-"""
+"""Birthday and festival wishes, once a day, school by school."""
 import logging
+import re
 from datetime import date
 
 from celery import shared_task
@@ -15,6 +11,8 @@ from .school_mail import notify_user
 
 logger = logging.getLogger(__name__)
 FESTIVAL_TYPES = ("religious", "national")  # exam breaks, term holidays ("school", "public") get no wishes
+# Days of mourning or remembrance: nobody should be wished a happy one.
+SOLEMN = re.compile(r"good friday|muharram|ashura|martyr|shaheed|punyatithi|punya tithi|death anniversary|remembrance|mourning|condolence|ash wednesday", re.I)
 
 
 def _birthday_q(day):
@@ -41,6 +39,8 @@ def greet_school(school, day):
 
     festivals = Holiday.objects.filter(Q(school=school) | Q(school__isnull=True), date=day, active_status=True, holiday_type__in=FESTIVAL_TYPES)
     for h in festivals:
+        if SOLEMN.search(h.name):
+            continue
         users = {p.user_id: p.user for p in staff}
         if h.audience == Holiday.AUDIENCE_ALL:
             for s in students:
@@ -56,8 +56,6 @@ def send_daily_greetings():
 
     day = timezone.localdate()
     for school in School.objects.filter(is_active=True):
-        if not getattr(school, "greetings_enabled", True):
-            continue
         try:
             greet_school(school, day)
         except Exception:  # noqa: BLE001 - one school's problem must not stop the others

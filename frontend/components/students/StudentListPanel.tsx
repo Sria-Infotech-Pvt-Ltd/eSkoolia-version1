@@ -4,15 +4,12 @@ import { LiveNumber } from "@/components/common/LiveNumber";
 import Link from "next/link";
 import type { HubEvent } from "@/components/competitions/inspireHubStore";
 import { useSearchParams } from "next/navigation";
-import { Manrope, Playfair_Display } from "next/font/google";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceHistory, type AttendanceRow } from "@/components/shared/AttendanceHistory";
 import { Badge, ProfilePanel, type Tone } from "@/components/common/ProfilePanel";
 import { StudentAcademics, StudentRecord, type StudentFacts, type StudentOverview } from "@/components/students/StudentRecord";
 import { rememberOpenProfile } from "@/lib/profile-facts";
 import { Pencil } from "lucide-react";
-import { Spinner } from "@/components/common/Spinner";
-import { PaginationControls } from "@/components/common/PaginationControls";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
@@ -25,18 +22,6 @@ import { StudentPapers } from "@/components/students/StudentPapers";
 import { LeavingSteps } from "./leaving/LeavingSteps";
 import { usePermissions } from "@/hooks/usePermissions";
 import { pluralize } from "@/lib/utils/pluralize";
-
-const playfairDisplay = Playfair_Display({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-playfair-display",
-});
-
-const manrope = Manrope({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-manrope",
-});
 
 type StudentRow = {
   created_at?: string;
@@ -1310,7 +1295,7 @@ export function StudentListPanel() {
   }, [viewDrawerOpen, viewStudentId, canSeeGroups]);
 
   return (
-    <div className={`${manrope.variable} ${playfairDisplay.variable} student-list-panel`}>
+    <div className="student-list-panel">
       <main className="page">
         <div className="page-head">
           <div>

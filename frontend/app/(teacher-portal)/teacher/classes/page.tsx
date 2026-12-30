@@ -21,6 +21,7 @@
  */
 
 import { AuthImage } from "@/components/shared/AuthImage";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -558,6 +559,11 @@ export default function MyClassesPage() {
 
   useEffect(() => { loadClasses(); }, []);
 
+  // A note about a student leads back here with that student open.
+  const router = useRouter();
+  const asked = useSearchParams().get("student");
+  useEffect(() => { if (asked && /^\d+$/.test(asked)) setSelectedStudentPk(Number(asked)); }, [asked]);
+
   // ── Switch tab ────────────────────────────────────────────────────────────
   function selectTab(idx: number) {
     setActiveIdx(idx);
@@ -786,7 +792,7 @@ export default function MyClassesPage() {
       {/* ── Student profile drawer (fixed overlay) ─────────────────── */}
       <StudentProfileDrawer
         studentPk={selectedStudentPk}
-        onClose={() => setSelectedStudentPk(null)}
+        onClose={() => { setSelectedStudentPk(null); if (asked) router.replace("/teacher/classes"); }}
       />
     </>
   );

@@ -25,20 +25,6 @@
   gap: 12px;
 }
 
-.brandLogo {
-  height: 48px;
-  width: auto;
-  display: block;
-  object-fit: contain;
-}
-
-.brandText {
-  font-size: 18px;
-  font-weight: 700;
-  color: #1e293b;
-  letter-spacing: -0.02em;
-}
-
 .nav {
   display: grid;
   gap: 3px;

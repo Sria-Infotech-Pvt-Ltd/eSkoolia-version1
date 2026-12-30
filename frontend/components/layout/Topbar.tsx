@@ -1,9 +1,8 @@
 "use client";
 
+import { signOut } from "@/lib/sign-out";
 import { useMemo, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { API_BASE_URL } from "@/lib/api";
-import { clearAuthTokens, getAccessToken, getRefreshToken } from "@/lib/auth";
+import { usePathname } from "next/navigation";
 import { BackButton } from "@/components/common/BackButton";
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -21,7 +20,6 @@ function getInitialsFromName(name: string): string {
 
 export function Topbar({ onMenuToggle, mobileMenuOpen }: { onMenuToggle?: () => void; mobileMenuOpen?: boolean }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const { me: currentUser } = usePermissions();
   const showBackButton = pathname !== "/dashboard";
@@ -46,29 +44,7 @@ export function Topbar({ onMenuToggle, mobileMenuOpen }: { onMenuToggle?: () => 
     if (loggingOut) return;
 
     setLoggingOut(true);
-    const access = getAccessToken();
-    const refresh = getRefreshToken();
-
-    try {
-      if (refresh) {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        if (access) {
-          headers.Authorization = `Bearer ${access}`;
-        }
-
-        await fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ refresh }),
-        });
-      }
-    } finally {
-      clearAuthTokens();
-      router.replace("/login");
-      setLoggingOut(false);
-    }
+    await signOut();
   };
 
   return (

@@ -1,15 +1,15 @@
 "use client";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { PublicFooter } from "@/components/public/PublicFooter";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthProvider, apiForgotPassword } from "@/lib/auth-context";
+import { Symbol } from "@/components/public/Symbol";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const SCHOOL_NAME = process.env.NEXT_PUBLIC_SCHOOL_NAME ?? "eSkoolia";
-
-const ESKOOLIA_LOGO =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuBMkE47tearngJgRuiZoTvnI_40bttDEPwdQy6orbI-d0rXKaVxcGyFLvUo-FJJyRnx4G1VlTYeFcbUnSHhPmM88oda_5SN99u6dkF56FAmJ6XuisV_O0H5Y7KbqUJ5u-HEnd0KQTdRPqrZpOELy1r9IAMq9TB7344-04IjSwbCiFIHwf2dWiJ4JhWHnED6-NSzU8ixZeE2Lcez08_SZEwC1wPQRS8wbuIvQSI2-Xqruig2KaO4XKkEguCFLF7oSWdFZq1mr6RHM30";
 
 const RECOVERY_IMAGE =
   "https://lh3.googleusercontent.com/aida-public/AB6AXuCX6Cr2E0KWnc6ky1i4cIZ53q1vjniOS0c1IRe9xSGIVRkZUeuopkc_-MUdgIRLKHmcKJVG2ZyjbjmEGGsM7jcs18fnD8BARdt4IWkkXfbRHsRezqKyiRu1gVGZi7yuUhWWKKj4DnGjopRYZxlSJI2-X6yFaTfHG1clZp5Fu_5EC2dgZJv-yESQ5uFGmTjXtyEDNXO-Q-y_GX2hQjCVeTkX7nRaxsZGd3Jb8wULk7b-2TBdn0Zz0z5oyXYyUPTftsiBm0cLvvOBY0Q";
@@ -73,13 +73,13 @@ function ForgotPasswordPage() {
           </div>
           <div className="compact-status">
             <div className="compact-pill">
-              <span className="material-symbols-outlined">lock_reset</span>
+              <Symbol name="lock_reset" />
               <i />
               <b>Password Reset</b>
             </div>
             <div className="compact-powered">
               <span>Powered by</span>
-              <img alt="eSkoolia" src={ESKOOLIA_LOGO} />
+              <BrandLogo height={36} />
             </div>
           </div>
         </div>
@@ -93,7 +93,7 @@ function ForgotPasswordPage() {
           <div className="recovery-visual-scrim" />
           <div className="recovery-copy">
             <div className="mini-badge">
-              <span className="material-symbols-outlined">support_agent</span>
+              <Symbol name="support_agent" />
               <span>Institutional Support</span>
             </div>
             <span className="flow-eyebrow">Account Recovery</span>
@@ -133,17 +133,7 @@ function ForgotPasswordPage() {
                   textAlign: "center",
                 }}
               >
-                <span
-                  className="material-symbols-outlined filled"
-                  style={{
-                    color: "#006a61",
-                    fontSize: 56,
-                    marginBottom: 16,
-                    display: "block",
-                  }}
-                >
-                  mark_email_read
-                </span>
+                <Symbol name="mark_email_read" style={{ color: "#006a61", fontSize: 56, marginBottom: 16, display: "block", }} />
                 <p
                   style={{
                     color: "#312e81",
@@ -164,7 +154,7 @@ function ForgotPasswordPage() {
                   onClick={() => router.push(`/reset-password?email=${encodeURIComponent(email)}`)}
                 >
                   Enter Reset Code
-                  <span className="material-symbols-outlined">arrow_forward</span>
+                  <Symbol name="arrow_forward" />
                 </button>
               </div>
             ) : (
@@ -172,7 +162,7 @@ function ForgotPasswordPage() {
                 <label>
                   <span>Institutional Email Address</span>
                   <div>
-                    <span className="material-symbols-outlined">alternate_email</span>
+                    <Symbol name="alternate_email" />
                     <input
                       type="email"
                       placeholder="your.name@school.edu.in"
@@ -192,9 +182,7 @@ function ForgotPasswordPage() {
 
                 <button type="submit" disabled={submitting}>
                   {submitting ? "Sending…" : "Send Recovery Link"}
-                  <span className="material-symbols-outlined">
-                    {submitting ? "hourglass_top" : "send"}
-                  </span>
+                  <Symbol name={submitting ? "hourglass_top" : "send"} />
                 </button>
               </form>
             )}
@@ -205,7 +193,7 @@ function ForgotPasswordPage() {
               style={{ marginTop: 32 }}
               onClick={() => router.push("/login")}
             >
-              <span className="material-symbols-outlined">arrow_back</span>
+              <Symbol name="arrow_back" />
               Back to Digital Atrium
             </button>
           </div>
@@ -213,21 +201,7 @@ function ForgotPasswordPage() {
       </div>
 
       {/* Footer */}
-      <footer className="compact-footer">
-        <p>
-          © 2024 <strong>{SCHOOL_NAME} Institutional Node</strong>.{" "}
-          <span>eSkoolia Infrastructure</span>
-        </p>
-        <nav>
-          <a href="#">Privacy</a>
-          <i />
-          <a href="#">Terms</a>
-          <i />
-          <a href="#">
-            Support <span className="material-symbols-outlined">support_agent</span>
-          </a>
-        </nav>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

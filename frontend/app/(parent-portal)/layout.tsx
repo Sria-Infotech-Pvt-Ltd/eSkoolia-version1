@@ -11,20 +11,21 @@
  * name without a dropdown.
  */
 
+import { BrandLogo } from "@/components/common/BrandLogo";
+import { signOut } from "@/lib/sign-out";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { ChevronDown, ChevronLeft, ChevronRight, Check } from "lucide-react";
+import { AIBot } from "@/components/AIBot";
 import { WidgetManager } from "@/components/home/WidgetManager";
 import AuthGate from "@/components/layout/AuthGate";
 import { ModulePill } from "@/components/nav/ModulePill";
 import { NoteTrigger } from "@/components/notes/NoteTrigger";
+import { InboxButton } from "@/components/inbox/InboxButton";
 import { NotificationBell } from "@/components/nav/NotificationBell";
-import { clearAuthTokens, getAccessToken, getRefreshToken } from "@/lib/auth";
-import { clearPermissionsCache } from "@/hooks/usePermissions";
 import { useVisibleModules } from "@/hooks/useVisibleModules";
-import { API_BASE_URL } from "@/lib/api";
 import { PageNotesPanel } from "@/components/notes/PageNotesPanel";
 import { ParentChildProvider, useParentChild } from "@/contexts/ParentChildContext";
 import type { ChildSummary } from "@/lib/api/parent";
@@ -204,7 +205,6 @@ function ChildSwitcher() {
 // ── Parent TopBar ─────────────────────────────────────────────────────────────
 
 function ParentTopBar() {
-  const router = useRouter();
   const pathname = usePathname();
   const isHome = pathname === "/parent/home";
   const { me: guardianMe } = useParentChild();
@@ -250,22 +250,6 @@ function ParentTopBar() {
   const initials =
     fullName.split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "P";
 
-  async function handleLogout() {
-    const refresh = getRefreshToken();
-    try {
-      if (refresh) {
-        const token = getAccessToken();
-        await fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({ refresh }),
-        });
-      }
-    } catch { /* always clear locally */ }
-    clearAuthTokens();
-    clearPermissionsCache();
-    router.push("/login");
-  }
 
   const navArrowBtn = (dir: "left" | "right", enabled: boolean) => (
     <button
@@ -284,19 +268,16 @@ function ParentTopBar() {
   );
 
   return (
-    <header style={{ position: "sticky", top: 0, height: 56, background: "var(--bg-1)", borderBottom: "1px solid var(--bd)", zIndex: 50, display: "flex", alignItems: "center", flexShrink: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 16px", width: "100%", height: "100%" }}>
+    <header className="portal-header" style={{ position: "sticky", top: 0, height: 56, background: "var(--bg-1)", borderBottom: "1px solid var(--bd)", zIndex: 50, display: "flex", alignItems: "center", flexShrink: 0 }}>
+      <div className="portal-bar" style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 16px", width: "100%", height: "100%" }}>
 
         {/* Logo */}
         <Link href="/parent/home" style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", flexShrink: 0 }}>
-          <span style={{ width: 32, height: 32, borderRadius: 9, background: "linear-gradient(135deg, var(--pu) 0%, var(--pu-deep) 100%)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 700, fontSize: 18, letterSpacing: "-0.04em", flexShrink: 0 }}>
-            e
-          </span>
-          <span style={{ fontWeight: 600, fontSize: 17, letterSpacing: "-0.02em", color: "var(--ink-1)" }}>eskoolia</span>
+          <BrandLogo />
         </Link>
 
         {/* Parent badge */}
-        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--pu)", background: "var(--pu-soft)", borderRadius: 6, padding: "3px 8px", flexShrink: 0 }}>
+        <div className="portal-wide" style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--pu)", background: "var(--pu-soft)", borderRadius: 6, padding: "3px 8px", flexShrink: 0 }}>
           Parent
         </div>
 
@@ -316,21 +297,22 @@ function ParentTopBar() {
           <ChildSwitcher />
 
           {/* Widget manager — home only */}
-          {isHome && <WidgetManager />}
+          {isHome && <div className="portal-wide"><WidgetManager /></div>}
 
           {/* Sticky notes */}
           <NoteTrigger />
 
           {/* Bell */}
+          <InboxButton href="/parent/inbox" />
           <NotificationBell />
 
           {/* Avatar */}
           <div ref={avatarRef} style={{ position: "relative", flexShrink: 0 }}>
-            <button onClick={() => setAvatarOpen((o) => !o)} style={{ display: "flex", alignItems: "center", gap: 6, height: 34, padding: "0 6px", borderRadius: 8, border: "none", background: "transparent", cursor: "pointer" }}>
+            <button aria-label="My account" onClick={() => setAvatarOpen((o) => !o)} style={{ display: "flex", alignItems: "center", gap: 6, height: 34, padding: "0 6px", borderRadius: 8, border: "none", background: "transparent", cursor: "pointer" }}>
               <div style={{ width: 28, height: 28, borderRadius: "50%", background: "var(--pu)", color: "#fff", display: "grid", placeItems: "center", fontWeight: 700, fontSize: 11, flexShrink: 0 }}>
                 {initials}
               </div>
-              <span style={{ fontSize: 12, color: "var(--ink-1)", fontWeight: 500, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span className="portal-wide" style={{ fontSize: 12, color: "var(--ink-1)", fontWeight: 500, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {fullName}
               </span>
               <ChevronDown size={12} strokeWidth={1.5} style={{ color: "var(--ink-3)", flexShrink: 0 }} />
@@ -346,7 +328,7 @@ function ParentTopBar() {
                   style={{ width: "100%", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, fontSize: 12.5, color: "var(--ink-1)", textDecoration: "none" }}>
                   My account
                 </Link>
-                <button onClick={handleLogout} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, border: "none", background: "transparent", fontSize: 12.5, color: "var(--err)", cursor: "pointer" }}>
+                <button onClick={() => void signOut()} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", height: 32, padding: "0 10px", borderRadius: 6, border: "none", background: "transparent", fontSize: 12.5, color: "var(--err)", cursor: "pointer" }}>
                   Logout
                 </button>
               </div>
@@ -435,10 +417,11 @@ function ParentShell({ children }: { children: React.ReactNode }) {
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden" }}>
       <ParentTopBar />
       <ParentSubNav />
-      <main style={{ flex: 1, overflowY: "auto", background: "var(--bg-0, #FAFAFC)", padding: "22px 22px 60px" }}>
+      <main className="portal-main" style={{ flex: 1, overflowY: "auto", background: "var(--bg-0, #FAFAFC)", padding: "22px 22px 60px" }}>
         {children}
       </main>
       <PageNotesPanel />
+      <AIBot />
     </div>
   );
 }

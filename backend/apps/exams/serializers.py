@@ -696,6 +696,11 @@ class ExamMarkRegisterSearchRequestSerializer(serializers.Serializer):
     section = serializers.IntegerField(required=False, allow_null=True)
 
 
+class ExamRemarksRequestSerializer(ExamMarkRegisterSearchRequestSerializer):
+    # The sheet as it is on the screen: [{student, marks: {setup id: mark}, absent}]
+    students = serializers.ListField(child=serializers.DictField(), allow_empty=False, max_length=500)
+
+
 class ExamMarkRegisterStoreRequestSerializer(serializers.Serializer):
     exam_id = serializers.IntegerField(min_value=1)
     class_id = serializers.IntegerField(min_value=1)

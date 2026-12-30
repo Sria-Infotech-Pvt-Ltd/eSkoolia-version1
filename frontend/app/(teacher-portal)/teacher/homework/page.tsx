@@ -80,7 +80,7 @@ export default function TeacherHomeworkPage() {
   return (
     <div style={{ background: 'var(--bg-1)', border: '1px solid var(--bd)', borderRadius: 18, boxShadow: 'var(--sh-1)', padding: '28px 30px' }}>
 
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: 22, paddingBottom: 20, borderBottom: '1px solid var(--bd)' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16, marginBottom: 22, paddingBottom: 20, borderBottom: '1px solid var(--bd)' }}>
         <div>
           <h1 style={{ fontSize: 34, fontWeight: 600, color: 'var(--ink-1)', margin: '0 0 5px', lineHeight: 1.05, letterSpacing: '-0.03em', display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
             Homework{' '}

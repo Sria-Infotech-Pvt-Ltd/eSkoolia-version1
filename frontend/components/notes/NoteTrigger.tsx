@@ -2,78 +2,36 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
 import { StickyNote } from 'lucide-react';
-import { getAccessToken } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/api';
+import { NOTE_COLORS, NOTE_LABELS, OPEN_ALL_NOTES, addNote, noteLook, useNotes, type NoteColor } from '@/lib/notes';
 import { AllNotes } from './AllNotes';
 
-const NOTE_COLORS = [
-  { key: 'yellow', bg: '#FEF3C7', border: '#F59E0B', label: 'Reminder' },
-  { key: 'pink',   bg: '#FCE7F3', border: '#DB2777', label: 'Urgent' },
-  { key: 'green',  bg: '#D1FAE5', border: '#059669', label: 'Done / FYI' },
-  { key: 'blue',   bg: '#DBEAFE', border: '#3B82F6', label: 'Follow-up' },
-  { key: 'purple', bg: '#EDE9FE', border: '#7C3AED', label: 'AI / System' },
-] as const;
-
-type NoteColor = (typeof NOTE_COLORS)[number]['key'];
-
-interface Props {
-  pageNoteCount?: number;
-  onNoteCreated?: () => void;
-}
-
-export function NoteTrigger({ pageNoteCount = 0, onNoteCreated }: Props) {
+export function NoteTrigger() {
   const [open, setOpen] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
   const [allNotesOpen, setAllNotesOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+  const pageNoteCount = useNotes().notes.filter(n => n.route === pathname && !n.archived).length;
 
-  const createNote = useCallback(async (color: NoteColor) => {
+  const createNote = useCallback((color: NoteColor) => {
     setOpen(false);
-    // Optimistic local note — shown immediately without waiting for API
-    const localNote = {
-      id: `local-${Date.now()}`,
-      route: pathname,
-      color,
-      text: '',
-      position_x: 80 + Math.floor(Math.random() * 120),
-      position_y: 120 + Math.floor(Math.random() * 80),
-      pinned: false,
-      created_at: new Date().toISOString(),
-    };
-    window.dispatchEvent(new CustomEvent('eskoolia:note-created', { detail: localNote }));
-    onNoteCreated?.();
+    // Each new note a little lower, so one does not hide another.
+    const step = (pageNoteCount % 6) * 34;
+    const key = addNote(pathname, color, { x: 80 + step, y: 120 + step });
+    window.dispatchEvent(new CustomEvent('eskoolia:note-added', { detail: key }));
+  }, [pathname, pageNoteCount]);
 
-    // Persist to backend if available
-    const token = getAccessToken();
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/notes/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ route: localNote.route, color, text: '', position_x: localNote.position_x, position_y: localNote.position_y, pinned: false }),
-      });
-      if (res.ok) {
-        const saved = await res.json();
-        // Replace local ID with server ID
-        window.dispatchEvent(new CustomEvent('eskoolia:note-synced', { detail: { localId: localNote.id, ...saved } }));
-      }
-    } catch { /* local note already visible, backend unavailable */ }
-  }, [pathname, onNoteCreated]);
-
-  // Keyboard shortcut ⌘N and ⌘⇧N
+  // Alt+N and Alt+Shift+N: browsers keep Ctrl+N for themselves.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'n' && !e.shiftKey) {
-        e.preventDefault();
-        setOpen(v => !v);
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'n') {
-        e.preventDefault();
-        setAllNotesOpen(v => !v);
-      }
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== 'KeyN') return;
+      e.preventDefault();
+      if (e.shiftKey) setAllNotesOpen(v => !v); else setOpen(v => !v);
     };
+    const openAll = () => setAllNotesOpen(true);
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    window.addEventListener(OPEN_ALL_NOTES, openAll);
+    return () => { document.removeEventListener('keydown', handler); window.removeEventListener(OPEN_ALL_NOTES, openAll); };
   }, []);
 
   // Close on outside click
@@ -92,7 +50,7 @@ export function NoteTrigger({ pageNoteCount = 0, onNoteCreated }: Props) {
         onClick={() => setOpen(v => !v)}
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
-        aria-label="Add sticky note (⌘N)"
+        aria-label="Add sticky note (Alt+N)"
         style={{
           position: 'relative',
           width: 36, height: 36, borderRadius: 8, border: 'none',
@@ -122,7 +80,7 @@ export function NoteTrigger({ pageNoteCount = 0, onNoteCreated }: Props) {
           color: '#fff', fontSize: 10.5, padding: '4px 8px', borderRadius: 6, whiteSpace: 'nowrap', zIndex: 200,
           pointerEvents: 'none',
         }}>
-          Sticky notes <kbd style={{ background: 'rgba(255,255,255,0.2)', borderRadius: 3, padding: '1px 4px', fontSize: 9 }}>⌘N</kbd>
+          Sticky notes <kbd style={{ background: 'rgba(255,255,255,0.2)', borderRadius: 3, padding: '1px 4px', fontSize: 9 }}>Alt+N</kbd>
         </div>
       )}
 
@@ -141,12 +99,14 @@ export function NoteTrigger({ pageNoteCount = 0, onNoteCreated }: Props) {
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginBottom: 10 }}>
             {NOTE_COLORS.map(c => (
               <button
-                key={c.key}
-                onClick={() => createNote(c.key)}
-                title={c.label}
+                key={c}
+                type="button"
+                aria-label={`New note: ${NOTE_LABELS[c]}`}
+                onClick={() => createNote(c)}
+                title={NOTE_LABELS[c]}
                 style={{
-                  width: 26, height: 26, borderRadius: '50%', border: `2px solid ${c.border}`,
-                  background: c.bg, cursor: 'pointer', transition: 'transform 0.15s',
+                  width: 26, height: 26, borderRadius: '50%', border: `2px solid ${noteLook(c).line}`,
+                  background: noteLook(c).bg, cursor: 'pointer', transition: 'transform 0.15s',
                 }}
                 onMouseEnter={e => (e.currentTarget.style.transform = 'scale(1.2)')}
                 onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
@@ -160,7 +120,7 @@ export function NoteTrigger({ pageNoteCount = 0, onNoteCreated }: Props) {
             >
               Open all my notes →
             </button>
-            <span style={{ fontSize: 10, color: 'var(--ink-3)' }}>⌘⇧N</span>
+            <span style={{ fontSize: 10, color: 'var(--ink-3)' }}>Alt+Shift+N</span>
           </div>
         </div>
       )}

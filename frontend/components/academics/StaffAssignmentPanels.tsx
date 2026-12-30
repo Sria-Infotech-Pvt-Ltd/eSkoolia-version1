@@ -12,7 +12,7 @@ import { apiRequestWithRefresh } from "@/lib/api-auth";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type AcademicYear = { id: number; name: string; is_current: boolean };
-type SchoolClass = { id: number; name: string; numeric_order?: number };
+type SchoolClass = { id: number; name: string; numeric_order?: number; level?: string | null };
 type Section = { id: number; school_class: number; name: string; capacity?: number };
 type Teacher = { id: number; full_name: string; designation?: string; periods_per_week?: number };
 
@@ -84,20 +84,11 @@ async function fetchAll<T>(path: string): Promise<T[]> {
   return merged;
 }
 
-const CLASS_LEVEL_MAP: Record<string, string[]> = {
-  "Pre-Primary": ["Nursery", "LKG", "UKG"],
-  Primary: ["Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5"],
-  Middle: ["Grade 6", "Grade 7", "Grade 8"],
-  Secondary: ["Grade 9", "Grade 10"],
-  "Senior Secondary": ["Grade 11", "Grade 12"],
+const CLASS_LEVELS: Record<string, string> = {
+  pre_primary: "Pre-Primary", primary: "Primary", middle: "Middle", secondary: "Secondary", senior_secondary: "Senior Secondary",
 };
 
-function classLevel(name: string): string {
-  for (const [lvl, names] of Object.entries(CLASS_LEVEL_MAP)) {
-    if (names.includes(name)) return lvl;
-  }
-  return "Other";
-}
+const classLevel = (item: SchoolClass): string => CLASS_LEVELS[item.level ?? ""] ?? "Other";
 
 const CLASS_BADGE_COLORS = [
   "bg-emerald-100 text-emerald-800",
@@ -1049,7 +1040,7 @@ export function StaffAssignmentPanels() {
 
   const filteredClasses = levelFilter === "All"
     ? classes
-    : classes.filter((c) => classLevel(c.name) === levelFilter);
+    : classes.filter((c) => classLevel(c) === levelFilter);
 
   // ── Render ────────────────────────────────────────────────────────────────
 

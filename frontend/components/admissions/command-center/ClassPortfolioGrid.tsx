@@ -52,6 +52,7 @@ function EditSeatsModal({
   const [values, setValues] = useState<Record<number, string>>(
     Object.fromEntries(cls.sections.map((s) => [s.id, String(s.capacity)]))
   );
+  const [noSectionCap, setNoSectionCap] = useState("");
   const [saving, setSaving] = useState(false);
 
   const hasSection = cls.sections.length > 0;
@@ -59,17 +60,22 @@ function EditSeatsModal({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const seats = cls.sections.map((sec) => {
-        const capacity = Number(values[sec.id] ?? sec.capacity);
-        if (!Number.isInteger(capacity) || capacity < 1 || capacity > 200) throw new Error(`Section ${sec.name}: enter 1 to 200 seats.`);
-        return { sec, capacity };
-      }).filter(({ sec, capacity }) => capacity !== sec.capacity);
-      await Promise.all(seats.map(({ sec, capacity }) =>
-        apiRequestWithRefresh(`/api/v1/core/sections/${sec.id}/`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ capacity }),
-        })));
+      const seatCount = (value: string, name: string) => {
+        const capacity = Number(value);
+        if (!Number.isInteger(capacity) || capacity < 1 || capacity > 200) throw new Error(`Section ${name}: enter 1 to 200 seats.`);
+        return capacity;
+      };
+      const save = (path: string, method: string, body: object) =>
+        apiRequestWithRefresh(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (hasSection) {
+        const seats = cls.sections
+          .map((sec) => ({ sec, capacity: seatCount(values[sec.id] ?? String(sec.capacity), sec.name) }))
+          .filter(({ sec, capacity }) => capacity !== sec.capacity);
+        await Promise.all(seats.map(({ sec, capacity }) => save(`/api/v1/core/sections/${sec.id}/`, "PATCH", { capacity })));
+      } else {
+        // Seats belong to sections, so the first section is made with them.
+        await save("/api/v1/core/sections/", "POST", { school_class: cls.id, name: "A", capacity: seatCount(noSectionCap, "A") });
+      }
       toast.success("Seats updated.", { autoClose: 2000 });
       onSaved();
       onClose();
@@ -118,22 +124,31 @@ function EditSeatsModal({
           </div>
         ) : (
           <div className="space-y-3 mb-5">
-            <p className="text-sm text-gray-600">
-              Seats belong to the sections of a class, and {cls.name} has none here. Add a section with its seats in Academics, then it appears on this card.
-            </p>
+            <p className="text-xs text-gray-500">This class has no section yet. Saving makes section A with these seats; you can rename it in Classes & Sections.</p>
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-gray-700 w-20 font-medium">Total seats</span>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={noSectionCap}
+                onChange={(e) => setNoSectionCap(e.target.value)}
+                className="flex-1 h-9 border border-gray-200 rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
+            </div>
           </div>
         )}
 
         <div className="flex gap-2 justify-end">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
-          {hasSection && <button
+          <button
             onClick={handleSave}
             disabled={saving}
             className="px-4 py-2 text-sm font-medium bg-[var(--erp-primary)] text-white rounded-lg hover:bg-[var(--erp-primary-hover)] disabled:opacity-60 flex items-center gap-2"
           >
             {saving ? <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" /> : <Check size={13} />}
             Save
-          </button>}
+          </button>
         </div>
       </motion.div>
     </div>

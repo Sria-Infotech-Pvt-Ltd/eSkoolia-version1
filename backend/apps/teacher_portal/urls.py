@@ -1,4 +1,5 @@
 from django.urls import path
+from .exam_views import TeacherExamClassView, TeacherExamRollCallView, TeacherExamTimetableView
 from .grievances import TeacherGrievancesView
 from .library_views import (
     LibraryBookRequestsView,
@@ -32,12 +33,14 @@ from .views import (
     TeacherClassUpdateDeleteView,
     TeacherClassUpdatesView,
     TeacherMessagesView,
+    StudentReportCardView,
     StudentResultsView,
     # Sprint 8 — Marks Entry
     TeacherExamListView,
     TeacherExamStudentsView,
     TeacherExamMarksSaveView,
     TeacherExamMarksLockView,
+    TeacherExamRemarksView,
     # Sprint 8 — Notification Bell
     TeacherNotificationListView,
     TeacherNotificationMarkReadView,
@@ -69,6 +72,7 @@ urlpatterns = [
     path("lesson-topics/",               LessonTopicListView.as_view(),         name="teacher-lesson-topics"),
     # Sprint 6 — Student Results tab
     path("students/<int:pk>/results/",   StudentResultsView.as_view(),          name="teacher-student-results"),
+    path("students/<int:pk>/report-card/", StudentReportCardView.as_view(),     name="teacher-student-report-card"),
     # Sprint 7 — Notices & Messages
     path("notices/",                     TeacherNoticesView.as_view(),          name="teacher-notices"),
     path("messages/",                    TeacherMessagesView.as_view(),         name="teacher-messages"),
@@ -76,9 +80,13 @@ urlpatterns = [
     path("updates/",                     TeacherClassUpdatesView.as_view(),     name="teacher-class-updates"),
     path("updates/<int:pk>/",            TeacherClassUpdateDeleteView.as_view(), name="teacher-class-update-delete"),
     # Sprint 8 — Marks Entry
+    path("exam-timetable/",              TeacherExamTimetableView.as_view(),    name="teacher-exam-timetable"),
+    path("exam-roll-call/<int:pk>/",     TeacherExamRollCallView.as_view(),     name="teacher-exam-roll-call"),
+    path("exam-class/",                  TeacherExamClassView.as_view(),        name="teacher-exam-class"),
     path("exam-marks/",                  TeacherExamListView.as_view(),         name="teacher-exam-marks-list"),
     path("exam-marks/students/",         TeacherExamStudentsView.as_view(),     name="teacher-exam-marks-students"),
     path("exam-marks/save/",             TeacherExamMarksSaveView.as_view(),    name="teacher-exam-marks-save"),
+    path("exam-marks/remarks/",          TeacherExamRemarksView.as_view(),      name="teacher-exam-marks-remarks"),
     path("exam-marks/lock/",             TeacherExamMarksLockView.as_view(),    name="teacher-exam-marks-lock"),
     # Sprint 8 — Notification Bell
     path("notifications/",               TeacherNotificationListView.as_view(),         name="teacher-notifications"),

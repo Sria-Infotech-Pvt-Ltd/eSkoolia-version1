@@ -1866,15 +1866,7 @@ class AIMessageTemplateSerializer(serializers.ModelSerializer):
 
 class AIGenerateRequestSerializer(serializers.Serializer):
     lead_id = serializers.IntegerField()
-    template_id = serializers.IntegerField(required=False)
-    next_step = serializers.CharField(required=False, default="schedule campus visit")
-    tone_preferences = serializers.DictField(required=False, default=dict)
-
-
-class AIGenerateResponseSerializer(serializers.Serializer):
-    variant_a = serializers.CharField()
-    variant_b = serializers.CharField()
-    prompt_used = serializers.CharField()
+    turn = serializers.IntegerField(required=False, default=0, min_value=0)
 
 
 # ──────────────────────────────────────────────────────────────────────────────

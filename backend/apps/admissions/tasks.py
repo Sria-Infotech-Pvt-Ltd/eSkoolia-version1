@@ -33,7 +33,7 @@ def process_bulk_job(self, job_id: int) -> dict:
     Idempotent: skips leads that already have a ContactLog for this job.
     Retries up to 3× with exponential backoff on transient errors.
     """
-    from apps.admissions.models import AdmissionInquiry, BulkJob
+    from apps.admissions.models import INQUIRY_STATUS_CHOICES, AdmissionInquiry, BulkJob
     from apps.admissions.providers import get_sms_adapter
     from apps.admissions.services import record_contact, set_stage, stage_problem
 
@@ -117,9 +117,12 @@ def process_bulk_job(self, job_id: int) -> dict:
                 inquiry.save(update_fields=["assigned", "updated_at"])
 
             elif job.action == "update_status":
-                if problem := stage_problem(inquiry, job.payload["status"]):
+                wanted = job.payload["status"]
+                if wanted not in dict(INQUIRY_STATUS_CHOICES):
+                    raise ValueError("This status does not exist.")
+                if problem := stage_problem(inquiry, wanted):
                     raise ValueError(problem)
-                set_stage(inquiry, job.payload["status"], job.created_by)
+                set_stage(inquiry, wanted, job.created_by)
 
             elif job.action == "update_stage":
                 from apps.admissions.models import PipelineStage

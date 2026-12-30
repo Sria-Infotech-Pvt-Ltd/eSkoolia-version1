@@ -148,6 +148,9 @@ def save_marks(*, school, academic_year, exam_term_id, class_id, subject_id, row
             saved += 1
         ExamMarkRegisterPart.objects.filter(register__in=[one for one in before.values() if one.pk]).delete()
         ExamMarkRegisterPart.objects.bulk_create(parts, batch_size=500)
+        from . import moderation  # reads this module too
+        moderation.after_saving(school.id, ExamMarkRegister.objects.filter(
+            school=school, exam_term_id=exam_term_id, school_class_id=class_id, subject_id=subject_id, student_id__in=[one[0].id for one in plan]))
     return {"saved": saved, "not_entered": waiting, "partly_entered": partly}
 
 
@@ -213,6 +216,26 @@ def unlock(*, school, exam_term_id, class_id, section_id, subject_id):
     return (sheets.filter(section_id=section_id) if section_id else sheets).update(is_locked=False, locked_at=None, submitted_by=None)
 
 
+def average_percents(school_id, class_id, student_ids, *, academic_year=None, subject_ids=None):
+    """{student id: average percent of the marks entered this year}; absences and half-filled sheets do not count."""
+    registers = ExamMarkRegister.objects.filter(
+        school_id=school_id, school_class_id=class_id, student_id__in=student_ids, is_absent=False).annotate(entered=Count("parts"))
+    if academic_year:
+        registers = registers.filter(academic_year=academic_year)
+    if subject_ids is not None:
+        registers = registers.filter(subject_id__in=subject_ids)
+    full = {}
+    for setup in ExamSetup.objects.filter(school_id=school_id, school_class_id=class_id):
+        total, columns = full.get((setup.exam_term_id, setup.section_id, setup.subject_id), (Decimal("0"), 0))
+        full[(setup.exam_term_id, setup.section_id, setup.subject_id)] = (total + setup.exam_mark, columns + 1)
+    percents = {}
+    for register in registers:
+        out_of, columns = full.get((register.exam_term_id, register.section_id, register.subject_id), (0, 0))
+        if out_of and not 0 < register.entered < columns:
+            percents.setdefault(register.student_id, []).append(register.total_marks * HUNDRED / out_of)
+    return {student_id: round(float(sum(all_) / len(all_)), 1) for student_id, all_ in percents.items()}
+
+
 def results_of(student, *, published_only):
     """Every subject mark of a student, newest exam first. Parents only see exams whose result is published."""
     registers = list(ExamMarkRegister.objects.filter(student=student, school_id=student.school_id).select_related(
@@ -247,6 +270,6 @@ def results_of(student, *, published_only):
             "absent": register.is_absent, "exam_date": dates[key].isoformat() if key in dates else None,
             "grade": register.total_gpa_grade or (grade.name if grade else ""),
             "pass_fail": "Absent" if register.is_absent else "Pass" if register.total_marks >= need else "Fail",
-            "remarks": register.teacher_remarks,
+            "remarks": register.teacher_remarks, "exam_term_id": register.exam_term_id, "academic_year_id": register.academic_year_id,
         })
     return rows

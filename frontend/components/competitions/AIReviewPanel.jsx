@@ -20,6 +20,31 @@ const SECTIONS = [
   { key: 'Practical Tips',       icon: '💡', accent: 'from-sky-100 to-sky-50',         bar: 'bg-sky-500' },
 ];
 
+/** Reviews for these rows of one event, in the same order. `turn` 1, 2, … gives another wording. */
+export async function writeReviews(rows, competition, turn = 0) {
+  const answers = [];
+  // The server takes up to 50 children at a time.
+  for (let i = 0; i < rows.length; i += 50) {
+    const data = await competitionsApi.generateReviews({
+      items: rows.slice(i, i + 50).map((row) => ({
+        student_id: row.student_id,
+        competition_id: competition?.id,
+        student_name: row._student?.full_name,
+        student_class: row._student?.class_name,
+        competition_name: competition?.name,
+        competition_type: competition?.comp_type,
+        competition_level: competition?.level,
+        position: row.position,
+        points: Number(row.points) || 0,
+        personal_contribution: row.personal_contribution || '',
+        turn,
+      })),
+    });
+    answers.push(...data.results);
+  }
+  return answers.map((a) => ({ text: a.review, meta: { cache_hit: a.cache_hit, fallback: a.fallback, turn } }));
+}
+
 export default function AIReviewPanel({ row, competition, onAi, onAiBusyChange }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -29,36 +54,10 @@ export default function AIReviewPanel({ row, competition, onAi, onAiBusyChange }
     if (!row.position) { setError('Pick a position first.'); return; }
     setBusy(true); setError(''); onAiBusyChange?.((n) => (typeof n === 'number' ? n + 1 : 1));
     try {
-      const payload = {
-        items: [{
-          student_id: row.student_id,
-          competition_id: competition?.id,
-          student_name: row._student?.full_name,
-          student_class: row._student?.class_name,
-          competition_name: competition?.name,
-          competition_type: competition?.comp_type,
-          competition_level: competition?.level,
-          position: row.position,
-          points: row.points,
-          personal_contribution: row.personal_contribution || '',
-        }],
-      };
-      let text = '';
-      let meta = { cache_hit: false, fallback: false };
-      try {
-        const data = await competitionsApi.generateReviews(payload);
-        const first = data?.results?.[0] || data?.[0] || data;
-        text = first?.review || first?.ai_response || first?.text || '';
-        meta = { cache_hit: !!first?.cache_hit, fallback: !!first?.fallback };
-      } catch (_apiErr) {
-        // Silent local fallback — no scary "backend unreachable" banner.
-        text = '';
-      }
-      if (!text) {
-        text = buildLocalFallback(row, competition);
-        meta = { cache_hit: false, fallback: true };
-      }
-      onAi(text, meta);
+      const [first] = await writeReviews([row], competition, row.ai_response ? (row.ai_meta?.turn ?? 0) + 1 : 0);
+      onAi(first.text, first.meta);
+    } catch (problem) {
+      setError(problem?.message || 'The review could not be written. Please try again.');
     } finally {
       setBusy(false);
       onAiBusyChange?.((n) => (typeof n === 'number' ? Math.max(0, n - 1) : 0));
@@ -166,43 +165,6 @@ function parseSections(text) {
     out[title] = text.slice(start, end).trim();
   }
   return out;
-}
-
-function buildLocalFallback(row, competition) {
-  const name = row._student?.full_name || 'the student';
-  const comp = competition?.name || 'the competition';
-  const pos  = row.position;
-  if (pos === 'Not Participated') {
-    return `Performance Review
-
-Compliment: We appreciate ${name}'s presence in the school community.
-
-Performance Summary: ${name} did not take part in ${comp} this time. Participation builds confidence, friendships, and resilience.
-
-Encouragement: There is always a next chance to shine.
-
-Practical Tips: Try a small role next time. Cheer for a friend on stage. Sign up for a beginner-friendly category.`;
-  }
-  if (pos === 'Participation' || pos === 'Consolation') {
-    return `Performance Review
-
-Compliment: ${name} showed wonderful spirit in ${comp}.
-
-Performance Summary: Effort and a positive attitude were on full display, which is exactly how growth begins.
-
-Encouragement: Keep showing up — every step forward counts.
-
-Practical Tips: Practise a little each week. Ask for feedback. Set one tiny goal before the next event.`;
-  }
-  return `Performance Review
-
-Compliment: A wonderful achievement, ${name}!
-
-Performance Summary: Strong preparation and composure helped earn the ${pos} position in ${comp}. A small refinement around consistency will take you further still.
-
-Encouragement: Wonderful work — keep that momentum going!
-
-Practical Tips: Keep a short practice journal. Review your best moments. Mentor a peer to deepen your own learning.`;
 }
 
 function Badge({ tone, children }) {

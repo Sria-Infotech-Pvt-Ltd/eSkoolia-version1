@@ -29,7 +29,7 @@ export const EMPTY_PRINT_BRANDING: PrintBranding = {
   declarations: {},
 };
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);

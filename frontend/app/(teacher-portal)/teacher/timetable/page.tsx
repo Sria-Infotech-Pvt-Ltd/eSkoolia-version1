@@ -192,7 +192,7 @@ export default function TeacherTimetablePage() {
           <Skeleton w={160} h={11} />
           <div style={{ marginTop: 8 }}><Skeleton w={280} h={24} /></div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 12, marginBottom: 24 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 12, marginBottom: 24 }}>
           {[1,2,3,4].map(i => (
             <div key={i} style={{ background: '#fff', borderRadius: 12, padding: '14px 16px', border: '1px solid var(--line,#dbe4f0)' }}>
               <Skeleton w="60%" h={9} />
@@ -270,7 +270,7 @@ export default function TeacherTimetablePage() {
           My <em style={{ fontWeight: 400, color: 'var(--brand,#6D4AFF)', fontStyle: 'italic' }}>Timetable</em>
         </h1>
         <p style={{ fontSize: 12, color: 'var(--muted,#5B5E72)', marginTop: 4 }}>
-          Week of {data.week_of} &nbsp;·&nbsp; Mon–Sat
+          Week of {new Date(`${data.week_of}T00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })} &nbsp;·&nbsp; Mon–Sat
         </p>
       </div>
 
@@ -290,7 +290,7 @@ export default function TeacherTimetablePage() {
       )}
 
       {/* ── KPI row ───────────────────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 12, marginBottom: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 12, marginBottom: 20 }}>
         <KpiCard
           label="Teaching periods"
           value={data.kpis.total_periods}

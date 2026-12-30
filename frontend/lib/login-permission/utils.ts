@@ -50,11 +50,3 @@ export function cn(
 }
 
 /** Generates a random-looking password string for mock purposes */
-export function genTempPassword(): string {
-  const chars =
-    'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%';
-  return Array.from(
-    { length: 12 },
-    () => chars[Math.floor(Math.random() * chars.length)]
-  ).join('');
-}

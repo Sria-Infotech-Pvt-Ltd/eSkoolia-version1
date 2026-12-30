@@ -92,7 +92,7 @@ function suggestNotes(form, houseA, houseB) {  const typeBlurb = {
   }[form.comp_type] || '';
   const lvl = (LEVELS.find((l) => l[0] === form.level)?.[1]) || '';
   const parts = [
-    `Event: ${form.name || '(untitled)'} · ${lvl}${form.location ? ' at ' + form.location : ''}.`,
+    `${form.name ? `Event: ${form.name}` : 'Event'} · ${lvl}${form.location ? ' at ' + form.location : ''}.`,
     typeBlurb,
   ];
   if (form.level === 'inter_house' && houseA && houseB) {

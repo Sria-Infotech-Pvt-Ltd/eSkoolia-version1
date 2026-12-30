@@ -1,7 +1,7 @@
 import re
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.db.models import ProtectedError, Sum, Q, F, ExpressionWrapper, DecimalField, Subquery, OuterRef, Count
+from django.db.models import ProtectedError, Sum, Q, F, ExpressionWrapper, DecimalField, Subquery, OuterRef, Count, Value, prefetch_related_objects
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from rest_framework.views import APIView
@@ -12,6 +12,7 @@ from datetime import date, timedelta
 import csv
 from django.utils import timezone
 
+from apps.core.refusals import refuse
 from .models import FeesGroup, FeesType, FeeAssignment, Payment, TermSettings, FeeSchedule, ConcessionRule, LateFeeRule, PaymentReconciliation, DueInteraction, AuditEvent
 from .serializers import FeesGroupSerializer, FeesTypeSerializer, FeeAssignmentSerializer, PaymentSerializer, TermSettingsSerializer, FeeScheduleSerializer, ConcessionRuleSerializer, LateFeeRuleSerializer, PaymentReconciliationSerializer, DueInteractionSerializer
 from .services import FeeService, FeeServiceError, PENDING_PAYMENT_STATUSES, SCHOOL_TZ, paid_between, schedule_total, school_today, split_amount
@@ -447,14 +448,13 @@ class PaymentReceiptAPIView(BaseFeeAPIView):
 class FeeAssignmentOverdueAPIView(BaseFeeAPIView):
     def get(self, request):
         today = school_today()
-        # This is inefficient and should be optimized with annotations
-        all_assignments = FeeAssignment.objects.filter(
-            academic_year__school=request.user.school,
-            due_date__lt=today
-        ).prefetch_related('payments')
-
-        overdue = [a for a in all_assignments if a.status != 'paid']
-        
+        nothing = Value(Decimal("0.00"), output_field=DecimalField(max_digits=12, decimal_places=2))
+        overdue = (
+            FeeAssignment.objects.filter(academic_year__school=request.user.school, due_date__lt=today)
+            .annotate(paid_so_far=Coalesce(Sum("payments__amount_paid", filter=Q(payments__status="posted")), nothing))
+            .filter(paid_so_far__lt=F("amount") - F("discount_amount") - F("concession_amount"))
+            .select_related("fees_type").prefetch_related("payments").order_by("due_date", "id")
+        )
         return self.get_paginated_response(overdue, FeeAssignmentSerializer, request)
 
 def _user_display_name(user):
@@ -517,7 +517,7 @@ class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
             assignments_qs = assignments_qs.filter(academic_year=current_year)
         assignments_qs = assignments_qs.select_related(
             "student", "student__current_class", "student__current_section", "fees_type"
-        ).prefetch_related("payments", "ledger_entries", "ledger_entries__created_by")
+        ).annotate(paid_so_far=Sum("payments__amount_paid", filter=Q(payments__status="posted")))
 
         # ── Aggregate dues per student ─────────────────────────────────────────
         per_student = {}
@@ -529,7 +529,7 @@ class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
 
         for a in assignments_qs:
             net = (a.amount or Decimal("0.00")) - (a.discount_amount or Decimal("0.00")) - (a.concession_amount or Decimal("0.00"))
-            paid = sum((p.amount_paid for p in a.payments.all() if p.status == "posted"), Decimal("0.00"))
+            paid = a.paid_so_far or Decimal("0.00")
             total_net_all += net
             total_paid_all += paid
 
@@ -556,6 +556,10 @@ class FeeAssignmentDuesRemindersAPIView(BaseFeeAPIView):
             if paid > Decimal("0.00"):
                 entry["has_partial"] = True
             entry["assignments"].append(a)
+
+        # The log is needed only for what is owed, not for every charge of the year.
+        owed = [a for data in per_student.values() for a in data["assignments"]]
+        prefetch_related_objects(owed, "ledger_entries__created_by")
 
         # ── Build student rows ─────────────────────────────────────────────────
         students_payload = []
@@ -801,10 +805,7 @@ class TermSettingsListCreateAPIView(BaseFeeAPIView):
                     for term_data in request.data:
                         term_num = term_data.get("term_number")
                         if term_num is None:
-                            return Response(
-                                {"success": False, "message": "term_number is required for all elements."},
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
+                            return refuse({"success": False, "message": "term_number is required for all elements."})
                         incoming_term_numbers.add(term_num)
 
                         existing_obj = existing_map.get(term_num)
@@ -840,14 +841,11 @@ class TermSettingsListCreateAPIView(BaseFeeAPIView):
                                     context={"request": request}
                                 )
                                 if not serializer.is_valid():
-                                    return Response(
-                                        {
+                                    return refuse({
                                             "success": False,
                                             "message": f"Validation failed at term {term_num}.",
                                             "errors": serializer.errors,
-                                        },
-                                        status=status.HTTP_400_BAD_REQUEST,
-                                    )
+                                        })
                                 serializer.save()
                                 saved_data.append(serializer.data)
                                 update_count += 1
@@ -861,14 +859,11 @@ class TermSettingsListCreateAPIView(BaseFeeAPIView):
                                 context={"request": request}
                             )
                             if not serializer.is_valid():
-                                return Response(
-                                    {
+                                return refuse({
                                         "success": False,
                                         "message": f"Validation failed at term {term_num}.",
                                         "errors": serializer.errors,
-                                    },
-                                    status=status.HTTP_400_BAD_REQUEST,
-                                )
+                                    })
                             serializer.save(created_by=request.user)
                             saved_data.append(serializer.data)
                             create_count += 1
@@ -1341,7 +1336,7 @@ class DueInteractionListCreateAPIView(BaseFeeAPIView):
     def get(self, request):
         school = request.user.school
         student_id = request.query_params.get('student')
-        qs = DueInteraction.objects.filter(student__school=school)
+        qs = DueInteraction.objects.filter(student__school=school).select_related("created_by")
         if student_id:
             qs = qs.filter(student_id=student_id)
         serializer = DueInteractionSerializer(qs.order_by('-created_at'), many=True)

@@ -18,6 +18,8 @@ export interface StudentFacts extends StudentState {
   email?: string;
   photo?: string | null;
   address_line?: string;
+  /** The role may not see where the student lives; the server left those answers empty. */
+  private_hidden?: boolean;
   landmark?: string;
   city?: string;
   district?: string;
@@ -97,7 +99,7 @@ export function StudentRecord({ student: s, overview, className, guardian, loadA
             <ProRow label="Date of birth">{s.date_of_birth && <>{day(s.date_of_birth)}<small>{ageOf(s.date_of_birth)}</small></>}</ProRow>
             <ProRow label="Gender">{capital(s.gender)}</ProRow>
             <ProRow label="Blood group">{s.blood_group}</ProRow>
-            <ProRow label="Religion">{s.religion}</ProRow>
+            <ProRow label="Religion">{s.private_hidden ? "Hidden for your role" : s.religion}</ProRow>
             <ProRow label="Nationality">{s.nationality}</ProRow>
             <ProRow label="Mother tongue">{s.mother_tongue}</ProRow>
           </ProRows>
@@ -138,7 +140,7 @@ export function StudentRecord({ student: s, overview, className, guardian, loadA
           <ProRows>
             <ProRow label="Student phone">{tel(s.phone)}</ProRow>
             <ProRow label="Email">{s.email && <a href={`mailto:${s.email}`}>{s.email}</a>}</ProRow>
-            <ProRow label="Address">{address}</ProRow>
+            <ProRow label="Address">{s.private_hidden ? "Hidden for your role" : address}</ProRow>
           </ProRows>
         </ProCard>
 

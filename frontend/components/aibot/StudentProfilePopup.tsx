@@ -78,6 +78,7 @@ function ScoreBadge({ score }: { score: number }) {
 }
 
 export function StudentProfilePopup({ student, onClose }: { student: StudentResult; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   const briefRef = useRef<HTMLDivElement>(null);
   const [profile, setProfile] = useState<ProfileData | null>(null);
@@ -260,7 +261,11 @@ export function StudentProfilePopup({ student, onClose }: { student: StudentResu
               <HeaderBtn icon={<GraduationCap size={13} strokeWidth={2} />} label="Profile page" />
             </a>
             <HeaderBtn icon={<Printer size={13} strokeWidth={2} />} label="Print brief" onClick={() => { if (briefRef.current) void printElement(briefRef.current, `Student brief: ${student.name}`); }} />
-            <HeaderBtn icon={<Share2 size={13} strokeWidth={2} />} label="Share" />
+            <HeaderBtn
+              icon={<Share2 size={13} strokeWidth={2} />}
+              label={copied ? 'Link copied' : 'Copy link'}
+              onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/students/list?id=${student.id}`).then(() => setCopied(true), () => undefined); }}
+            />
           </div>
           <button onClick={onClose} style={{ background: 'var(--bg-2)', border: 'none', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginLeft: 4 }}>
             <X size={15} color="var(--ink-2)" />

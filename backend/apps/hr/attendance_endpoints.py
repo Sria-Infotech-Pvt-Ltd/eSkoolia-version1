@@ -196,7 +196,7 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        rows_qs = list(queryset.order_by("attendance_date", "staff_id"))
+        rows_qs = list(queryset.select_related("staff__department", "staff__designation").order_by("attendance_date", "staff_id"))
 
         # ---- School name ----
         school_name = "School"
@@ -370,6 +370,7 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
 
         multi_dept = len({dept_of(a) for a in rows_sorted}) > 1
 
+        looks = {}
         from itertools import groupby
         current_row = header_row_idx + 1
         sno = 0
@@ -419,6 +420,11 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
                 ]
                 for i, val in enumerate(values, start=1):
                     cell = ws.cell(row=current_row, column=i, value=val)
+                    # A year of attendance is over a million cells; each look is worked out once.
+                    look = looks.get((i, status_text))
+                    if look is not None:
+                        cell._style = look
+                        continue
                     cell.border = border
                     if i == 2:  # Date
                         cell.number_format = "DD MMM YYYY"
@@ -432,6 +438,7 @@ class StaffAttendanceExportAPIView(StaffAttendancePermissionMixin, APIView):
                     if style:
                         cell.fill = PatternFill("solid", fgColor=style["bg"])
                         cell.font = Font(name="Calibri", size=10, color=style["fg"])
+                    looks[(i, status_text)] = cell._style
                 current_row += 1
 
         if current_row > header_row_idx + 1:
