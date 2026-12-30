@@ -52,7 +52,7 @@ function EditSeatsModal({
   const [values, setValues] = useState<Record<number, string>>(
     Object.fromEntries(cls.sections.map((s) => [s.id, String(s.capacity)]))
   );
-  const [noSectionCap, setNoSectionCap] = useState(String(cls.capacity));
+  const [noSectionCap, setNoSectionCap] = useState("");
   const [saving, setSaving] = useState(false);
 
   const hasSection = cls.sections.length > 0;
@@ -60,27 +60,21 @@ function EditSeatsModal({
   const handleSave = async () => {
     setSaving(true);
     try {
+      const seatCount = (value: string, name: string) => {
+        const capacity = Number(value);
+        if (!Number.isInteger(capacity) || capacity < 1 || capacity > 200) throw new Error(`Section ${name}: enter 1 to 200 seats.`);
+        return capacity;
+      };
+      const save = (path: string, method: string, body: object) =>
+        apiRequestWithRefresh(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (hasSection) {
-        await Promise.all(
-          cls.sections.map((sec) => {
-            const cap = parseInt(values[sec.id] ?? String(sec.capacity), 10);
-            if (isNaN(cap) || cap < 1) throw new Error(`Invalid capacity for section ${sec.name}`);
-            return apiRequestWithRefresh(`/api/v1/core/sections/${sec.id}/`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ capacity: cap }),
-            });
-          })
-        );
+        const seats = cls.sections
+          .map((sec) => ({ sec, capacity: seatCount(values[sec.id] ?? String(sec.capacity), sec.name) }))
+          .filter(({ sec, capacity }) => capacity !== sec.capacity);
+        await Promise.all(seats.map(({ sec, capacity }) => save(`/api/v1/core/sections/${sec.id}/`, "PATCH", { capacity })));
       } else {
         // Seats belong to sections, so the first section is made with them.
-        const cap = parseInt(noSectionCap, 10);
-        if (isNaN(cap) || cap < 1) throw new Error("Enter a valid number of seats.");
-        await apiRequestWithRefresh("/api/v1/core/sections/", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ school_class: cls.id, name: "A", capacity: cap }),
-        });
+        await save("/api/v1/core/sections/", "POST", { school_class: cls.id, name: "A", capacity: seatCount(noSectionCap, "A") });
       }
       toast.success("Seats updated.", { autoClose: 2000 });
       onSaved();
@@ -136,7 +130,7 @@ function EditSeatsModal({
               <input
                 type="number"
                 min={1}
-                max={500}
+                max={200}
                 value={noSectionCap}
                 onChange={(e) => setNoSectionCap(e.target.value)}
                 className="flex-1 h-9 border border-gray-200 rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
@@ -269,7 +263,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
   const filteredClasses = visibleClasses.filter((c) => {
     if (portfolioFilter === "active")      return c.pipelineCount > 0;
     if (portfolioFilter === "overdue")     return c.overdueCount > 0;
-    if (portfolioFilter === "almost-full") return c.capacity > 0 && c.enrolledCount / c.capacity >= 0.7;
+    if (portfolioFilter === "almost-full") return c.capacity > 0 && c.seatsFilled / c.capacity >= 0.7;
     return true;
   });
 
@@ -278,7 +272,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
     all:         visibleClasses.length,
     active:      visibleClasses.filter((c) => c.pipelineCount > 0).length,
     overdue:     visibleClasses.filter((c) => c.overdueCount > 0).length,
-    "almost-full": visibleClasses.filter((c) => c.capacity > 0 && c.enrolledCount / c.capacity >= 0.7).length,
+    "almost-full": visibleClasses.filter((c) => c.capacity > 0 && c.seatsFilled / c.capacity >= 0.7).length,
   };
 
   const allPipeline = visibleClasses.reduce((s, c) => s + c.pipelineCount, 0);
@@ -372,12 +366,12 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
                     <span className="text-xs font-semibold text-gray-800 truncate">All Classes</span>
                   </div>
                   <div className="text-lg font-bold text-indigo-600">{allPipeline}</div>
-                  <div className="text-[10px] text-gray-500">pipeline · {allEnrolled} enrolled</div>
+                  <div className="text-[10px] text-gray-500">pipeline · {allEnrolled} converted</div>
                 </motion.button>
 
                 {/* Per-class cards */}
                 {filteredClasses.map((cls) => {
-                  const pct = cls.capacity > 0 ? Math.min(100, Math.round((cls.enrolledCount / cls.capacity) * 100)) : 0;
+                  const pct = cls.capacity > 0 ? Math.min(100, Math.round((cls.seatsFilled / cls.capacity) * 100)) : 0;
                   const isSelected = selectedClassId === cls.id;
                   return (
                     <motion.div
@@ -403,7 +397,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
                       </div>
                       <div className="text-lg font-bold text-gray-800">{cls.pipelineCount}</div>
                       <div className="text-[10px] text-gray-400 mb-1.5">
-                        {cls.enrolledCount}/{cls.capacity} seats
+                        {cls.capacity > 0 ? `${cls.seatsFilled}/${cls.capacity} seats` : "Seats not set"}
                       </div>
                       {/* Capacity bar */}
                       <div className="h-1 bg-gray-100 rounded-full overflow-hidden">

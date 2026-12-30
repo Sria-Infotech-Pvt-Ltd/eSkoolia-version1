@@ -8,13 +8,13 @@ import {
   FileText,
   Search as SearchIcon,
   Plus,
-  X,
 } from "lucide-react";
 import { useAllDepartments, useStaff } from "@/hooks/useHrApi";
 import { BulkImport } from "@/components/common/BulkImport";
 import { ExportButton } from "@/components/common/ExportButton";
 import { downloadCsv, type CsvColumn } from "@/lib/csv";
 import { StaffProfile } from "@/components/hr/StaffProfile";
+import { rememberOpenProfile } from "@/lib/profile-facts";
 import { employmentType, grossMonthly } from "@/lib/staff-pay";
 import { usePermissions } from "@/hooks/usePermissions";
 import { apiRequestWithRefreshResponse } from "@/lib/api-auth";
@@ -169,9 +169,10 @@ function DepartmentAccordion({
                   return (
                     <tr
                       key={s.id}
-                      className={`border-t border-[#EEF0F4] hover:bg-[#FAFAFD] ${sel ? "bg-[#F4F1FF]" : ""}`}
+                      onClick={() => onView(s)}
+                      className={`border-t border-[#EEF0F4] cursor-pointer hover:bg-[#FAFAFD] ${sel ? "bg-[#F4F1FF]" : ""}`}
                     >
-                      <td className="pl-4 py-3 align-middle">
+                      <td className="pl-4 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={sel}
@@ -221,7 +222,7 @@ function DepartmentAccordion({
                       <td className="py-3 font-[700] text-[#15172A]">
                         {formatSalary(grossMonthly(s))}
                       </td>
-                      <td className="pr-4 py-3">
+                      <td className="pr-4 py-3" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-1.5 text-[#64748B]">
                           <IconBtn title="View" onClick={() => onView(s)}>
                             <Eye size={15} />
@@ -290,35 +291,6 @@ function IconBtn({
   );
 }
 
-// ─── profile drawer ──────────────────────────────────────────────────────
-function ProfileDrawer({ staff, onClose }: { staff: Staff | null; onClose: () => void }) {
-  if (!staff) return null;
-  return (
-    <div className="fixed inset-0 z-[900] flex justify-end bg-black/35" onClick={onClose}>
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label="Staff profile"
-        className="w-[520px] max-w-[96vw] h-full bg-[#FAFAFB] overflow-auto shadow-[-20px_0_45px_-26px_rgba(15,23,42,.55)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3">
-          <strong className="text-[14px] text-[#15172A]">Staff profile</strong>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 grid place-items-center rounded-full text-slate-500 hover:bg-slate-100"
-            aria-label="Close"
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="px-4 pb-6"><StaffProfile staffId={staff.id} /></div>
-      </aside>
-    </div>
-  );
-}
-
 // ─── page ────────────────────────────────────────────────────────────────────
 const SELECT = "h-9 px-2 border border-[#E8E8EE] rounded-[9px] bg-white text-[13px] w-full";
 const NO_FILTERS = { department: "", status: "", employment: "", present: "", files: "" };
@@ -334,7 +306,7 @@ export default function HrDirectoryPage() {
   const [openDeptId, setOpenDeptId] = useState<number | string | null>(null);
   const [expandAllMode, setExpandAllMode] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [profile, setProfile] = useState<Staff | null>(null);
+  const [profileId, setProfileId] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
@@ -413,6 +385,13 @@ export default function HrDirectoryPage() {
     else setSelected(new Set(staffList.map((s) => s.id)));
   };
 
+  const openProfile = (id: number | null) => { setProfileId(id); rememberOpenProfile("staff", id); };
+  // Back from the edit form, or a link to one person.
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("staff"));
+    if (id > 0) setProfileId(id);
+  }, []);
+
   const runSearch = () => { setSubmittedSearch(search.trim()); setSelected(new Set()); };
 
   // The first click asks, the second one does it.
@@ -463,7 +442,7 @@ export default function HrDirectoryPage() {
         <div>
           <h1 className="erp-title">Staff <em>List &amp; Onboarding</em></h1>
           <p className="erp-sub">
-            Department parent accordions with staff child rows, fast filters, and profile details in a side hover panel.
+            Everyone who works at the school, by department. Click a person to see or edit their profile.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -598,7 +577,7 @@ export default function HrDirectoryPage() {
           <div>
             <strong className="block text-[14px] text-[#15172A]">All Staff</strong>
             <span className="text-[12px] text-[#64748B]">
-              View opens a side hover panel. The table remains full width for large schools.
+              Click a person to open their full profile.
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -641,7 +620,7 @@ export default function HrDirectoryPage() {
                 selected={selected}
                 toggleSelect={toggleSelect}
                 selectMany={selectMany}
-                onView={setProfile}
+                onView={(s) => openProfile(s.id)}
               />
             );
           })}
@@ -689,7 +668,7 @@ export default function HrDirectoryPage() {
         </div>
       )}
 
-      <ProfileDrawer staff={profile} onClose={() => setProfile(null)} />
+      {profileId && <StaffProfile staffId={profileId} onClose={() => openProfile(null)} onChanged={refetchStaff} />}
     </div>
   );
 }

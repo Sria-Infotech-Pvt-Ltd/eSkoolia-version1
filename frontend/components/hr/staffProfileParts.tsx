@@ -1,11 +1,11 @@
 "use client";
 
 /** The pieces every tab of the staff profile is built from. */
-import type { LucideIcon } from "lucide-react";
 
 export const GRID = "repeat(auto-fit, minmax(160px, 1fr))";
 export const cardStyle: React.CSSProperties = {
-  background: "var(--bg-1)", border: "1px solid var(--bd)", borderRadius: 18, boxShadow: "var(--sh-1, none)", padding: "22px 24px", marginBottom: 18,
+  // Inside a profile the panel sets these (styles/profile-panel.css).
+  background: "var(--card-bg, var(--bg-1))", border: "1px solid var(--bd)", borderRadius: "var(--card-r, 18px)", boxShadow: "var(--sh-1, none)", padding: "var(--card-p, 22px 24px)", marginBottom: "var(--card-m, 18px)",
 };
 export const rowStyle: React.CSSProperties = {
   display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "9px 0", borderBottom: "1px solid var(--bd)", fontSize: 13, color: "var(--ink-1)",
@@ -36,22 +36,10 @@ export function Field({ label, value }: { label: string; value?: unknown }) {
   );
 }
 
-export function Section({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
-  return (
-    <div style={cardStyle}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-        <span style={{ color: "var(--pu, #6D4AFF)" }}><Icon size={16} /></span>
-        <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 650, color: "var(--ink-1)" }}>{title}</h3>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: GRID, gap: "16px 20px" }}>{children}</div>
-    </div>
-  );
-}
-
 export function Card({ title, empty, children }: { title: string; empty?: string | false; children?: React.ReactNode }) {
   return (
     <div style={cardStyle}>
-      <h3 style={{ margin: "0 0 8px", fontSize: 14.5, fontWeight: 650, color: "var(--ink-1)" }}>{title}</h3>
+      <h3 className="pro-card__title">{title}</h3>
       {empty ? <div style={quiet}>{empty}</div> : children}
     </div>
   );

@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 # Abstract base
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _with_country_code(phone: str) -> str:
+    """Enquiries keep 10-digit Indian numbers; the provider needs +91 in front."""
+    return f"+91{phone}" if len(phone) == 10 and phone.isdigit() else phone
+
+
 class AbstractSMSAdapter(ABC):
     is_stub = False
 
@@ -65,12 +70,12 @@ class TwilioAdapter(AbstractSMSAdapter):
 
     def send_sms(self, to: str, body: str) -> dict[str, Any]:
         client = self._client()
-        message = client.messages.create(body=body, from_=self.from_number, to=to)
+        message = client.messages.create(body=body, from_=self.from_number, to=_with_country_code(to))
         return {"message_id": message.sid, "status": message.status}
 
     def send_whatsapp(self, to: str, body: str, template_id: str | None = None) -> dict[str, Any]:
         client = self._client()
-        wa_to = f"whatsapp:{to}" if not to.startswith("whatsapp:") else to
+        wa_to = f"whatsapp:{_with_country_code(to)}" if not to.startswith("whatsapp:") else to
         wa_from = self.whatsapp_from or f"whatsapp:{self.from_number}"
         message = client.messages.create(body=body, from_=wa_from, to=wa_to)
         return {"message_id": message.sid, "status": message.status}
@@ -81,7 +86,7 @@ class TwilioAdapter(AbstractSMSAdapter):
         call = client.calls.create(
             twiml="<Response><Say>This is a call from your school admissions team. Please hold.</Say></Response>",
             from_=from_number,
-            to=to,
+            to=_with_country_code(to),
         )
         return {"call_session_id": call.sid, "call_url": f"https://api.twilio.com/2010-04-01/Accounts/{self.account_sid}/Calls/{call.sid}.json"}
 

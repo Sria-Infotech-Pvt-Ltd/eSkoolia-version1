@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import date, timedelta
 
 import requests
 from django.core.cache import cache
@@ -30,6 +30,7 @@ from .models import (
     ComplaintEntry,
     ComplaintType,
     ComplaintSource,
+    CONTACT_CHANNEL_CHOICES,
     ContactLog,
     IdCardTemplate,
     PhoneCallLogEntry,
@@ -38,10 +39,12 @@ from .models import (
     PostalReceiveEntry,
     VisitorBookEntry,
 )
+from .services import documents_status_for, note_stage, log_contact as save_contact, record_contact
 from .serializers import (
     AdmissionFollowUpSerializer,
     AdmissionInquirySerializer,
     AdmissionPincodeLookupQuerySerializer,
+    LogContactSerializer,
     AdminSetupEntrySerializer,
     AIGenerateRequestSerializer,
     BulkJobSerializer,
@@ -368,6 +371,8 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         "action_email": "admin_section.admission_query.edit",
         "merge": "admin_section.admission_query.edit",
         "add_followup": "admin_section.admission_query.edit",
+        "log_contact": "admin_section.admission_query.edit",
+        "form_options": "admin_section.admission_query.view",
     }
 
     def get_queryset(self):
@@ -378,7 +383,7 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
             "source",
             "reference",
             "school_class",
-        ).prefetch_related("follow_ups__author")
+        ).prefetch_related("follow_ups__author", "students")
         if user.school_id:
             scoped = queryset.filter(school_id=user.school_id)
         else:
@@ -388,7 +393,10 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         date_from = query.get("date_from")
         date_to = query.get("date_to")
         source = query.get("source")
-        active_status = query.get("active_status") or query.get("status")
+        active_status = query.get("active_status")
+        stage = query.get("status")
+        if stage and stage.isdigit():  # older screens send the active flag as "status"
+            active_status, stage = active_status or stage, None
 
         if date_from:
             scoped = scoped.filter(query_date__gte=date_from)
@@ -398,6 +406,8 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
             scoped = scoped.filter(source_id=source)
         if active_status:
             scoped = scoped.filter(active_status=active_status)
+        if stage:
+            scoped = scoped.filter(status=stage)
         phone = query.get("phone")
         if phone:
             scoped = scoped.filter(phone=phone)
@@ -406,9 +416,19 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
             scoped = scoped.filter(
                 models.Q(full_name__icontains=search)
                 | models.Q(phone__icontains=search)
+                | models.Q(child_name__icontains=search)
             )
 
         return scoped
+
+    @action(detail=False, methods=["get"], url_path="form-options")
+    def form_options(self, request):
+        """Sources and references for the enquiry form. Admission staff need them without Admin Setup access."""
+        rows = AdminSetupEntry.objects.filter(school_id=request.user.school_id, type__in=["3", "4"]).order_by("name", "id")
+        data = {"sources": [], "references": []}
+        for row in rows:
+            data["sources" if row.type == "3" else "references"].append({"id": row.id, "type": row.type, "name": row.name})
+        return Response({"success": True, "data": data})
 
     def perform_create(self, serializer):
         user = self.request.user
@@ -426,13 +446,19 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
             instance.query_date = timezone.localdate()
         if instance.school_class_id and not instance.class_name:
             instance.class_name = instance.school_class.name
-        instance.save(update_fields=["query_date", "class_name", "updated_at"])
+        extra = note_stage(instance, "new", user)
+        instance.save(update_fields=["query_date", "class_name", "updated_at", *extra])
 
     def perform_update(self, serializer):
-        instance = serializer.save()
-        if instance.school_class_id and not instance.class_name:
-            instance.class_name = instance.school_class.name
-            instance.save(update_fields=["class_name", "updated_at"])
+        old_status, old_class = serializer.instance.status, serializer.instance.school_class_id
+        with transaction.atomic():
+            instance = serializer.save()
+            changed = note_stage(instance, old_status, self.request.user)
+            if instance.school_class_id and (instance.school_class_id != old_class or not instance.class_name):
+                instance.class_name = instance.school_class.name
+                changed.append("class_name")
+            if changed:
+                instance.save(update_fields=[*changed, "updated_at"])
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -475,18 +501,10 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
             raise PermissionDenied("Inquiry not found.")
 
     def _log_contact(self, inquiry, channel, body="", subject="", provider_id="", direction="outbound"):
-        ContactLog.objects.create(
-            inquiry=inquiry,
-            channel=channel,
-            direction=direction,
-            status="sent",
-            provider_message_id=provider_id,
-            body=body,
-            subject=subject,
-            performed_by=self.request.user,
+        record_contact(
+            inquiry, channel, self.request.user, direction=direction, status="sent",
+            provider_message_id=provider_id, body=body, subject=subject,
         )
-        inquiry.last_contacted_at = timezone.now()
-        inquiry.save(update_fields=["last_contacted_at"])
         AuditLog.objects.create(
             school=inquiry.school,
             actor=self.request.user,
@@ -558,19 +576,20 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
         target = self._get_school_inquiry(pk)
         source_id = request.data.get("source_id")
         if not source_id:
-            return Response({"success": False, "error": "source_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"success": False, "message": "Choose the duplicate to merge."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             source = AdmissionInquiry.objects.get(pk=source_id, school=target.school)
         except AdmissionInquiry.DoesNotExist:
-            return Response({"success": False, "error": "Source inquiry not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"success": False, "message": "The duplicate enquiry was not found."}, status=status.HTTP_404_NOT_FOUND)
         if source.pk == target.pk:
-            return Response({"success": False, "error": "Cannot merge an inquiry with itself."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"success": False, "message": "An enquiry cannot be merged with itself."}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
             # Fill empty fields in target from source
             mergeable_fields = [
                 "email", "address", "description", "child_name", "has_sibling_enrolled",
                 "sibling_name", "assigned", "source_id", "reference_id", "next_follow_up_date",
+                "school_class_id", "class_name", "query_date", "follow_up_date", "last_contacted_at", "visited_on",
             ]
             changed = []
             for field in mergeable_fields:
@@ -587,12 +606,26 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
                 target.note = (f"{target_note}\n[Merged] {source_note}".strip() if target_note else f"[Merged] {source_note}")
                 changed.append("note")
 
-            if changed:
-                target.save(update_fields=changed + ["updated_at"])
+            documents = {**source.documents, **target.documents}
+            if documents != target.documents:
+                target.documents = documents
+                target.documents_status = documents_status_for(documents)
+                changed += ["documents", "documents_status"]
 
-            # Reassign follow-ups from source to target
-            from apps.admissions.models import AdmissionFollowUp
-            AdmissionFollowUp.objects.filter(inquiry=source).update(inquiry=target)
+            # Keep the further stage of the two
+            stages = ["declined", "new", "contacted", "visited", "waitlisted", "enrolled"]
+            if stages.index(source.status) > stages.index(target.status):
+                old_status, target.status = target.status, source.status
+                target.active_status = source.active_status
+                changed += ["status", "active_status", *note_stage(target, old_status, request.user)]
+
+            if changed:
+                target.save(update_fields=list(dict.fromkeys(changed)) + ["updated_at"])
+
+            # Everything recorded on the duplicate moves over; deleting it would delete these too
+            for related in (source.follow_ups, source.contact_logs, source.consent_logs):
+                related.update(inquiry=target)
+            source.students.update(admission_inquiry=target)
 
             # Audit log
             AuditLog.objects.create(
@@ -606,6 +639,17 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
 
         ser = self.get_serializer(target)
         return Response({"success": True, "message": "Inquiries merged successfully.", "data": ser.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="log-contact")
+    def log_contact(self, request, pk=None):
+        """Save one call, visit or note with its follow-up date and stage in a single step."""
+        inquiry = self._get_school_inquiry(pk)
+        serializer = LogContactSerializer(data=request.data)
+        if not serializer.is_valid():
+            field_errors = self._normalize_field_errors(serializer.errors)
+            return self._validation_response(field_errors, self._first_error_message(field_errors))
+        save_contact(inquiry, actor=request.user, **serializer.validated_data)
+        return self._success_response("Update saved.", self.get_serializer(self.get_queryset().get(pk=inquiry.pk)).data)
 
     @action(detail=True, methods=["post"], url_path="followups")
     def add_followup(self, request, pk=None):
@@ -656,54 +700,46 @@ class AdmissionFollowUpViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, v
 
         return scoped.order_by("-created_at")
 
-    def perform_create(self, serializer):
-        user = self.request.user
-        inquiry_id = self.request.data.get("inquiry")
-        # Ensure the inquiry belongs to the user's school
-        if inquiry_id:
-            if not AdmissionInquiry.objects.filter(id=inquiry_id, school_id=user.school_id).exists():
-                raise PermissionDenied("Inquiry not found in your school.")
+    def _enquiry_changes(self):
+        """The dates and state sent with a follow-up. Checked before anything is saved."""
+        data, today, changes = self.request.data, timezone.localdate(), {}
 
-        instance = serializer.save(author=user)
-
-        follow_up_raw = self.request.data.get("follow_up_date")
-        follow_up_date = timezone.localdate()
-        if follow_up_raw:
+        def read_date(field, message):
             try:
-                follow_up_date = datetime.strptime(str(follow_up_raw), "%Y-%m-%d").date()
+                return date.fromisoformat(str(data[field])) if data.get(field) else None
             except ValueError as exc:
-                raise ValidationError({"follow_up_date": "Follow up date is invalid."}) from exc
+                raise ValidationError({field: message}) from exc
 
-        inquiry_updates = {
-            "follow_up_date": follow_up_date,
-        }
-
-        next_follow_up_date = self.request.data.get("next_follow_up_date")
-        active_status = self.request.data.get("active_status") or self.request.data.get("status")
-
-        if follow_up_date > timezone.localdate():
+        done_on = read_date("follow_up_date", "Follow up date is invalid.") or today
+        if done_on > today:
             raise ValidationError({"follow_up_date": "Follow-up date cannot be in the future."})
+        changes["follow_up_date"] = done_on
 
-        if next_follow_up_date:
-            try:
-                parsed_next = datetime.strptime(str(next_follow_up_date), "%Y-%m-%d").date()
-            except ValueError as exc:
-                raise ValidationError({"next_follow_up_date": "Next follow up date is invalid."}) from exc
-            if parsed_next < timezone.localdate():
+        if "next_follow_up_date" in data:
+            next_date = read_date("next_follow_up_date", "Next follow up date is invalid.")
+            if next_date and next_date < today:
                 raise ValidationError({"next_follow_up_date": "Next follow-up date cannot be in the past."})
-            if parsed_next < follow_up_date:
-                raise ValidationError({"next_follow_up_date": "Next follow-up date must be on or after the follow-up date."})
+            changes["next_follow_up_date"] = next_date
 
-        if next_follow_up_date:
-            inquiry_updates["next_follow_up_date"] = parsed_next
+        active_status = data.get("active_status") or data.get("status")
         if active_status:
-            inquiry_updates["active_status"] = active_status
+            if str(active_status) not in {"1", "2"}:
+                raise ValidationError({"active_status": "Choose Active or Inactive."})
+            changes["active_status"] = int(active_status)
+        return changes
 
-        # Keep lifecycle status update support for existing screens.
-        if instance.status_after:
-            inquiry_updates["status"] = instance.status_after
-
-        AdmissionInquiry.objects.filter(pk=instance.inquiry_id).update(**inquiry_updates)
+    def perform_create(self, serializer):
+        changes = self._enquiry_changes()
+        with transaction.atomic():
+            follow_up = serializer.save(author=self.request.user)
+            inquiry = follow_up.inquiry
+            old_status = inquiry.status
+            if follow_up.status_after:
+                changes["status"] = follow_up.status_after
+            for field, value in {**changes, "last_contacted_at": timezone.now()}.items():
+                setattr(inquiry, field, value)
+            extra = note_stage(inquiry, old_status, self.request.user)
+            inquiry.save(update_fields=[*changes, "last_contacted_at", "updated_at", *extra])
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -712,6 +748,9 @@ class AdmissionFollowUpViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, v
             return self._validation_response(field_errors, self._first_error_message(field_errors))
         try:
             self.perform_create(serializer)
+        except ValidationError as exc:
+            field_errors = self._normalize_field_errors(exc.detail)
+            return self._validation_response(field_errors, self._first_error_message(field_errors))
         except IntegrityError as exc:
             return self._integrity_response(exc)
         output = self.get_serializer(serializer.instance)
@@ -1707,7 +1746,8 @@ class BulkJobViewSet(viewsets.GenericViewSet,
 
         serializer = BulkJobSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({"success": False, "field_errors": serializer.errors}, status=400)
+            message = next(iter(serializer.errors.values()))[0]
+            return Response({"success": False, "message": message, "field_errors": serializer.errors}, status=400)
 
         job = serializer.save(school=school, created_by=user, status="pending")
         AuditLog.objects.create(
@@ -1804,91 +1844,99 @@ class AnalyticsOverviewView(APIView):
     write_code = "admin_section.admission_query.edit"
 
     def get(self, request):
-        from django.db.models import Count, Q
-        from django.db.models.functions import TruncMonth
-        from datetime import timedelta
+        from django.db.models import Count, Max, Q
+        from django.db.models.functions import Coalesce, Lower, Trim, TruncDate, TruncMonth
 
-        user = request.user
-        school_id = getattr(user, "school_id", None)
+        school_id = getattr(request.user, "school_id", None)
         if not school_id:
             return Response({"success": False, "message": "School context is required."}, status=status.HTTP_403_FORBIDDEN)
-        base_qs = AdmissionInquiry.objects.filter(school_id=school_id)
 
-        # Period filter
-        period = request.query_params.get("period", "all")
+        # An enquiry without a query date counts on the day it was entered.
+        every_enquiry = AdmissionInquiry.objects.filter(school_id=school_id).order_by().annotate(
+            asked_on=Coalesce("query_date", TruncDate("created_at")),
+        )
+        contacts = ContactLog.objects.filter(
+            inquiry__school_id=school_id, channel__in=[key for key, _ in CONTACT_CHANNEL_CHOICES],
+        ).order_by()
+
         today = timezone.localdate()
-        if period == "month":
-            base_qs = base_qs.filter(query_date__gte=today.replace(day=1))
-        elif period == "quarter":
-            base_qs = base_qs.filter(query_date__gte=today - timedelta(days=90))
-        elif period == "year":
-            base_qs = base_qs.filter(query_date__year=today.year)
+        since = {
+            "month": today.replace(day=1),
+            "quarter": today - timedelta(days=90),
+            "year": today.replace(month=1, day=1),
+        }.get(request.query_params.get("period", "all"))
+        base_qs = every_enquiry
+        if since:
+            base_qs = base_qs.filter(asked_on__gte=since)
+            contacts = contacts.filter(created_at__date__gte=since)
 
-        # Funnel counts
-        total = base_qs.count()
-        contacted = base_qs.exclude(status="new").count()
-        visited = base_qs.filter(status__in=["visited", "enrolled", "declined"]).count()
-        enrolled = base_qs.filter(status="enrolled").count()
-        declined = base_qs.filter(status="declined").count()
+        is_contacted = ~Q(status="new") | Q(last_contacted_at__isnull=False)
+        # A dropped enquiry counts as a visit only when the family really came.
+        is_visited = Q(status__in=["visited", "enrolled"]) | Q(visited_on__isnull=False)
+        is_enrolled = Q(status="enrolled")
 
-        # By pipeline status
-        by_status = list(
-            base_qs.values("status").annotate(count=Count("id")).order_by("status")
+        counts = base_qs.aggregate(
+            total=Count("id"),
+            contacted=Count("id", filter=is_contacted),
+            visited=Count("id", filter=is_visited),
+            enrolled=Count("id", filter=is_enrolled),
+            declined=Count("id", filter=Q(status="declined")),
+        )
+        total, contacted, visited, enrolled, declined = (
+            counts[key] for key in ("total", "contacted", "visited", "enrolled", "declined")
         )
 
-        # By source with enrolled count
+        by_status = list(base_qs.values("status").annotate(count=Count("id")).order_by("status"))
         by_source = list(
-            base_qs.values("source__name").annotate(
-                count=Count("id"),
-                enrolled=Count("id", filter=Q(status="enrolled")),
-            ).order_by("-count")[:10]
+            base_qs.values("source__name")
+            .annotate(count=Count("id"), enrolled=Count("id", filter=is_enrolled))
+            .order_by("-count", "source__name")[:10]
         )
-
-        # By grade
         by_grade = list(
-            base_qs.values("school_class__name").annotate(count=Count("id")).order_by("-count")[:10]
+            base_qs.values("school_class__name").annotate(count=Count("id")).order_by("-count", "school_class__name")[:10]
         )
 
-        # Monthly trend — last 6 months
-        six_months_ago = today - timedelta(days=180)
-        monthly_qs = (
-            base_qs
-            .filter(query_date__gte=six_months_ago)
-            .annotate(month=TruncMonth("query_date"))
+        # The last six months, whatever the period, and months without enquiries too.
+        months = [date(today.year + (today.month - 1 - back) // 12, (today.month - 1 - back) % 12 + 1, 1) for back in range(5, -1, -1)]
+        by_month = {
+            row["month"]: row
+            for row in every_enquiry.filter(asked_on__gte=months[0], asked_on__lte=today)
+            .annotate(month=TruncMonth("asked_on"))
             .values("month")
             .annotate(
                 inquiries=Count("id"),
-                enrolled=Count("id", filter=Q(status="enrolled")),
+                contacted=Count("id", filter=is_contacted),
+                visited=Count("id", filter=is_visited),
+                enrolled=Count("id", filter=is_enrolled),
             )
-            .order_by("month")
-        )
+        }
         monthly_trend = [
             {
-                "month": str(item["month"])[:7] if item["month"] else None,
-                "inquiries": item["inquiries"],
-                "enrolled": item["enrolled"],
+                "month": f"{month:%Y-%m}",
+                **{key: by_month.get(month, {}).get(key, 0) for key in ("inquiries", "contacted", "visited", "enrolled")},
             }
-            for item in monthly_qs
+            for month in months
         ]
 
-        # Counsellor leaderboard (by assigned text field)
+        # "Priya", "priya " and "PRIYA" are one counsellor; an unassigned enquiry belongs to nobody.
         counsellor_stats = list(
-            base_qs.exclude(assigned="").values("assigned").annotate(
+            base_qs.annotate(counsellor=Lower(Trim("assigned")))
+            .exclude(counsellor__in=["", "unassigned"])
+            .values("counsellor")
+            .annotate(
+                name=Max(Trim("assigned")),
                 total=Count("id"),
-                enrolled=Count("id", filter=Q(status="enrolled")),
-                contacted=Count("id", filter=~Q(status="new")),
-            ).order_by("-total")[:8]
+                enrolled=Count("id", filter=is_enrolled),
+                contacted=Count("id", filter=is_contacted),
+            )
+            .order_by("-total", "counsellor")[:8]
         )
-        for c in counsellor_stats:
-            c["conversion_pct"] = round(c["enrolled"] / c["total"] * 100, 1) if c["total"] else 0.0
+        for row in counsellor_stats:
+            row.pop("counsellor")
+            row["assigned"] = row.pop("name")
+            row["conversion_pct"] = round(row["enrolled"] / row["total"] * 100, 1)
 
-        # Channel breakdown from ContactLog
-        contact_qs = ContactLog.objects.all()
-        if getattr(user, "school_id", None):
-            contact_qs = contact_qs.filter(inquiry__school_id=user.school_id)
-        channel_breakdown = list(
-            contact_qs.values("channel").annotate(count=Count("id")).order_by("-count")
-        )
+        channel_breakdown = list(contacts.values("channel").annotate(count=Count("id")).order_by("-count", "channel"))
 
         return Response(
             {
@@ -1957,21 +2005,26 @@ class CampaignViewSet(AdminSectionRBACMixin, viewsets.ModelViewSet):
         status_value = "scheduled" if serializer.validated_data.get("scheduled_for") else "draft"
         serializer.save(school_id=user.school_id, created_by=user, status=status_value)
 
-    def _set_status(self, request, pk, new_status):
+    def _set_status(self, request, pk, new_status, allowed):
         campaign = self.get_object()
+        if campaign.status not in allowed:
+            return Response(
+                {"success": False, "message": f"A {campaign.get_status_display().lower()} campaign cannot be changed this way."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         campaign.status = new_status
         campaign.save(update_fields=["status", "updated_at"])
         return Response({"success": True, "data": CampaignSerializer(campaign).data})
 
     @action(detail=True, methods=["post"])
     def activate(self, request, pk=None):
-        return self._set_status(request, pk, "active")
+        return self._set_status(request, pk, "active", ("draft", "scheduled"))
 
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):
-        return self._set_status(request, pk, "draft")
+        return self._set_status(request, pk, "draft", ("active",))
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
-        return self._set_status(request, pk, "draft")
+        return self._set_status(request, pk, "draft", ("scheduled",))
 

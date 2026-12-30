@@ -1,5 +1,6 @@
 "use client";
 
+import { ErpTitle } from "@/components/common/ErpPage";
 import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +18,8 @@ import { StudentExtraPapers, isExtraPaper, type StudentPaper } from "./StudentEx
 import { ScanFillModal, STUDENT_FIELD_GROUPS } from "./ScanFillModal";
 import { ageOutsideClass } from "@/lib/class-age";
 import { withClearedFields } from "@/lib/student-cleared-fields";
+import { enrolmentRead } from "@/lib/admissionEnquiry";
+import type { ApiInquiry } from "@/types/admissions";
 import { ACCOMMODATIONS, DISABILITY_TYPES, toEnrolmentAnswers, type ParentAnswers } from "@/lib/admission-form";
 import { PAPERS } from "@/lib/admission-form-layout";
 import { fitForUpload } from "@/lib/fit-for-upload";
@@ -70,6 +73,7 @@ type Section = {
 type NewGuardianInput = { full_name: string; relation: string; phone: string; email: string; occupation: string };
 
 type StudentCreatePayload = {
+  admission_inquiry?: number;
   admission_no: string;
   roll_no?: string;
   first_name: string;
@@ -1011,6 +1015,12 @@ export function StudentAddPanel() {
   // True once the class list request has finished (used to tell "no classes
   // configured" apart from "still loading").
   const [classesLoaded, setClassesLoaded] = useState(false);
+  // The admission enquiry this student comes from ("Convert to Student"); kept with a draft too.
+  const enquiryParam = Number(searchParams.get("enquiry")) || null;
+  const [enquiryId, setEnquiryId] = useState<number | null>(null);
+  const [enquiry, setEnquiry] = useState<ApiInquiry | null>(null);
+  const [enquiryReady, setEnquiryReady] = useState(false);
+  const enquiryAppliedRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(false);
   const [sectionLoadError, setSectionLoadError] = useState("");
@@ -1455,6 +1465,7 @@ export function StudentAddPanel() {
     if (typeof window === "undefined") return;
     const payload = {
       savedAt: Date.now(),
+      enquiryId,
       maxReachedIdx,
       sectionLater,
       activeNavSection,
@@ -1526,6 +1537,10 @@ export function StudentAddPanel() {
 
     try {
       const draft = JSON.parse(raw) as Record<string, unknown>;
+      // An enquiry opens its own unfinished form, not somebody else's.
+      if (enquiryParam && draft.enquiryId !== enquiryParam) return false;
+      enquiryAppliedRef.current = true;
+      setEnquiryId(typeof draft.enquiryId === "number" ? draft.enquiryId : null);
       setAdmissionNo(String(draft.admissionNo || ""));
       setIsManualEdit(Boolean(draft.isManualEdit));
       // Restore draft student ID so document uploads reuse the existing record
@@ -1591,6 +1606,8 @@ export function StudentAddPanel() {
   };
 
   const restoreDraftFromObject = (draft: Record<string, unknown>) => {
+    enquiryAppliedRef.current = true;
+    setEnquiryId(typeof draft.enquiryId === "number" ? draft.enquiryId : null);
     setAdmissionNo(String(draft.admissionNo || ""));
     setIsManualEdit(Boolean(draft.isManualEdit));
     if (typeof draft.newlyCreatedStudentId === "number" && draft.newlyCreatedStudentId > 0) {
@@ -2031,6 +2048,7 @@ export function StudentAddPanel() {
           // the user actually types a first name (see effect below) so the form
           // doesn't show a wasted/random ADM number on a blank screen.
           restoreDraftSnapshot();
+          setEnquiryReady(true);
           // Nothing can be assigned yet for a student that doesn't exist server-side.
           setExistingFeeAssignments([]);
         }
@@ -2389,6 +2407,8 @@ export function StudentAddPanel() {
   ]);
 
   const resetStudentForm = () => {
+    setEnquiryId(null);
+    setEnquiry(null);
     setAdmissionNo("");
     setIsManualEdit(false);
     admissionNoInitRequestedRef.current = false;
@@ -2891,7 +2911,7 @@ export function StudentAddPanel() {
   };
 
   /** Puts the answers read from an uploaded admission form into this form. Only answers that were given replace what is here. */
-  const applyScannedForm = (results: Record<string, string>, from: { papers: string[]; files: File[] }) => {
+  const applyScannedForm = (results: Record<string, string>, from: { papers: string[]; files: File[] }, source = "form") => {
     const { answers: a, unusable } = toEnrolmentAnswers(results, {
       classes: orderedClasses,
       categories: validCategories,
@@ -2946,9 +2966,26 @@ export function StudentAddPanel() {
     setFieldErrors({});
     setPapersTicked(from.papers);
     setFormFiles(from.files);
-    if (unusable.length > 0) showToast(`Filled from the form. Please type these yourself, they could not be used: ${unusable.join(", ")}.`, "error", 20000);
-    else showToast(a.classId ? "Filled from the form. Check each step, then choose the section." : "Filled from the form. Check each step, then choose the class and section.", "success", 6000);
+    if (unusable.length > 0) showToast(`Filled from the ${source}. Please type these yourself, they could not be used: ${unusable.join(", ")}.`, "error", 20000);
+    else showToast(`Filled from the ${source}. Check each step, then choose the ${a.classId ? "section" : "class and section"}.`, "success", 6000);
   };
+
+  // "Convert to Student" in Admissions opens this form with ?enquiry=<id>. The lists the answers are matched
+  // against are loaded by then. A draft of that enquiry is continued as it was left.
+  useEffect(() => {
+    const wanted = enquiryId ?? (enquiryAppliedRef.current ? null : enquiryParam);
+    if (!enquiryReady || !wanted || enquiry?.id === wanted) return;
+    const fill = !enquiryAppliedRef.current;
+    enquiryAppliedRef.current = true;
+    apiGet<ApiInquiry>(`/api/v1/admissions/inquiries/${wanted}/`).then((found) => {
+      setEnquiry(found);
+      setEnquiryId(found.id);
+      if (fill) applyScannedForm(enrolmentRead(found), { papers: [], files: [] }, "enquiry");
+    }).catch((reason) => {
+      setEnquiryId(null);
+      showToast(`The enquiry could not be opened, so this student will not be linked to it. ${parseError(reason)}`, "error", 12000);
+    });
+  }, [enquiryReady, enquiryId]);
 
   const runAdmissionAvailabilityCheck = async (valueOverride?: string): Promise<boolean> => {
     const value = sanitizeText(typeof valueOverride === "string" ? valueOverride : admissionNo);
@@ -3923,6 +3960,8 @@ export function StudentAddPanel() {
         student_group: houseId ? Number(houseId) : undefined,
         // A new primary guardian has no id yet; the backend sets the FK when it creates it.
         guardian: resolvedPrimaryGuardianId ?? undefined,
+        // Saved with the enrolment itself, never with a draft: this is what marks the enquiry as converted.
+        admission_inquiry: (!isEditMode && enquiryId) || undefined,
         guardians: persistResult.allLinks.map((g) =>
           g.id != null ? { id: g.id, is_primary: g.isPrimary } : { new: g.newGuardian, is_primary: g.isPrimary },
         ),
@@ -3981,7 +4020,11 @@ export function StudentAddPanel() {
       // Edit mode keeps its redirect since the user came FROM the list.
       const finishSuccessAsEnrollment = (toastMessage: string) => {
         invalidateGeneratedAdmissionNoCache();
-        if (typeof window !== "undefined") {
+        // The form saved now has no draft any more; the draft of another child stays.
+        try {
+          const draft = JSON.parse(window.localStorage.getItem(STUDENT_DRAFT_STORAGE_KEY) || "null") as { enquiryId?: number | null } | null;
+          if ((draft?.enquiryId ?? null) === enquiryId) window.localStorage.removeItem(STUDENT_DRAFT_STORAGE_KEY);
+        } catch {
           window.localStorage.removeItem(STUDENT_DRAFT_STORAGE_KEY);
         }
         // Clear everything the next enrollment shouldn't inherit.
@@ -4029,7 +4072,7 @@ export function StudentAddPanel() {
         await persistFeePlan(studentId);
         setSuccess("Student updated successfully.");
         window.sessionStorage.setItem("students:list:flash", "Student updated successfully.");
-        goOn(Number(studentId), response?.credentials, "/students/list", 800);
+        goOn(Number(studentId), response?.credentials, `/students/list?student=${studentId}`, 800);
       } else {
         // Uploading a document already saved a DRAFT row with this admission
         // number: finish that one (a second POST would collide). Otherwise create.
@@ -4070,6 +4113,79 @@ export function StudentAddPanel() {
     <div className="enroll-page student-add-panel-wrap">
       <form onSubmit={submit} noValidate onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type !== 'submit' && e.target.type !== 'checkbox' && e.target.type !== 'radio') { e.preventDefault(); const currentIndex = getSectionIndex(activeNavSection); if (currentIndex < NAV_ITEMS.length - 1) { const nextItem = NAV_ITEMS[currentIndex + 1]; if (validateNavigationStep(activeNavSection, nextItem.id)) jumpToSection(nextItem.id); } } }}>
         <div className="enroll-scroll">
+        <div className="erp-frame erp-frame--solo">
+        <ErpTitle
+          title="Enroll Student"
+          sub={<>Admit a new student into the school records. We&apos;ll generate an admission number, place them in a class &amp; section, and notify their guardian.</>}
+          actions={
+            <>
+              <p className="erp-head__count"><strong>{currentEnrolledCount ?? '…'}</strong> currently enrolled</p>
+              <button
+                type="button"
+                className="erp-btn"
+                onClick={() => setDraftsOpen(true)}
+                title="View saved drafts"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="9" y1="13" x2="15" y2="13"/>
+                  <line x1="9" y1="17" x2="13" y2="17"/>
+                </svg>
+                <span>Drafts</span>
+                {(() => {
+                  let count = 0;
+                  try { const raw = typeof window !== 'undefined' ? window.localStorage.getItem(STUDENT_DRAFTS_KEY) : null; count = raw ? (JSON.parse(raw) as unknown[]).length : 0; } catch { /* ignore */ }
+                  return count > 0 ? <span className="hero-action-badge">{count}</span> : null;
+                })()}
+              </button>
+
+              <button
+                type="button"
+                className="erp-btn erp-btn--primary enroll-ai"
+                onClick={() => setAiOpen(true)}
+                title="Get AI-powered help & suggestions"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 2l1.9 5.8L20 9.7l-5 3.6L16.5 19 12 15.7 7.5 19 9 13.3l-5-3.6 6.1-1.9L12 2z"/>
+                </svg>
+                <span>AI Assist</span>
+                <span className="hero-action-pulse" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="erp-btn"
+                onClick={() => { setConsentOpen(true); }}
+                title="Preview & customize the consent PDF"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <path d="M9 15h6"/>
+                  <path d="M9 11h6"/>
+                </svg>
+                <span>PDF</span>
+              </button>
+
+              <button
+                type="button"
+                className="erp-btn"
+                onClick={() => setInfoChecklistOpen(true)}
+                title="What documents & details will I need?"
+                aria-label="View enrollment checklist"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/>
+                  <line x1="12" y1="16" x2="12" y2="12"/>
+                  <line x1="12" y1="8" x2="12.01" y2="8"/>
+                </svg>
+                <span>What I&apos;ll need</span>
+              </button>
+            </>
+          }
+        />
+
         <div className="top-row">
           <p className="crumbs">
             <a href="/dashboard">Dashboard</a> <span className="crumb-sep">/</span> <a href="/students/list">Students</a> <span className="crumb-sep">/</span> <strong>Enroll</strong>
@@ -4092,85 +4208,6 @@ export function StudentAddPanel() {
           </div>
         </div>
 
-        <div className="page-title-row">
-          <div>
-            <h1 className="hero-title">
-              Enroll a <span className="title-accent">student</span>
-            </h1>
-            <p className="hero-subtitle">Admit a new student into the school records. We&apos;ll generate an admission number, place them in a class &amp; section, and notify their guardian.</p>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10 }}>
-            <div className="hero-kpi">
-              <p className="hero-kpi-count">{currentEnrolledCount ?? '…'}</p>
-              <p className="hero-kpi-label">CURRENTLY ENROLLED</p>
-            </div>
-            <div className="hero-actions-row">
-              <button
-                type="button"
-                className="hero-action-btn hero-action-drafts"
-                onClick={() => setDraftsOpen(true)}
-                title="View saved drafts"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <polyline points="14 2 14 8 20 8"/>
-                  <line x1="9" y1="13" x2="15" y2="13"/>
-                  <line x1="9" y1="17" x2="13" y2="17"/>
-                </svg>
-                <span>Drafts</span>
-                {(() => {
-                  let count = 0;
-                  try { const raw = typeof window !== 'undefined' ? window.localStorage.getItem(STUDENT_DRAFTS_KEY) : null; count = raw ? (JSON.parse(raw) as unknown[]).length : 0; } catch { /* ignore */ }
-                  return count > 0 ? <span className="hero-action-badge">{count}</span> : null;
-                })()}
-              </button>
-
-              <button
-                type="button"
-                className="hero-action-btn hero-action-ai"
-                onClick={() => setAiOpen(true)}
-                title="Get AI-powered help & suggestions"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 2l1.9 5.8L20 9.7l-5 3.6L16.5 19 12 15.7 7.5 19 9 13.3l-5-3.6 6.1-1.9L12 2z"/>
-                </svg>
-                <span>AI Assist</span>
-                <span className="hero-action-pulse" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                className="hero-action-btn hero-action-pdf"
-                onClick={() => { setConsentOpen(true); }}
-                title="Preview & customize the consent PDF"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <polyline points="14 2 14 8 20 8"/>
-                  <path d="M9 15h6"/>
-                  <path d="M9 11h6"/>
-                </svg>
-                <span>PDF</span>
-              </button>
-
-              <button
-                type="button"
-                className="hero-action-btn hero-action-info"
-                onClick={() => setInfoChecklistOpen(true)}
-                title="What documents & details will I need?"
-                aria-label="View enrollment checklist"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10"/>
-                  <line x1="12" y1="16" x2="12" y2="12"/>
-                  <line x1="12" y1="8" x2="12.01" y2="8"/>
-                </svg>
-                <span>What I&apos;ll need</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
         {!scanBannerHidden && !isEditMode ? (
           <div className="scan-banner">
             <div className="scan-left">
@@ -4186,6 +4223,15 @@ export function StudentAddPanel() {
                 onClick={() => { setScanBannerHidden(true); sessionStorage.setItem("enrollScanBannerDismissed", "true"); }}>X</button>
             </div>
           </div>
+        ) : null}
+
+        {enquiry ? (
+          <p className="erp-notice" role="status" style={{ borderColor: "var(--pu-soft)", background: "var(--pu-soft)", color: "var(--pu-deep)" }}>
+            From the admission enquiry of <strong>{enquiry.full_name}</strong>{enquiry.phone ? ` (${enquiry.phone})` : ""}.{" "}
+            {enquiry.students?.length
+              ? `${enquiry.students.map((student) => student.name).join(", ")} already joined from it, so only the family's details are filled in.`
+              : "It is marked as converted when you enroll the student."}
+          </p>
         ) : null}
 
         {error ? <div className="banner-error">{error}</div> : null}
@@ -5124,6 +5170,7 @@ export function StudentAddPanel() {
           </div>
         </div>
 
+        </div>
         </div>{/* /.enroll-scroll */}
 
         <footer className="enroll-footer">
@@ -6195,6 +6242,7 @@ export function StudentAddPanel() {
           padding: 18px;
           padding-bottom: 32px;
         }
+        .enroll-ai { position: relative; }
 
         /* Action bar — lives OUTSIDE .enroll-scroll so it's always visible.
            flex-shrink: 0 keeps it at its natural height; the scroll sibling
@@ -6215,7 +6263,6 @@ export function StudentAddPanel() {
         }
 
         .top-row,
-        .page-title-row,
         .scan-banner,
         .banner-error,
         .enroll-body {
@@ -6288,23 +6335,7 @@ export function StudentAddPanel() {
           font-weight: 700;
         }
 
-        .page-title-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          margin-bottom: 32px;
-          gap: 20px;
-          padding: 0;
-        }
 
-        .hero-title {
-          margin: 0;
-          font-size: 40px;
-          font-weight: 700;
-          font-family: var(--font-playfair-display), Georgia, "Times New Roman", serif;
-          letter-spacing: -0.02em;
-          line-height: 1.1;
-        }
 
         .title-accent {
           color: var(--brand);
@@ -6313,31 +6344,9 @@ export function StudentAddPanel() {
           font-weight: 400;
         }
 
-        .hero-subtitle {
-          max-width: 520px;
-          color: var(--muted);
-          line-height: 1.5;
-          margin-top: 8px;
-          font-size: 14px;
-        }
 
-        .hero-kpi {
-          text-align: right;
-        }
 
-        .hero-kpi-count {
-          font-size: 40px;
-          font-weight: 700;
-          margin: 0;
-        }
 
-        .hero-kpi-label {
-          margin: 4px 0 0;
-          font-size: 11px;
-          letter-spacing: 0.1em;
-          color: var(--muted);
-          font-weight: 600;
-        }
 
         .scan-banner {
           background: #1a1a2e;
@@ -7451,9 +7460,6 @@ export function StudentAddPanel() {
            form has room to breathe.
            ============================================================ */
         @media (max-width: 1280px) {
-          .hero-title {
-            font-size: 32px;
-          }
           .section-title {
             font-size: 24px;
           }
@@ -7576,16 +7582,12 @@ export function StudentAddPanel() {
             grid-template-columns: 1fr;
           }
 
-          .page-title-row,
           .top-row,
           .scan-banner {
             flex-direction: column;
             align-items: flex-start;
           }
 
-          .hero-kpi {
-            text-align: left;
-          }
 
           .scan-actions {
             width: 100%;
@@ -7776,70 +7778,6 @@ export function StudentAddPanel() {
         }
 
         /* ===== Hero action buttons (Drafts / AI / PDF) ===== */
-        .hero-actions-row {
-          display: flex;
-          gap: 8px;
-          align-items: center;
-        }
-        .hero-action-btn {
-          position: relative;
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          padding: 10px 18px;
-          border-radius: 11px;
-          font-size: 13.5px;
-          font-weight: 600;
-          line-height: 1;
-          cursor: pointer;
-          transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-          letter-spacing: 0.1px;
-          border: 1px solid transparent;
-          backdrop-filter: blur(6px);
-        }
-        .hero-action-btn:hover { transform: translateY(-1px); }
-        .hero-action-btn:active { transform: translateY(0); }
-        .hero-action-btn svg { flex-shrink: 0; }
-        .hero-action-drafts {
-          background: rgba(255,255,255,0.85);
-          border-color: #e5e7eb;
-          color: #374151;
-        }
-        .hero-action-drafts:hover {
-          background: #fff;
-          border-color: #c7d2fe;
-          box-shadow: 0 4px 14px -4px rgba(99,102,241,0.25);
-        }
-        .hero-action-pdf {
-          background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
-          border-color: #ddd6fe;
-          color: #6c3ce1;
-        }
-        .hero-action-pdf:hover {
-          background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
-          border-color: #c4b5fd;
-          box-shadow: 0 6px 18px -6px rgba(108,60,225,0.35);
-        }
-        .hero-action-info {
-          background: linear-gradient(135deg, #ecfeff 0%, #cffafe 100%);
-          border-color: #a5f3fc;
-          color: #0e7490;
-        }
-        .hero-action-info:hover {
-          background: linear-gradient(135deg, #cffafe 0%, #a5f3fc 100%);
-          border-color: #67e8f9;
-          box-shadow: 0 4px 14px -4px rgba(8,145,178,0.3);
-        }
-        .hero-action-ai {
-          background: linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%);
-          color: #fff;
-          border-color: transparent;
-          box-shadow: 0 4px 14px -3px rgba(139,92,246,0.45);
-        }
-        .hero-action-ai:hover {
-          box-shadow: 0 8px 22px -4px rgba(236,72,153,0.55);
-          background: linear-gradient(135deg, #7c3aed 0%, #db2777 100%);
-        }
         .hero-action-pulse {
           position: absolute;
           top: 6px;
@@ -8331,8 +8269,6 @@ export function StudentAddPanel() {
         }
 
         @media (max-width: 600px) {
-          .hero-action-btn span:not(.hero-action-badge):not(.hero-action-pulse) { display: none; }
-          .hero-action-btn { padding: 8px 10px; }
           .ai-quickbar { flex-direction: column; }
           .ai-summary-card { flex-direction: column; align-items: flex-start; }
         }

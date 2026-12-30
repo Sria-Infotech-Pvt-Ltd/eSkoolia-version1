@@ -9,7 +9,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
   return (
     <HrToastProvider>
       {onboarding
-        ? <div className="min-h-full" style={{ background: "var(--page)", padding: "12px 20px 40px" }}>{children}</div>
+        ? <div className="min-h-full" style={{ background: "var(--page)", padding: "0 20px 40px" }}>{children}</div>
         : <ErpFrame>{children}</ErpFrame>}
     </HrToastProvider>
   );

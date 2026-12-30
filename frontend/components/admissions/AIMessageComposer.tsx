@@ -67,11 +67,13 @@ export default function AIMessageComposer({ lead, channel = "whatsapp", onClose,
         channel === "email"
           ? { subject: emailSubject, body: text }
           : { text };
-      await apiRequestWithRefresh(urlMap[channel], {
+      const post = (url: string, data: Record<string, unknown>) => apiRequestWithRefresh(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(data),
       });
+      await post("/api/v1/admissions/consent/", { inquiry: lead.id, channel, consent: "opt_in" });
+      await post(urlMap[channel], body);
       onSent?.();
       onClose();
     } catch (e: unknown) {

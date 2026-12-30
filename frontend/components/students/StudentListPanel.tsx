@@ -6,7 +6,10 @@ import type { HubEvent } from "@/components/competitions/inspireHubStore";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceHistory, type AttendanceRow } from "@/components/shared/AttendanceHistory";
-import { AuthImage } from "@/components/shared/AuthImage";
+import { Badge, ProfilePanel, type Tone } from "@/components/common/ProfilePanel";
+import { StudentAcademics, StudentRecord, type StudentFacts, type StudentOverview } from "@/components/students/StudentRecord";
+import { rememberOpenProfile } from "@/lib/profile-facts";
+import { Pencil } from "lucide-react";
 import { ConfirmationModal } from "@/components/common/ConfirmationModal";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 import { buildPaginationQuery, extractListData, extractPaginationMeta, type ListApiResponse } from "@/lib/pagination";
@@ -51,26 +54,7 @@ type StudentRow = {
   on_medication?: boolean;
 };
 
-type StudentDetail = StudentRow & {
-  email?: string;
-  address_line?: string;
-  private_hidden?: boolean;
-  city?: string;
-  district?: string;
-  state?: string;
-  pincode?: string;
-  photo?: string | null;
-  admission_type?: string;
-  created_at?: string;
-};
-
-type StudentOverview = {
-  academic_year: string;
-  house: string;
-  subjects: Array<{ name: string; category: string; chosen: boolean }>;
-  siblings: Array<{ id: number; name: string; admission_no: string; class_name: string; section_name: string }>;
-  marks: Array<{ subject: string; exam_name: string; obtained: number; full_marks: number; absent: boolean }> | null;
-};
+type StudentDetail = StudentRow & Partial<StudentFacts>;
 
 const loadStudentAttendance = (studentId: number) => async (from: string, to: string) => extractListData<AttendanceRow>(
   await apiGet<ListApiResponse<AttendanceRow>>(`/api/v1/attendance/student-attendance/?student_id=${studentId}&date_from=${from}&date_to=${to}&page_size=1000`),
@@ -209,10 +193,6 @@ function formatAgeFromDob(value?: string | null) {
 function resolvePrimaryGuardian(row: StudentRow) {
   if (!row.guardians?.length) return undefined;
   return row.guardians.find((g) => g.is_primary) || row.guardians[0];
-}
-
-function initialsOf(row: StudentRow) {
-  return [row.first_name, row.last_name].map((n) => n?.trim()[0] ?? "").join("").toUpperCase() || "ST";
 }
 
 function resolveGuardianName(row: StudentRow) {
@@ -878,11 +858,24 @@ export function StudentListPanel() {
     setViewError("");
     setDrawerTab("profile");
     setViewDrawerOpen(true);
+    rememberOpenProfile("student", row.id);
   };
+
+  // Back from the edit form, or a link to one student: they may not be on the page of the list that is showing.
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("student"));
+    if (id > 0) { setViewLoading(true); setViewStudentId(id); setViewDrawerOpen(true); }
+  }, []);
+
+  const viewClass = viewStudent
+    ? [viewStudent.current_class && classMap.get(viewStudent.current_class), viewStudent.current_section && sectionMap.get(viewStudent.current_section)].filter(Boolean).join(" · ")
+    : "";
 
   const closeViewDrawer = () => {
     setViewDrawerOpen(false);
     setViewStudentId(null);
+    setViewStudent(null);
+    rememberOpenProfile("student", null);
     setViewError("");
     setAchievementsAiReview("");
     setAchievementsAiError("");
@@ -1300,15 +1293,6 @@ export function StudentListPanel() {
     };
     void loadClubs();
   }, [viewDrawerOpen, viewStudentId, canSeeGroups]);
-
-  useEffect(() => {
-    if (!viewDrawerOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [viewDrawerOpen]);
 
   return (
     <div className="student-list-panel">
@@ -2054,121 +2038,70 @@ export function StudentListPanel() {
 
         </section>
       </main>
-      {viewDrawerOpen ? (
-        <div className="view-overlay" onClick={closeViewDrawer} role="presentation">
-          <aside className="view-drawer" role="dialog" aria-modal="true" aria-label="Student profile preview" onClick={(event) => event.stopPropagation()}>
-            <div className="drawer-head">
-              <div className="drawer-id">
-                {viewStudent?.photo ? (
-                  <AuthImage src={viewStudent.photo} alt={fullName(viewStudent)} className="drawer-avatar" style={{ objectFit: "cover" }} fallback={<span className="drawer-avatar">{initialsOf(viewStudent)}</span>} />
-                ) : (
-                  <span className="drawer-avatar">{viewStudent ? initialsOf(viewStudent) : "ST"}</span>
-                )}
-                <div>
-                  <h3>{viewStudent ? fullName(viewStudent) : "Loading..."}</h3>
-                  <p>{viewStudent?.admission_no || "-"} · {viewStudent?.current_class ? classMap.get(viewStudent.current_class) || viewStudent.current_class : "-"} · {viewStudent?.current_section ? sectionMap.get(viewStudent.current_section) || viewStudent.current_section : "-"}</p>
-                </div>
-              </div>
-              <button type="button" className="drawer-close" onClick={closeViewDrawer} title="Close profile drawer">X</button>
-            </div>
-
-            <div className="drawer-tabs">
-              <button type="button" className={drawerTab === "profile" ? "tab active" : "tab"} onClick={() => setDrawerTab("profile")}>Profile</button>
-              <button type="button" className={drawerTab === "academic" ? "tab active" : "tab"} onClick={() => setDrawerTab("academic")}>Academic</button>
-              <button type="button" className={drawerTab === "documents" ? "tab active" : "tab"} onClick={() => setDrawerTab("documents")}>Documents</button>
-              {canSeeAttendance && (<button type="button" className={drawerTab === "attendance" ? "tab active" : "tab"} onClick={() => setDrawerTab("attendance")}>Attendance</button>)}
-              {canSeeGroups && (<button type="button" className={drawerTab === "achievements" ? "tab active" : "tab"} onClick={() => setDrawerTab("achievements")}>Achievements</button>)}
-            </div>
-
-            <div className="drawer-body">
-              {viewLoading ? (
-                <p className="drawer-note">Loading student profile...</p>
-              ) : viewError ? (
-                <p className="drawer-error">{viewError}</p>
-              ) : !viewStudent ? (
-                <p className="drawer-note">No profile data available.</p>
-              ) : (
-                <>
+      {viewDrawerOpen && (
+        <ProfilePanel
+          label="Student profile"
+          name={viewStudent ? fullName(viewStudent) : "Student profile"}
+          photo={viewStudent?.photo}
+          badge={viewStudent && <Badge tone={{ Active: "ok", "Docs pending": "warn" }[statusOf(viewStudent).label] as Tone | undefined ?? "bad"}>{statusOf(viewStudent).label}</Badge>}
+          sub={viewStudent && [viewStudent.admission_no, viewClass, viewStudent.roll_no && `Roll no ${viewStudent.roll_no}`].filter(Boolean).join(" · ")}
+          tabs={([["profile", "Profile"], ["academic", "Academic"], ["documents", "Documents"], ["attendance", "Attendance"], ["achievements", "Achievements"]] as const)
+            .filter(([key]) => (key === "attendance" ? canSeeAttendance : key === "achievements" ? canSeeGroups : true))}
+          tab={drawerTab}
+          onTab={setDrawerTab}
+          onClose={closeViewDrawer}
+          footer={<>
+            <button type="button" className="erp-btn" onClick={closeViewDrawer}>Close</button>
+              {canEdit && (<button
+                type="button"
+                className="erp-btn"
+                onClick={() => {
+                  if (!viewStudent) return;
+                  const willDeactivate = viewStudent.is_active;
+                  if (willDeactivate) {
+                    setLeavingFor(viewStudent);
+                  } else {
+                    setPendingConfirm({
+                      title: "Confirm Activation",
+                      message: "Are you sure you want to activate this student?",
+                      details: "The student will be marked active and visible in default lists.",
+                      confirmLabel: "Activate",
+                      variant: "primary",
+                      execute: async () => { await toggleStudentStatus(); },
+                    });
+                  }
+                }}
+                disabled={viewTogglingStatus}
+                title={viewStudent?.is_active ? "Deactivate this student" : "Activate this student"}
+              >
+                {viewTogglingStatus ? "Updating..." : viewStudent?.is_active ? "Deactivate" : "Activate"}
+              </button>)}
+            {canEdit && viewStudentId && (
+              <Link href={`/students/add?mode=edit&id=${viewStudentId}`} className="erp-btn erp-btn--primary"><Pencil size={14} aria-hidden="true" /> Edit profile</Link>
+            )}
+          </>}
+        >
+          {viewLoading ? (
+            <p className="pro-note" role="status">Loading student profile...</p>
+          ) : viewError ? (
+            <p className="pro-note pro-note--bad" role="alert">{viewError}</p>
+          ) : !viewStudent ? (
+            <p className="pro-note">No profile data available.</p>
+          ) : (
+            <>
               {drawerTab === "profile" && (
-                <>
-                  <div className="drawer-section">
-                    <p className="drawer-section-title">Identity</p>
-                    <div className="drawer-row"><span>Admission no</span><strong>{viewStudent?.admission_no || "-"}</strong></div>
-                    <div className="drawer-row"><span>Date of birth</span><strong>{formatDate(viewStudent?.date_of_birth)}</strong></div>
-                    <div className="drawer-row"><span>Gender</span><strong>{viewStudent?.gender ? viewStudent.gender.charAt(0).toUpperCase() + viewStudent.gender.slice(1) : "-"}</strong></div>
-                    <div className="drawer-row">
-                      <span>Status</span>
-                      <span className={statusOf(viewStudent).className}>{statusOf(viewStudent).label}</span>
-                    </div>
-                    {owesDocuments(viewStudent) && (
-                      <div className="drawer-row">
-                        <span>Still to hand in</span>
-                        <strong>{viewStudent.missing_documents!.map((d) => <span key={d.type} style={{ display: "block" }}>{d.label}{d.due ? `, promised by ${formatDate(d.due)}` : ""}</span>)}</strong>
-                      </div>
-                    )}
-                  </div>
-                  <div className="drawer-section">
-                    <p className="drawer-section-title">Parents &amp; contact</p>
-                    {(viewStudent.guardians?.length ? viewStudent.guardians : [null]).map((g, i) => (
-                      <div className="drawer-row" key={g?.id ?? "none"}>
-                        <span>{g?.relation ? g.relation.charAt(0).toUpperCase() + g.relation.slice(1) : i ? "" : "Guardian"}</span>
-                        <strong>{g ? <>{g.full_name}{g.phone ? <><br /><a href={`tel:${g.phone}`}>{g.phone}</a></> : null}</> : resolveGuardianName(viewStudent)}</strong>
-                      </div>
-                    ))}
-                    <div className="drawer-row"><span>Student phone</span><strong>{viewStudent.phone || "-"}</strong></div>
-                    <div className="drawer-row"><span>Email</span><strong>{viewStudent?.email || "-"}</strong></div>
-                    <div className="drawer-row"><span>Address</span><strong>{viewStudent.private_hidden ? "Hidden for your role" : [viewStudent?.address_line, viewStudent?.city, viewStudent?.district, viewStudent?.state, viewStudent?.pincode].filter(Boolean).join(", ") || "-"}</strong></div>
-                  </div>
-                  {!!overview?.siblings.length && (
-                    <div className="drawer-section">
-                      <p className="drawer-section-title">Brothers &amp; sisters in this school</p>
-                      {overview.siblings.map((s) => (
-                        <div className="drawer-row" key={s.id}>
-                          <span>{[s.class_name, s.section_name].filter(Boolean).join(" - ") || "-"}</span>
-                          <strong>{s.name}</strong>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
+                <StudentRecord
+                  student={viewStudent} overview={overview} className={viewClass} guardian={resolveGuardianName(viewStudent)}
+                  loadAttendance={canSeeAttendance ? loadStudentAttendance(viewStudent.id) : undefined}
+                />
               )}
-
-              {drawerTab === "academic" && (
-                <div className="drawer-section">
-                  <p className="drawer-section-title">Academic</p>
-                  <div className="drawer-row"><span>Class &amp; Section</span><strong>{viewStudent?.current_class ? classMap.get(viewStudent.current_class) || viewStudent.current_class : "-"} / {viewStudent?.current_section ? sectionMap.get(viewStudent.current_section) || viewStudent.current_section : "-"}</strong></div>
-                  <div className="drawer-row"><span>Roll no</span><strong>{viewStudent?.roll_no || "-"}</strong></div>
-                  <div className="drawer-row"><span>Academic year</span><strong>{overview?.academic_year || "-"}</strong></div>
-                  <div className="drawer-row"><span>House</span><strong>{overview?.house || "-"}</strong></div>
-                  <div className="drawer-row"><span>Admission type</span><strong>{viewStudent.admission_type || "-"}</strong></div>
-                  <div className="drawer-section">
-                    <p className="drawer-section-title">Subjects</p>
-                    {overview?.subjects.length ? overview.subjects.map((s) => (
-                      <div className="drawer-row" key={s.name}><span>{s.category}</span><strong>{s.name}</strong></div>
-                    )) : <p className="drawer-note">No subjects are set for this class yet.</p>}
-                  </div>
-                  {overview?.marks && (
-                    <div className="drawer-section">
-                      <p className="drawer-section-title">Exam marks</p>
-                      {overview.marks.length ? overview.marks.map((m, i) => (
-                        <div className="drawer-row" key={i}>
-                          <span>{m.exam_name || "Exam"}</span>
-                          <strong>{m.subject || "-"}: {m.absent ? "Absent" : `${m.obtained} / ${m.full_marks}`}</strong>
-                        </div>
-                      )) : <p className="drawer-note">No marks entered yet.</p>}
-                    </div>
-                  )}
-                </div>
-              )}
-
+              {drawerTab === "academic" && <StudentAcademics overview={overview} />}
               {drawerTab === "documents" && viewStudentId && (
                 <StudentPapers studentId={viewStudentId} missing={owesDocuments(viewStudent) ? viewStudent.missing_documents ?? [] : []} />
               )}
-
               {drawerTab === "attendance" && viewStudentId && (
                 <AttendanceHistory key={viewStudentId} who="student" load={loadStudentAttendance(viewStudentId)} />
               )}
-
               {drawerTab === "achievements" && (() => {
                 const allComps = studentEvents;
 
@@ -2446,63 +2379,10 @@ export function StudentListPanel() {
                   </div>
                 );
               })()}
-                </>
-              )}
-            </div>
-
-            <div className="drawer-footer">
-              {canEdit && (<button
-                type="button"
-                className={viewStudent?.is_active ? "outline-btn" : "solid-btn"}
-                onClick={() => {
-                  if (!viewStudent) return;
-                  const willDeactivate = viewStudent.is_active;
-                  if (willDeactivate) {
-                    setLeavingFor(viewStudent);
-                  } else {
-                    setPendingConfirm({
-                      title: "Confirm Activation",
-                      message: "Are you sure you want to activate this student?",
-                      details: "The student will be marked active and visible in default lists.",
-                      confirmLabel: "Activate",
-                      variant: "primary",
-                      execute: async () => { await toggleStudentStatus(); },
-                    });
-                  }
-                }}
-                disabled={viewTogglingStatus}
-                title={viewStudent?.is_active ? "Deactivate this student" : "Activate this student"}
-              >
-                {viewTogglingStatus ? "Updating..." : viewStudent?.is_active ? "Deactivate" : "Activate"}
-              </button>)}
-              {canEdit && (<Link
-                href={viewStudentId ? `/students/add?mode=edit&id=${viewStudentId}` : "/students/add"}
-                className="solid-btn drawer-edit-btn"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                  height: 36,
-                  padding: "0 16px",
-                  borderRadius: 10,
-                  background: "#4f39f6",
-                  border: "1px solid #4f39f6",
-                  color: "#fff",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  textDecoration: "none",
-                  boxShadow: "0 8px 16px rgba(79, 57, 246, 0.18)",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13"><path d="M11 2l3 3-8 8H3v-3L11 2z"/></svg>
-                Edit profile
-              </Link>)}
-            </div>
-          </aside>
-        </div>
-      ) : null}
+            </>
+          )}
+        </ProfilePanel>
+      )}
 
       <ConfirmationModal
         isOpen={pendingConfirm !== null}
@@ -3448,164 +3328,6 @@ export function StudentListPanel() {
           font-size: 12px;
         }
 
-        .view-overlay {
-          position: fixed;
-          inset: 0;
-          background: rgba(7, 10, 26, 0.36);
-          backdrop-filter: blur(2px);
-          z-index: 1100;
-          display: flex;
-          justify-content: flex-end;
-        }
-
-        .view-drawer {
-          width: min(420px, 100vw);
-          height: 100%;
-          background: #ffffff;
-          border-left: 1px solid #e5e7f3;
-          display: flex;
-          flex-direction: column;
-        }
-
-        .drawer-head {
-          padding: 16px 18px;
-          border-bottom: 1px solid #eceef6;
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          gap: 10px;
-        }
-
-        .drawer-id {
-          display: flex;
-          gap: 10px;
-          align-items: center;
-        }
-
-        .drawer-avatar {
-          width: 44px;
-          height: 44px;
-          border-radius: 50%;
-          background: #ece8ff;
-          color: #4f39f6;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          font-weight: 700;
-        }
-
-        .drawer-head h3 {
-          margin: 0;
-          font-size: 20px;
-          font-family: var(--font-playfair-display), "Instrument Serif", Georgia, "Times New Roman", serif;
-          letter-spacing: -0.01em;
-          color: #1a1d33;
-        }
-
-        .drawer-head p {
-          margin: 4px 0 0;
-          font-size: 13px;
-          color: #70728a;
-        }
-
-        .drawer-close {
-          width: 30px;
-          height: 30px;
-          border-radius: 8px;
-          border: 1px solid #dfe2f0;
-          background: #f7f8fc;
-          cursor: pointer;
-        }
-
-        .drawer-tabs {
-          padding: 10px 18px;
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 6px;
-          border-bottom: 1px solid #eceef6;
-        }
-
-
-        .tab {
-          height: 30px;
-          border: 1px solid #e1e4f2;
-          border-radius: 8px;
-          background: #f8f9ff;
-          color: #666b84;
-          font-size: 11px;
-          cursor: pointer;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          padding: 0 4px;
-        }
-
-        .tab.active {
-          background: #fff;
-          border-color: #d3d7ef;
-          color: #1a1e37;
-          font-weight: 600;
-        }
-
-        .drawer-body {
-          flex: 1;
-          overflow: auto;
-          padding: 14px 18px;
-        }
-
-        .drawer-note,
-        .drawer-error {
-          margin: 0 0 12px;
-          font-size: 13px;
-        }
-
-        .drawer-error {
-          color: #b91c1c;
-        }
-
-        .drawer-section {
-          border-top: 1px solid #eceef6;
-          padding-top: 12px;
-          margin-top: 10px;
-        }
-
-        .drawer-section-title {
-          margin: 0 0 8px;
-          text-transform: uppercase;
-          letter-spacing: 0.06em;
-          font-size: 11px;
-          color: #747896;
-          font-weight: 700;
-        }
-
-        .drawer-row {
-          display: grid;
-          grid-template-columns: 110px 1fr;
-          gap: 10px;
-          align-items: start;
-          padding: 8px 0;
-          border-bottom: 1px dashed #eceef6;
-          font-size: 14px;
-        }
-
-        .drawer-row span {
-          color: #6f7289;
-        }
-
-        .drawer-row strong {
-          color: #1f2237;
-          font-weight: 600;
-        }
-
-        .drawer-footer {
-          border-top: 1px solid #eceef6;
-          padding: 12px 18px;
-          display: flex;
-          justify-content: flex-end;
-          gap: 10px;
-          flex-wrap: wrap;
-        }
-
         .outline-btn,
         .solid-btn {
           height: 36px;
@@ -3637,50 +3359,6 @@ export function StudentListPanel() {
           font-weight: 600;
           box-shadow: 0 8px 16px rgba(79, 57, 246, 0.18);
           cursor: pointer;
-        }
-
-        .drawer-edit-btn {
-          min-width: 120px;
-          color: #fff !important;
-          text-decoration: none;
-          gap: 6px;
-          display: inline-flex !important;
-          align-items: center;
-          justify-content: center;
-          height: 36px;
-          padding: 0 14px;
-          font-weight: 600;
-        }
-
-        .drawer-edit-btn:hover {
-          background: #422fe8;
-          border-color: #422fe8;
-          color: #fff !important;
-          text-decoration: none;
-        }
-
-        .drawer-deactivate-btn {
-          border-color: #fca5a5;
-          color: #b91c1c;
-        }
-
-        .drawer-deactivate-btn:hover {
-          background: #fff1f1;
-          border-color: #f87171;
-        }
-
-        .drawer-activate-btn {
-          border-color: #86efac;
-          color: #15803d;
-        }
-
-        .drawer-activate-btn:hover {
-          background: #f0fdf4;
-          border-color: #4ade80;
-        }
-
-        .drawer-msg-btn {
-          gap: 4px;
         }
 
         @media (max-width: 1200px) {

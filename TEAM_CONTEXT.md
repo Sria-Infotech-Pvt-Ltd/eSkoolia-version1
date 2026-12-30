@@ -53,6 +53,7 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 | App | Migration |
 |---|---|
 | access_control | 0024_seed_sick_bay, 0025_private_details |
+| admissions | 0020_admission_waitlist_documents_visit |
 | core | 0030_calendar_events |
 | exams | 0015_report_card_comments |
 | inbox (new app) | 0001_requests |

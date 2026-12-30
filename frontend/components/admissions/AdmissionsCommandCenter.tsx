@@ -2,15 +2,19 @@
 
 import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
-import { X, Download, RefreshCw, Plus, Search, Send, Phone, MessageSquare, FileCheck, Copy, CheckCircle2, Sparkles, BarChart2 } from "lucide-react";
+import { X, Download, RefreshCw, Plus, Search, Send, Phone, MessageSquare, FileCheck, Copy, CheckCircle2, Sparkles, BarChart2, GraduationCap } from "lucide-react";
 import { AnimatePresence } from "framer-motion";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
+import { fetchAllRows } from "@/lib/csv";
+import { CONVERT_PERMISSION, convertPath, errorText, fieldErrors, gradeLabel, joinDescription, logContact, saveEnquiry, splitDescription } from "@/lib/admissionEnquiry";
+import { usePermissions } from "@/hooks/usePermissions";
+import { ErpTitle } from "@/components/common/ErpPage";
 import type { ApiInquiry, ApiSchoolClass, ApiAdminSetup, ApiList, ClassConfig, DrawerForm, LogForm, MorningBriefData, StageTab } from "@/types/admissions";
 import { MorningBrief } from "./command-center/MorningBrief";
 import { ClassPortfolioGrid } from "./command-center/ClassPortfolioGrid";
-import { ClassWorkspace, exportCSV } from "./command-center/ClassWorkspace";
+import { ClassWorkspace, exportCSV, isVisitToday } from "./command-center/ClassWorkspace";
 import AIMessageComposer from "./AIMessageComposer";
 
 function listData<T>(value: ApiList<T> | undefined | null): T[] {
@@ -18,16 +22,26 @@ function listData<T>(value: ApiList<T> | undefined | null): T[] {
   return Array.isArray(value) ? value : value.results ?? [];
 }
 
-function formatDate(value?: string | null) {
-  if (!value) return "-";
-  const d = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return value;
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
-}
-
 function initialDrawerForm(today: string): DrawerForm {
   const tomorrow = toLocalISODate(new Date(new Date(today + "T00:00:00").getTime() + 864e5));
   return { full_name: "", phone: "", email: "", school_class: "", no_of_child: "1", source: "", reference: "", query_date: today, next_follow_up_date: today, assigned: "", description: "", active_status: "1", note: "", child_name: "", child_dob: "", child_gender: "", parent_occupation: "", previous_school: "", reason_for_change: "", budget_range: "", preferred_contact_time: "", sibling_count: "0", specific_requirements: "", relationship: "", alternate_phone: "", home_area: "", has_sibling_enrolled: "", sibling_name: "", sibling_class_name: "", referred_by: "", preferred_visit_date: tomorrow, preferred_visit_time: "" };
+}
+
+const isOverdue = (inq: ApiInquiry, today: string) =>
+  inq.active_status === 1 && Boolean(inq.next_follow_up_date) && inq.next_follow_up_date! < today;
+
+/** Every field of the forms as the server saves it. */
+function buildPayload(form: DrawerForm): Record<string, unknown> {
+  const id = (value: string) => (value ? Number(value) : null);
+  return {
+    full_name: form.full_name.trim(), phone: form.phone.trim(), email: form.email.trim(),
+    description: joinDescription(form), query_date: form.query_date,
+    next_follow_up_date: form.next_follow_up_date || null, assigned: form.assigned.trim(),
+    reference: id(form.reference), source: id(form.source), school_class: id(form.school_class),
+    no_of_child: Number(form.no_of_child) || 1, active_status: Number(form.active_status),
+    note: form.note.trim(), child_name: form.child_name.trim(),
+    has_sibling_enrolled: form.has_sibling_enrolled, sibling_name: form.sibling_name.trim(),
+  };
 }
 
 type ParentType = "difficult" | "busy" | "fee_sensitive" | "faq_heavy" | "standard";
@@ -43,7 +57,7 @@ function detectParentType(note: string | null | undefined): ParentType {
 }
 
 function generateCallScript(inq: ApiInquiry) {
-  const grade = inq.class_name_resolved || "the grade";
+  const grade = gradeLabel(inq.class_name_resolved, "the grade");
   const first = inq.full_name.split(" ")[0] || "the parent";
   const parentType = detectParentType(inq.note);
 
@@ -111,7 +125,7 @@ function generateCallScript(inq: ApiInquiry) {
 
 function generateWhatsAppMessages(inq: ApiInquiry): string[] {
   const firstName = inq.full_name.split(" ")[0] || "there";
-  const grade = inq.class_name_resolved ? inq.class_name_resolved : "your child's grade";
+  const grade = gradeLabel(inq.class_name_resolved, "your child's grade");
   return [
     `Hello ${firstName}!\n\nThank you for your inquiry about admission for ${grade}.\n\nWe'd love to give you a personal campus tour.\n\nWould you like to schedule a visit this week?\n\nWarm regards,\nAdmissions Team`,
     `Hi ${firstName}!\n\nFriendly reminder about your admission inquiry for ${grade}.\n\nSeats are filling up fast! Book a visit today.\n\nBest wishes,\nAdmissions Team`,
@@ -121,7 +135,7 @@ function generateWhatsAppMessages(inq: ApiInquiry): string[] {
 
 function generateAITip(form: DrawerForm, sources: ApiAdminSetup[], classes: ApiSchoolClass[]) {
   const sourceName = sources.find((s) => String(s.id) === form.source)?.name || "";
-  const gradeName = classes.find((c) => String(c.id) === form.school_class)?.name || "";
+  const gradeName = gradeLabel(classes.find((c) => String(c.id) === form.school_class)?.name, "");
   const parentFirst = form.full_name.split(" ")[0] || "there";
   let headline = "AI Insight";
   let insight = "Call back within a day, while the family is still deciding.";
@@ -129,7 +143,7 @@ function generateAITip(form: DrawerForm, sources: ApiAdminSetup[], classes: ApiS
     headline = "Social Media Lead";
     insight = `${parentFirst} wrote from social media: a quick reply, the same day, works best.`;
   } else if (sourceName.toLowerCase().includes("word") || sourceName.toLowerCase().includes("mouth")) {
-    headline = "Referral Lead - High Intent";
+    headline = "Referral Lead";
     insight = `${parentFirst} was referred by a family who knows the school. Ask who, and thank them.`;
   } else if (sourceName.toLowerCase().includes("google")) {
     headline = "Google Search Lead";
@@ -140,10 +154,10 @@ function generateAITip(form: DrawerForm, sources: ApiAdminSetup[], classes: ApiS
   return { headline, insight, suggestedMsg };
 }
 
-function getHealthStatus(enrolled: number, capacity: number, overdueCount: number): ClassConfig["healthStatus"] {
-  if (capacity > 0 && enrolled / capacity > 0.9) return "urgent";
+function getHealthStatus(seatsFilled: number, capacity: number, overdueCount: number, enquiries: number): ClassConfig["healthStatus"] {
+  if (capacity > 0 && seatsFilled / capacity > 0.9) return "urgent";
   if (overdueCount > 10) return "urgent";
-  if (enrolled === 0) return "quiet";
+  if (enquiries === 0) return "quiet";
   if (overdueCount > 3) return "active";
   return "healthy";
 }
@@ -157,12 +171,11 @@ const OUTCOMES = [
   { value: "visit_scheduled",       label: "Campus Visit Scheduled" },
   { value: "visit_done",            label: "Campus Visit Done" },
   { value: "documents_collected",   label: "Documents Collected" },
-  { value: "enrolled",              label: "Enrolled" },
 ];
 
 const STAGE_LABELS: Record<string, string> = {
   new: "New", contacted: "In Conversation", visited: "Decision Pending",
-  enrolled: "Enrolled", waitlisted: "Waitlist", declined: "Cold / Dropped",
+  enrolled: "Converted", waitlisted: "Waitlist", declined: "Cold / Dropped",
 };
 
 const BROADCAST_TEMPLATES = {
@@ -186,6 +199,10 @@ const btnGhost: React.CSSProperties = { height: 36, background: "transparent", b
 const overlay: React.CSSProperties = { position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" };
 
 export function AdmissionsCommandCenter() {
+  const router = useRouter();
+  const { can } = usePermissions();
+  // The student is enrolled on the usual form, opened with this enquiry's details in it.
+  const onConvert = can(CONVERT_PERMISSION) ? (inquiry: ApiInquiry) => router.push(convertPath(inquiry.id)) : undefined;
   const today = useMemo(() => toLocalISODate(), []);
   const searchParams = useSearchParams();
 
@@ -194,29 +211,26 @@ export function AdmissionsCommandCenter() {
   const [sources, setSources] = useState<ApiAdminSetup[]>([]);
   const [references, setReferences] = useState<ApiAdminSetup[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [selectedClassId, setSelectedClassId] = useState<number | null | undefined>(undefined);
   const [forcedStage, setForcedStage] = useState<StageTab | null>(null);
 
   const [showAdmissionModal, setShowAdmissionModal] = useState(false);
   const [admissionSection, setAdmissionSection] = useState(0);
-  const [editingId, setEditingId] = useState<number | null>(null);
+  // The enquiry being edited and its values as opened, to save only what changed.
+  const [editing, setEditing] = useState<{ inquiry: ApiInquiry; before: Record<string, unknown> } | null>(null);
   const [drawerForm, setDrawerForm] = useState<DrawerForm>(initialDrawerForm(toLocalISODate()));
   const [drawerErrors, setDrawerErrors] = useState<Record<string, string>>({});
   const [drawerSaving, setDrawerSaving] = useState(false);
   const [quickAddMode, setQuickAddMode] = useState(true);
   const [dupRecord, setDupRecord] = useState<ApiInquiry | null>(null);
   const [dupMerging, setDupMerging] = useState(false);
-  const [duplicateCreateConfirm, setDuplicateCreateConfirm] = useState<{
-    record: ApiInquiry;
-    payload: Record<string, unknown>;
-    showAITip: boolean;
-    message: string;
-  } | null>(null);
+  const [duplicateCreateConfirm, setDuplicateCreateConfirm] = useState<{ record: ApiInquiry; payload: Record<string, unknown> } | null>(null);
 
   const [showLogModal, setShowLogModal] = useState(false);
   const [logInquiry, setLogInquiry] = useState<ApiInquiry | null>(null);
-  const [logForm, setLogForm] = useState<LogForm>({ outcome: "", note: "", next_follow_up_date: "", status: "" });
+  const [logForm, setLogForm] = useState<LogForm>({ outcome: "", note: "", next_follow_up_date: "" });
   const [logSaving, setLogSaving] = useState(false);
 
   const [showCallModal, setShowCallModal] = useState(false);
@@ -240,31 +254,24 @@ export function AdmissionsCommandCenter() {
   const [docInquiry, setDocInquiry] = useState<ApiInquiry | null>(null);
   const [docStatuses, setDocStatuses] = useState<Record<string, string>>({});
 
-  const [showAITip, setShowAITip] = useState(false);
-  const [aiTipForm, setAITipForm] = useState<DrawerForm | null>(null);
+  const [aiTip, setAITip] = useState<{ form: DrawerForm; inquiry: ApiInquiry } | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
   const [showAIComposer, setShowAIComposer] = useState(false);
 
   const loadAll = async () => {
-    setLoading(true); setError("");
-    const [sourceResult, refResult, classResult, inquiryResult] = await Promise.allSettled([
-      apiRequestWithRefresh<ApiList<ApiAdminSetup>>("/api/v1/admissions/admin-setups/?type=3&page=1&page_size=50"),
-      apiRequestWithRefresh<ApiList<ApiAdminSetup>>("/api/v1/admissions/admin-setups/?type=4&page=1&page_size=50"),
+    setRefreshing(true); setError("");
+    const [optionResult, classResult, inquiryResult] = await Promise.allSettled([
+      apiRequestWithRefresh<{ data: { sources: ApiAdminSetup[]; references: ApiAdminSetup[] } }>("/api/v1/admissions/inquiries/form-options/"),
       apiRequestWithRefresh<ApiList<ApiSchoolClass>>("/api/v1/core/classes/?page_size=1000"),
-      apiRequestWithRefresh<ApiList<ApiInquiry>>("/api/v1/admissions/inquiries/?page_size=200"),
+      // Every enquiry: the counts, duplicate check and search on this page work on the whole list.
+      fetchAllRows<ApiInquiry>("/api/v1/admissions/inquiries/"),
     ]);
-    if (sourceResult.status === "fulfilled") setSources(listData(sourceResult.value));
-    if (refResult.status === "fulfilled") setReferences(listData(refResult.value));
+    if (optionResult.status === "fulfilled") { setSources(optionResult.value.data.sources); setReferences(optionResult.value.data.references); }
     if (classResult.status === "fulfilled") setClasses(listData(classResult.value));
-    if (inquiryResult.status === "fulfilled") {
-      setInquiries(listData(inquiryResult.value));
-    } else {
-      const msg = inquiryResult.reason instanceof Error ? inquiryResult.reason.message : "";
-      setError(msg === "401" || msg.toLowerCase().includes("unauthori")
-        ? "Session expired. Please refresh or log in again."
-        : "Unable to load admissions data. Please check your connection.");
-    }
-    setLoading(false);
+    if (inquiryResult.status === "fulfilled") setInquiries(inquiryResult.value);
+    const failed = [inquiryResult, classResult, optionResult].find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") setError(errorText(failed.reason, "Unable to load admissions data. Please check your connection."));
+    setLoading(false); setRefreshing(false);
   };
 
   useEffect(() => { void loadAll(); }, []);
@@ -274,7 +281,7 @@ export function AdmissionsCommandCenter() {
     const prefillPhone = searchParams?.get("prefill_phone");
     if (!prefillPhone) return;
     const t = toLocalISODate();
-    setEditingId(null);
+    setEditing(null);
     setDrawerForm({ ...initialDrawerForm(t), phone: prefillPhone });
     setDrawerErrors({});
     setAdmissionSection(0);
@@ -287,14 +294,14 @@ export function AdmissionsCommandCenter() {
     const enrolled = inquiries.filter((i) => i.status === "enrolled").length;
     const weekAgo  = toLocalISODate(new Date(Date.now() - 7 * 864e5));
     const newThisWeek = inquiries.filter((i) => i.query_date && i.query_date >= weekAgo).length;
-    const overdue  = inquiries.filter((i) => i.active_status === 1 && i.next_follow_up_date && i.next_follow_up_date < today).length;
+    const overdue  = inquiries.filter((i) => isOverdue(i, today)).length;
     return { total, enrolled, newThisWeek, overdue };
   }, [inquiries, today]);
 
   const briefData: MorningBriefData = useMemo(() => ({
     newToday:         inquiries.filter((i) => i.query_date === today).length,
-    overdueFollowUp:  inquiries.filter((i) => i.active_status === 1 && i.next_follow_up_date && i.next_follow_up_date < today).length,
-    visitsToday:      inquiries.filter((i) => i.active_status === 1 && i.next_follow_up_date === today).length,
+    overdueFollowUp:  inquiries.filter((i) => isOverdue(i, today)).length,
+    visitsToday:      inquiries.filter((i) => isVisitToday(i, today)).length,
     decisionsPending: inquiries.filter((i) => i.status === "visited" && i.active_status === 1).length,
   }), [inquiries, today]);
 
@@ -302,13 +309,15 @@ export function AdmissionsCommandCenter() {
     const ci = inquiries.filter((i) => i.school_class === cls.id);
     const enrolledCount = ci.filter((i) => i.status === "enrolled").length;
     const pipelineCount = ci.filter((i) => i.active_status === 1).length;
-    const overdueCount  = ci.filter((i) => i.active_status === 1 && i.next_follow_up_date && i.next_follow_up_date < today).length;
+    const overdueCount  = ci.filter((i) => isOverdue(i, today)).length;
     const sections = cls.sections ?? [];
-    const capacity = sections.length > 0 ? sections.reduce((s, sec) => s + (sec.capacity ?? 0), 0) : 30;
-    return { id: cls.id, name: cls.name, sections, capacity, enrolledCount, pipelineCount, overdueCount, healthStatus: getHealthStatus(enrolledCount, capacity, overdueCount) };
+    // Senior classes keep their seats per stream, the others per section. Neither: no seats set.
+    const capacity = [...sections, ...(cls.stream_details ?? [])].reduce((sum, part) => sum + (part.capacity ?? 0), 0);
+    const seatsFilled = cls.total_students ?? 0;
+    return { id: cls.id, name: cls.name, sections, capacity, seatsFilled, totalCount: ci.length, enrolledCount, pipelineCount, overdueCount, healthStatus: getHealthStatus(seatsFilled, capacity, overdueCount, ci.length) };
   }), [classes, inquiries, today]);
 
-  const showWorkspace = selectedClassId !== undefined;
+  const showWorkspace = selectedClassId !== undefined || globalSearch.trim() !== "";
 
   /** One-liner that tells the counsellor where to focus — derived purely from existing data, zero API cost */
   const priorityText = useMemo(() => {
@@ -329,81 +338,26 @@ export function AdmissionsCommandCenter() {
   }, [briefData]);
 
   const openNewAdmission = () => {
-    setEditingId(null); setDrawerForm(initialDrawerForm(today)); setDrawerErrors({}); setDupRecord(null); setAdmissionSection(0); setQuickAddMode(true); setShowAdmissionModal(true);
-  };
-
-  const parseLegacyInquiryDescription = (description: string) => {
-    const result: Partial<Record<keyof DrawerForm, string>> = {};
-    const find = (label: string) => {
-      const regex = new RegExp(`${label}:\\s*([^\\|\\n]+)`, "i");
-      const match = description.match(regex);
-      return match ? match[1].trim() : "";
-    };
-    if (!description) return result;
-
-    result.child_name = find("Child");
-    result.child_dob = find("DOB");
-    result.child_gender = find("Gender");
-    result.parent_occupation = find("Occupation");
-    result.previous_school = find("Prev School");
-    result.reason_for_change = find("Reason");
-    result.budget_range = find("Budget");
-    result.preferred_contact_time = find("Contact Time");
-    result.sibling_count = find("Siblings");
-    result.specific_requirements = find("Requirements");
-    result.relationship = find("Relationship");
-    result.alternate_phone = find("Alt Phone");
-    result.home_area = find("Area");
-    const siblingEnrolledRaw = find("Sibling Enrolled");
-    if (siblingEnrolledRaw) {
-      const raw = siblingEnrolledRaw.trim();
-      if (/^yes\b/i.test(raw)) {
-        result.has_sibling_enrolled = "yes";
-        result.sibling_name = raw.replace(/^yes\b\s*-?\s*/i, "").trim();
-      } else if (/^no\b/i.test(raw)) {
-        result.has_sibling_enrolled = "no";
-      } else {
-        result.has_sibling_enrolled = raw.toLowerCase();
-      }
-    }
-    result.referred_by = find("Referred By");
-    result.preferred_visit_date = find("Visit Date");
-    result.preferred_visit_time = find("Visit Time");
-    return result;
+    setEditing(null); setDrawerForm(initialDrawerForm(today)); setDrawerErrors({}); setDupRecord(null); setAdmissionSection(0); setQuickAddMode(true); setShowAdmissionModal(true);
   };
 
   const openEditAdmission = (inq: ApiInquiry) => {
-    const tomorrow = toLocalISODate(new Date(Date.now() + 864e5));
-    const legacy = parseLegacyInquiryDescription(inq.description || "");
-    setEditingId(inq.id);
-    setDrawerForm({
+    const { message, details } = splitDescription(inq.description);
+    const form: DrawerForm = {
+      ...initialDrawerForm(today), preferred_visit_date: "", ...details,
       full_name: inq.full_name || "", phone: inq.phone || "", email: inq.email || "",
       school_class: inq.school_class ? String(inq.school_class) : "",
       no_of_child: String(inq.no_of_child || 1), source: inq.source ? String(inq.source) : "",
       reference: inq.reference ? String(inq.reference) : "", query_date: inq.query_date || today,
-      next_follow_up_date: inq.next_follow_up_date || today, assigned: inq.assigned || "",
-      description: inq.description || "", active_status: String(inq.active_status) === "2" ? "2" : "1",
+      next_follow_up_date: inq.next_follow_up_date || "", assigned: inq.assigned || "",
+      description: message, active_status: String(inq.active_status) === "2" ? "2" : "1",
       note: inq.note || "",
-      child_name: inq.child_name || legacy.child_name || "",
-      child_dob: legacy.child_dob || "",
-      child_gender: legacy.child_gender || "",
-      parent_occupation: legacy.parent_occupation || "",
-      previous_school: legacy.previous_school || "",
-      reason_for_change: legacy.reason_for_change || "",
-      budget_range: legacy.budget_range || "",
-      preferred_contact_time: legacy.preferred_contact_time || "",
-      sibling_count: legacy.sibling_count ? String(legacy.sibling_count) : "0",
-      specific_requirements: legacy.specific_requirements || "",
-      relationship: legacy.relationship || "",
-      alternate_phone: legacy.alternate_phone || "",
-      home_area: legacy.home_area || "",
-      has_sibling_enrolled: inq.has_sibling_enrolled || legacy.has_sibling_enrolled || "",
-      sibling_name: inq.sibling_name || legacy.sibling_name || "",
-      sibling_class_name: "",
-      referred_by: legacy.referred_by || "",
-      preferred_visit_date: legacy.preferred_visit_date || tomorrow,
-      preferred_visit_time: legacy.preferred_visit_time || "",
-    });
+      child_name: inq.child_name || details.child_name || "",
+      has_sibling_enrolled: inq.has_sibling_enrolled || details.has_sibling_enrolled || "",
+      sibling_name: inq.sibling_name || details.sibling_name || "",
+    };
+    setEditing({ inquiry: inq, before: buildPayload(form) });
+    setDrawerForm(form); setDupRecord(null);
     setDrawerErrors({}); setAdmissionSection(0); setShowAdmissionModal(true);
   };
 
@@ -415,10 +369,11 @@ export function AdmissionsCommandCenter() {
     else if (!/^[A-Za-z\s\-']+$/.test(drawerForm.full_name)) errs.full_name = "Name can only contain letters.";
     if (!drawerForm.phone.trim()) errs.phone = "Phone is required.";
     else if (!/^[6-9]\d{9}$/.test(drawerForm.phone)) errs.phone = "Enter a valid 10-digit Indian mobile number.";
-    if (!drawerForm.assigned.trim()) errs.assigned = "Assigned To is required.";
-    if (!drawerForm.reference) errs.reference = "Reference is required.";
+    // An older enquiry that never had these can still be corrected.
+    if (!drawerForm.assigned.trim() && (!editing || editing.inquiry.assigned)) errs.assigned = "Assigned To is required.";
+    if (!drawerForm.reference && references.length > 0 && (!editing || editing.inquiry.reference)) errs.reference = "Reference is required.";
     if (!drawerForm.query_date) errs.query_date = "Query date is required.";
-    if (!drawerForm.next_follow_up_date) errs.next_follow_up_date = "Next follow-up date is required.";
+    if (!drawerForm.next_follow_up_date && drawerForm.active_status === "1") errs.next_follow_up_date = "Next follow-up date is required.";
     return errs;
   };
 
@@ -428,122 +383,106 @@ export function AdmissionsCommandCenter() {
     return inquiries.find((i) => i.phone === normalized) || null;
   };
 
-  const submitDrawer = async (e: FormEvent) => {
-    e.preventDefault();
-    const errs = validateDrawer();
-    if (Object.keys(errs).length > 0) { setDrawerErrors(errs); return; }
-    const extFields = [
-      drawerForm.child_name && `Child: ${drawerForm.child_name}`,
-      drawerForm.child_dob && `DOB: ${drawerForm.child_dob}`,
-      drawerForm.child_gender && `Gender: ${drawerForm.child_gender}`,
-      drawerForm.parent_occupation && `Occupation: ${drawerForm.parent_occupation}`,
-      drawerForm.previous_school && `Prev School: ${drawerForm.previous_school}`,
-      drawerForm.reason_for_change && `Reason: ${drawerForm.reason_for_change}`,
-      drawerForm.budget_range && `Budget: ${drawerForm.budget_range}`,
-      drawerForm.preferred_contact_time && `Contact Time: ${drawerForm.preferred_contact_time}`,
-      drawerForm.sibling_count !== "0" && `Siblings: ${drawerForm.sibling_count}`,
-      drawerForm.specific_requirements && `Requirements: ${drawerForm.specific_requirements}`,
-      drawerForm.relationship && `Relationship: ${drawerForm.relationship}`,
-      drawerForm.alternate_phone && `Alt Phone: ${drawerForm.alternate_phone}`,
-      drawerForm.home_area && `Area: ${drawerForm.home_area}`,
-      drawerForm.has_sibling_enrolled === "yes" && `Sibling Enrolled: Yes${drawerForm.sibling_name ? " - " + drawerForm.sibling_name : ""}`,
-      drawerForm.referred_by && `Referred By: ${drawerForm.referred_by}`,
-      drawerForm.preferred_visit_date && `Visit Date: ${drawerForm.preferred_visit_date}`,
-      drawerForm.preferred_visit_time && `Visit Time: ${drawerForm.preferred_visit_time}`,
-    ].filter(Boolean).join(" | ");
-    const combinedDescription = [drawerForm.description.trim(), extFields].filter(Boolean).join("\n");
-    let payload: Record<string, unknown> = {
-      full_name: drawerForm.full_name.trim(), phone: drawerForm.phone.trim(), email: drawerForm.email.trim(),
-      description: combinedDescription, query_date: drawerForm.query_date,
-      next_follow_up_date: drawerForm.next_follow_up_date, assigned: drawerForm.assigned.trim(),
-      reference: drawerForm.reference ? Number(drawerForm.reference) : null, source: drawerForm.source ? Number(drawerForm.source) : null,
-      school_class: drawerForm.school_class ? Number(drawerForm.school_class) : null,
-      no_of_child: Number(drawerForm.no_of_child), active_status: Number(drawerForm.active_status),
-      note: drawerForm.note.trim(),
-      child_name: drawerForm.child_name.trim(),
-      has_sibling_enrolled: drawerForm.has_sibling_enrolled,
-      sibling_name: drawerForm.sibling_name.trim(),
-    };
-    if (!editingId) {
-      const duplicate = findDuplicateInquiryByPhone(payload.phone as string);
-      if (duplicate) {
-        const existingClass = duplicate.school_class;
-        const existingClassName = classes.find((c) => c.id === existingClass)?.name || "";
-        setDuplicateCreateConfirm({
-          record: duplicate,
-          payload,
-          showAITip: false,
-          message: `Phone already exists for ${duplicate.full_name}${existingClassName ? ` · ${existingClassName}` : ""} · ${STAGE_LABELS[duplicate.status] ?? duplicate.status}`,
-        });
-        return;
-      }
-    }
+  /** Shows each message at its field, and opens the step that holds the first one. */
+  const showErrors = (errs: Record<string, string>) => {
+    setDrawerErrors(errs);
+    if (quickAddMode && !editing) return;
+    const steps = [["full_name", "phone", "email"], ["child_name", "school_class", "no_of_child"]];
+    const step = steps.findIndex((fields) => fields.some((field) => errs[field]));
+    setAdmissionSection(step === -1 ? 2 : step);
+  };
+
+  const finishSave = async (payload: Record<string, unknown>) => {
+    setDrawerSaving(true);
     try {
-      setDrawerSaving(true);
-      if (editingId) {
-        await apiRequestWithRefresh(`/api/v1/admissions/inquiries/${editingId}/`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        toast.success("Inquiry updated.", { autoClose: 3000 });
+      if (editing) {
+        // Only what was changed: a date or number saved long ago is not checked again.
+        const changes = Object.fromEntries(Object.entries(payload).filter(([key, value]) => value !== editing.before[key]));
+        if (Object.keys(changes).length > 0) await saveEnquiry(changes, editing.inquiry.id);
+        toast.success("Enquiry updated.", { autoClose: 3000 });
       } else {
-        await apiRequestWithRefresh("/api/v1/admissions/inquiries/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        toast.success("New inquiry added.", { autoClose: 3000 });
-        setAITipForm({ ...drawerForm }); setShowAITip(true);
+        const created = await saveEnquiry(payload);
+        toast.success("Enquiry added.", { autoClose: 3000 });
+        setAITip({ form: { ...drawerForm }, inquiry: created });
       }
-      setShowAdmissionModal(false); void loadAll();
+      setShowAdmissionModal(false); setDuplicateCreateConfirm(null); void loadAll();
     } catch (error) {
-      const fallback = editingId ? "Unable to update inquiry." : "Unable to create inquiry.";
-      toast.error(error instanceof Error && error.message ? error.message : fallback, { autoClose: 5000 });
-    } finally {
-      setDrawerSaving(false);
-    }
-  };
-
-  const createInquiryWithPayload = async (payload: Record<string, unknown>, showAITipAfterCreate: boolean) => {
-    try {
-      setDrawerSaving(true);
-      await apiRequestWithRefresh("/api/v1/admissions/inquiries/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      toast.success("Inquiry added.", { autoClose: 3000 });
-      if (showAITipAfterCreate) {
-        setAITipForm({ ...drawerForm });
-        setShowAITip(true);
-      }
-      setShowAdmissionModal(false);
+      const { non_field_errors: _all, detail: _detail, ...errs } = fieldErrors(error);
       setDuplicateCreateConfirm(null);
-      void loadAll();
-    } catch (error) {
-      toast.error(error instanceof Error && error.message ? error.message : "Unable to create inquiry.", { autoClose: 5000 });
+      if (Object.keys(errs).length > 0) showErrors(errs);
+      toast.error(errorText(error, editing ? "Unable to update this enquiry." : "Unable to add this enquiry."), { autoClose: 5000 });
     } finally {
       setDrawerSaving(false);
     }
   };
 
-  const openLogModal = (inq: ApiInquiry) => {
-    const nextDate = toLocalISODate(new Date(Date.now() + 2 * 864e5));
-    setLogInquiry(inq); setLogForm({ outcome: "", note: "", next_follow_up_date: nextDate, status: inq.status || "contacted" }); setShowLogModal(true);
+  const submitDrawer = (e: FormEvent) => {
+    e.preventDefault();
+    const quick = quickAddMode && !editing;
+    const errs = validateDrawer();
+    if (quick) { delete errs.assigned; delete errs.reference; }
+    if (Object.keys(errs).length > 0) { showErrors(errs); return; }
+    // The quick form does not show a visit date, so it must not save the one the full form suggests.
+    const payload = buildPayload(quick ? { ...drawerForm, preferred_visit_date: "" } : drawerForm);
+    const duplicate = editing ? null : findDuplicateInquiryByPhone(drawerForm.phone);
+    if (duplicate) { setDuplicateCreateConfirm({ record: duplicate, payload }); return; }
+    void finishSave(payload);
   };
+
+  const mergeIntoExisting = async (existing: ApiInquiry) => {
+    const next = buildPayload({ ...drawerForm, preferred_visit_date: "" });
+    const note = drawerForm.note.trim();
+    const patch: Record<string, unknown> = { next_follow_up_date: next.next_follow_up_date };
+    for (const key of ["child_name", "email", "assigned"]) if (next[key]) patch[key] = next[key];
+    for (const key of ["school_class", "source", "reference", "description"] as const) if (next[key] && !existing[key]) patch[key] = next[key];
+    if (note) patch.note = existing.note ? `${existing.note}\n[Merged] ${note}` : note;
+    setDupMerging(true);
+    try {
+      const merged = await saveEnquiry(patch, existing.id);
+      toast.success("Merged into the existing enquiry.", { autoClose: 3000 });
+      void loadAll();
+      openEditAdmission(merged);
+    } catch (error) {
+      toast.error(errorText(error, "Merge failed."));
+    } finally {
+      setDupMerging(false);
+    }
+  };
+
+  const openLogFor = (inq: ApiInquiry, outcome = "", note = "") => {
+    setLogInquiry(inq); setLogForm({ outcome, note, next_follow_up_date: toLocalISODate(new Date(Date.now() + 2 * 864e5)) }); setShowLogModal(true);
+  };
+  /** Opens WhatsApp, then asks for the next date, so the message is recorded as well. */
+  const openWhatsApp = (inq: ApiInquiry, text: string, note: string) => {
+    window.open(`https://wa.me/91${inq.phone}?text=${encodeURIComponent(text)}`, "_blank");
+    openLogFor(inq, "whatsapp_sent", note);
+  };
+
+  const openLogModal = (inq: ApiInquiry) => openLogFor(inq);
 
   const submitLog = async () => {
     if (!logInquiry) return;
     if (!logForm.outcome) { toast.error("Please select an outcome."); return; }
-    const outcomeLabel = OUTCOMES.find((o) => o.value === logForm.outcome)?.label || logForm.outcome;
-    const timestamp = new Date().toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" });
-    const logEntry = `[${timestamp}] ${outcomeLabel}${logForm.note ? ": " + logForm.note : ""}`;
-    const updatedNote = logInquiry.note ? `${logInquiry.note}\n${logEntry}` : logEntry;
-    const newStatus = logForm.outcome === "enrolled" ? "enrolled" : logForm.outcome === "called_not_interested" ? "declined" : logForm.outcome === "visit_done" || logForm.outcome === "visit_scheduled" ? "visited" : ["enrolled", "visited"].includes(logInquiry.status ?? "") ? logInquiry.status : logForm.outcome.startsWith("called_") || logForm.outcome === "whatsapp_sent" ? "contacted" : logForm.status;
     try {
       setLogSaving(true);
-      await apiRequestWithRefresh(`/api/v1/admissions/inquiries/${logInquiry.id}/`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note: updatedNote, follow_up_date: today, next_follow_up_date: logForm.next_follow_up_date, status: newStatus, active_status: newStatus === "enrolled" || newStatus === "declined" ? 2 : 1 }) });
+      await logContact(logInquiry.id, { ...logForm, next_follow_up_date: logForm.next_follow_up_date || null });
       toast.success("Contact logged!", { autoClose: 2500 }); setShowLogModal(false); void loadAll();
-    } catch (error) { toast.error("Failed to log contact. Please try again."); }
+    } catch (error) { toast.error(errorText(error, "Failed to log contact. Please try again.")); }
     finally { setLogSaving(false); }
   };
 
   const openCallModal = (inq: ApiInquiry) => { setCallInquiry(inq); setCallStep("contact"); setCallTips(generateCallScript(inq)); setShowCallModal(true); };
   const handleCallPlaced = (method: "app" | "desk") => { if (method === "app" && callInquiry?.phone) window.location.href = `tel:${callInquiry.phone}`; setCallStep("coaching"); };
-  const handleCallOutcome = (outcome: "converted" | "log") => {
-    if (outcome === "converted") {
-      setCallStep("converted");
-      if (callInquiry) apiRequestWithRefresh(`/api/v1/admissions/inquiries/${callInquiry.id}/`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "enrolled", active_status: 2, follow_up_date: today }) }).then(() => { toast.success("Enrolled!", { autoClose: 3000 }); void loadAll(); }).catch(() => { setCallStep("coaching"); toast.error("Not saved. Please mark the enquiry as enrolled again."); });
-    } else { setShowCallModal(false); setCallStep("contact"); if (callInquiry) openLogModal(callInquiry); }
+  const handleCallOutcome = async (outcome: "converted" | "log") => {
+    if (!callInquiry) return;
+    if (outcome === "log") { setShowCallModal(false); setCallStep("contact"); openLogModal(callInquiry); return; }
+    setLogSaving(true);
+    try {
+      await logContact(callInquiry.id, { outcome: "called_interested", note: "Ready to join", next_follow_up_date: today });
+      setCallStep("converted"); void loadAll();
+    } catch (error) {
+      toast.error(errorText(error, "Could not save this call. Please try again."));
+    } finally { setLogSaving(false); }
   };
   const handleConversionChoice = (choiceKey: string) => {
     if (!callInquiry) return;
@@ -558,7 +497,7 @@ export function AdmissionsCommandCenter() {
     setShowCallModal(false); setCallStep("contact");
     if (!messages[choiceKey]) return;
     // Shown for reading and changing first: only the school knows its timings and papers.
-    openWAModal({ ...callInquiry, status: "enrolled" }, [`${greeting}\n\n${messages[choiceKey]}\n\nAdmissions Team`]);
+    openWAModal(callInquiry, [`${greeting}\n\n${messages[choiceKey]}\n\nAdmissions Team`]);
   };
 
   const openWAModal = (inq: ApiInquiry, ready?: string[]) => {
@@ -572,15 +511,35 @@ export function AdmissionsCommandCenter() {
   };
   const sendWADirect = () => {
     if (!waInquiry?.phone) return;
-    window.open(`https://wa.me/91${waInquiry.phone}?text=${encodeURIComponent(waEdited)}`, "_blank");
     setShowWAModal(false);
-    const nextDate = toLocalISODate(new Date(Date.now() + 2 * 864e5));
-    setLogInquiry(waInquiry); setLogForm({ outcome: "whatsapp_sent", note: "WhatsApp sent via Command Center", next_follow_up_date: nextDate, status: "contacted" }); setShowLogModal(true);
+    openWhatsApp(waInquiry, waEdited, "WhatsApp sent via Command Center");
   };
 
   const shownInquiries = globalSearch
-    ? inquiries.filter((i) => i.full_name.toLowerCase().includes(globalSearch.toLowerCase()) || i.phone.includes(globalSearch))
+    ? inquiries.filter((i) => [i.full_name, i.child_name ?? "", i.phone].some((text) => text.toLowerCase().includes(globalSearch.trim().toLowerCase())))
     : inquiries;
+
+  /** Under the phone field of both forms, as soon as the number turns out to be known. */
+  const duplicateBox = dupRecord && (
+      <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          onClick={() => { setShowAdmissionModal(false); setDupRecord(null); openEditAdmission(dupRecord); }}
+          style={{ fontSize: 11, fontWeight: 600, color: "#4f46e5", background: "#eff6ff", border: "1px solid #c7d2fe", borderRadius: 6, padding: "4px 10px", cursor: "pointer" }}
+        >
+          👤 Open existing record →
+        </button>
+        <button
+          type="button"
+          disabled={dupMerging}
+          onClick={() => void mergeIntoExisting(dupRecord)}
+          style={{ fontSize: 11, fontWeight: 600, color: "#ffffff", background: dupMerging ? "#94a3b8" : "#f97316", border: "none", borderRadius: 6, padding: "4px 10px", cursor: dupMerging ? "not-allowed" : "pointer" }}
+        >
+          {dupMerging ? "Merging…" : "🔀 Merge into existing"}
+        </button>
+      </div>
+    );
+  const checkDuplicate = () => { if (!editing && /^[6-9]\d{9}$/.test(drawerForm.phone)) setDupRecord(findDuplicateInquiryByPhone(drawerForm.phone)); };
 
   return (
     <div style={{ fontFamily: "inherit" }}>
@@ -595,30 +554,20 @@ export function AdmissionsCommandCenter() {
           <div className="erp-frame">
 
             {/* Page title + actions row */}
-            <div className="erp-head">
-              <div className="flex items-center gap-2">
-                <h1 className="erp-title">Admissions <em>Command Center</em></h1>
-                <span className="flex items-center gap-1 text-xs text-green-600 font-medium ml-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 flex-shrink-0" />Live
-                </span>
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <span className="text-xs bg-gray-100 text-gray-700 px-2.5 py-1 rounded-full font-medium">Total: {stats.total}</span>
-                {stats.overdue > 0 && <span className="text-xs bg-red-50 text-red-700 border border-red-200 px-2.5 py-1 rounded-full font-semibold">{stats.overdue} Overdue</span>}
-                <span className="text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-medium">{stats.newThisWeek} this week</span>
-                {stats.enrolled > 0 && <span className="text-xs bg-green-50 text-green-700 px-2.5 py-1 rounded-full font-medium">{stats.enrolled} enrolled</span>}
-              </div>
-              <div className="flex gap-2 items-center ml-auto flex-wrap">
+            <ErpTitle
+              title="Admissions"
+              accent="Command Center"
+              sub={`${stats.total} enquiries · ${stats.newThisWeek} this week · ${stats.enrolled} converted${stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ""}`}
+              actions={<>
                 <div className="relative">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input value={globalSearch} onChange={(e) => setGlobalSearch(e.target.value)} placeholder="Search name, phone..." className="pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg w-44 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  <input value={globalSearch} onChange={(e) => setGlobalSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && selectedClassId === undefined) setSelectedClassId(null); }} placeholder="Search name, phone..." aria-label="Search enquiries" className="pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg w-44 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 </div>
-                <button onClick={() => void loadAll()} title="Refresh" className="border border-gray-200 rounded-lg p-2 text-gray-400 hover:text-gray-700 transition-colors"><RefreshCw size={14} /></button>
-                {/* <button onClick={() => { setBroadcastMsg(""); setBroadcastDone(0); setShowBroadcastModal(true); }} className="flex items-center gap-1.5 border border-indigo-200 bg-indigo-50 text-indigo-700 rounded-lg px-3 py-1.5 text-sm hover:bg-indigo-100 transition-colors"><Send size={12} /> Broadcast</button> */}
-                <button onClick={() => exportCSV(shownInquiries, "all_enquiries.csv")} disabled={shownInquiries.length === 0} className="flex items-center gap-1.5 border border-gray-200 text-gray-700 rounded-lg px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 transition-colors"><Download size={13} /> Export</button>
-                <button onClick={openNewAdmission} className="flex items-center gap-1.5 bg-[var(--erp-primary)] text-white rounded-lg px-4 py-1.5 text-sm font-semibold shadow-sm hover:bg-[var(--erp-primary-hover)] transition-colors"><Plus size={13} /> New Enquiry</button>
-              </div>
-            </div>
+                <button type="button" onClick={() => void loadAll()} disabled={refreshing} title="Refresh" aria-label="Refresh" className="erp-btn"><RefreshCw size={14} className={refreshing ? "animate-spin" : undefined} /></button>
+                <button type="button" onClick={() => exportCSV(shownInquiries, "all_enquiries.csv")} disabled={shownInquiries.length === 0} className="erp-btn"><Download size={13} /> Export</button>
+                <button type="button" onClick={openNewAdmission} className="erp-btn erp-btn--primary"><Plus size={13} /> New Enquiry</button>
+              </>}
+            />
 
             <MorningBrief data={briefData} onCardClick={(stage: StageTab) => {
               // Show all-classes workspace and jump to the relevant stage
@@ -642,6 +591,7 @@ export function AdmissionsCommandCenter() {
                   onEdit={openEditAdmission}
                   onNewInquiry={openNewAdmission}
                   onReload={() => void loadAll()}
+                  onConvert={onConvert}
                   forcedStage={forcedStage}
                   classConfig={selectedClassId != null ? classConfigs.find((c) => c.id === selectedClassId) : undefined}
                 />
@@ -654,20 +604,20 @@ export function AdmissionsCommandCenter() {
       {/* LOG MODAL */}
       {duplicateCreateConfirm && (
         <div style={{ position: "fixed", inset: 0, zIndex: 350, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-          <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.5)" }} onClick={() => { setDuplicateCreateConfirm(null); setDf("phone", ""); }} />
+          <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.5)" }} onClick={() => { setDuplicateCreateConfirm(null); }} />
           <div style={{ position: "relative", width: "min(520px, 100%)", background: "#fff", borderRadius: 16, boxShadow: "0 20px 60px rgba(0,0,0,.25)", overflow: "hidden" }}>
             <div style={{ padding: "18px 22px", background: "var(--primary, #4f46e5)", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Duplicate phone detected</h3>
-                <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.9 }}>The phone number is already used by an existing inquiry.</p>
+                <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.9 }}>The phone number is already used by an existing enquiry.</p>
               </div>
-              <button onClick={() => { setDuplicateCreateConfirm(null); setDf("phone", ""); }} style={{ background: "rgba(255,255,255,.2)", border: "none", cursor: "pointer", borderRadius: 8, padding: 6, color: "#fff", display: "flex" }}><X size={18} /></button>
+              <button onClick={() => { setDuplicateCreateConfirm(null); }} style={{ background: "rgba(255,255,255,.2)", border: "none", cursor: "pointer", borderRadius: 8, padding: 6, color: "#fff", display: "flex" }}><X size={18} /></button>
             </div>
             <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
-              <div style={{ fontSize: 13, color: "#1f2937" }}>{duplicateCreateConfirm.message}</div>
+              <div style={{ fontSize: 13, color: "#1f2937" }}>{`${duplicateCreateConfirm.record.full_name}${duplicateCreateConfirm.record.class_name_resolved ? ` · ${gradeLabel(duplicateCreateConfirm.record.class_name_resolved, "")}` : ""} · ${STAGE_LABELS[duplicateCreateConfirm.record.status] ?? duplicateCreateConfirm.record.status} already uses this number. Continue only for another child of the same family.`}</div>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button type="button" onClick={() => { setDuplicateCreateConfirm(null); setDf("phone", ""); }} style={{ flex: 1, minWidth: 120, height: 38, background: "#f3f4f6", border: "1px solid #d1d5db", borderRadius: 8, color: "#111", cursor: "pointer", fontWeight: 600 }}>Cancel</button>
-                <button type="button" disabled={drawerSaving} onClick={() => createInquiryWithPayload(duplicateCreateConfirm.payload, duplicateCreateConfirm.showAITip)} style={{ flex: 1, minWidth: 120, height: 38, background: drawerSaving ? "#94a3b8" : "var(--primary, #4f46e5)", border: "none", borderRadius: 8, color: "#fff", cursor: drawerSaving ? "not-allowed" : "pointer", fontWeight: 600 }}>
+                <button type="button" onClick={() => { setDuplicateCreateConfirm(null); }} style={{ flex: 1, minWidth: 120, height: 38, background: "#f3f4f6", border: "1px solid #d1d5db", borderRadius: 8, color: "#111", cursor: "pointer", fontWeight: 600 }}>Cancel</button>
+                <button type="button" disabled={drawerSaving} onClick={() => void finishSave(duplicateCreateConfirm.payload)} style={{ flex: 1, minWidth: 120, height: 38, background: drawerSaving ? "#94a3b8" : "var(--primary, #4f46e5)", border: "none", borderRadius: 8, color: "#fff", cursor: drawerSaving ? "not-allowed" : "pointer", fontWeight: 600 }}>
                   {drawerSaving ? "Saving…" : "Continue"}
                 </button>
               </div>
@@ -746,17 +696,22 @@ export function AdmissionsCommandCenter() {
                   return <div key={i} style={{ padding: "8px 12px", background: c.bg, border: `1px solid ${c.border}`, borderRadius: 8 }}><span style={{ fontSize: 12, color: c.color }}>{tip.tip}</span></div>;
                 })}
                 <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
-                  <button onClick={() => handleCallOutcome("converted")} style={{ flex: 1, height: 42, background: "#059669", border: "none", color: "#fff", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Student Enrolled!</button>
-                  <button onClick={() => handleCallOutcome("log")} style={{ flex: 1, height: 42, background: "#eff6ff", border: "1px solid #bfdbfe", color: "#4f46e5", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Log Update</button>
+                  <button disabled={logSaving} onClick={() => void handleCallOutcome("converted")} style={{ flex: 1, height: 42, background: "#059669", border: "none", color: "#fff", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>{logSaving ? "Saving..." : "Ready to Join"}</button>
+                  <button onClick={() => void handleCallOutcome("log")} style={{ flex: 1, height: 42, background: "#eff6ff", border: "1px solid #bfdbfe", color: "#4f46e5", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Log Update</button>
                 </div>
               </div>
             </>)}
             {callStep === "converted" && (<>
               <div style={{ padding: "16px 20px", background: "linear-gradient(135deg,#059669,#10b981)", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div><h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Congratulations! Student enrolled!</h3></div>
+                <div><h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>The family is ready to join!</h3></div>
                 <button onClick={() => { setShowCallModal(false); setCallStep("contact"); }} style={{ background: "rgba(255,255,255,.2)", border: "none", cursor: "pointer", borderRadius: 8, padding: 6, color: "#fff", display: "flex" }}><X size={18} /></button>
               </div>
               <div style={{ padding: 20 }}>
+                {onConvert && callInquiry && !callInquiry.students?.length && (
+                  <button type="button" className="erp-btn erp-btn--primary" onClick={() => onConvert(callInquiry)} style={{ width: "100%", justifyContent: "center", marginBottom: 12 }}>
+                    <GraduationCap size={16} /> Convert to Student
+                  </button>
+                )}
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {[{ key: "fee_structure", label: "Share Fee Structure" }, { key: "school_tour", label: "Book School Tour" }, { key: "parent_visit", label: "Parent Meet Appointment" }, { key: "document_collection", label: "Document Checklist" }, { key: "form_filling", label: "Enrollment Form" }].map((opt) => (
                     <button key={opt.key} onClick={() => handleConversionChoice(opt.key)} style={{ height: 44, border: "1px solid var(--line, #e5e7eb)", borderRadius: 10, background: "#f8fafc", fontSize: 13, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 10, padding: "0 16px" }}>
@@ -811,10 +766,8 @@ export function AdmissionsCommandCenter() {
           onClose={() => setShowAIComposer(false)}
           onSent={() => {
             setShowAIComposer(false);
-            const nextDate = toLocalISODate(new Date(Date.now() + 2 * 864e5));
-            setLogInquiry(waInquiry);
-            setLogForm({ outcome: "whatsapp_sent", note: "AI-composed WhatsApp sent via Command Center", next_follow_up_date: nextDate, status: "contacted" });
-            setShowLogModal(true);
+            toast.success("WhatsApp sent and recorded.", { autoClose: 3000 });
+            void loadAll();
           }}
         />
       )}
@@ -825,12 +778,12 @@ export function AdmissionsCommandCenter() {
           <div style={{ position: "relative", width: "min(600px, 100%)", background: "#fff", borderRadius: 16, boxShadow: "0 20px 60px rgba(0,0,0,.3)", overflow: "hidden", maxHeight: "92vh", display: "flex", flexDirection: "column" }}>
             <div style={{ padding: "16px 20px", background: "var(--primary, #4f46e5)", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
               <div>
-                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{editingId ? "Edit Enquiry" : "New Enquiry"}</h2>
-                {!editingId && <p style={{ margin: "2px 0 0", fontSize: 11, opacity: 0.8 }}>Quick Add captures in 10 seconds · Full form adds more detail</p>}
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{editing ? "Edit Enquiry" : "New Enquiry"}</h2>
+                {!editing && <p style={{ margin: "2px 0 0", fontSize: 11, opacity: 0.8 }}>Quick Add captures in 10 seconds · Full form adds more detail</p>}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {/* Quick Add / Full Form toggle — only for new inquiries */}
-                {!editingId && (
+                {!editing && (
                   <div style={{ display: "flex", background: "rgba(255,255,255,.15)", borderRadius: 8, padding: 2 }}>
                     <button
                       type="button"
@@ -849,7 +802,7 @@ export function AdmissionsCommandCenter() {
             </div>
 
             {/* Full form — 3-step stepper (only when not quickAddMode or editing) */}
-            {(!quickAddMode || editingId) && (
+            {(!quickAddMode || editing) && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "14px 20px", background: "#f8fafc", borderBottom: "1px solid var(--line, #e5e7eb)", flexShrink: 0 }}>
                 {[{ label: "Parent/Guardian" }, { label: "Child Details" }, { label: "Preferences" }].map((step, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center" }}>
@@ -862,92 +815,13 @@ export function AdmissionsCommandCenter() {
                 ))}
               </div>
             )}
-            <form onSubmit={(e) => {
-              e.preventDefault();
-              if (quickAddMode && !editingId) {
-                // Quick Add validation: only name + phone + follow-up required
-                const errs: Record<string, string> = {};
-                if (!drawerForm.full_name.trim()) errs.full_name = "Name is required.";
-                else if (!/^[A-Za-z\s\-']+$/.test(drawerForm.full_name)) errs.full_name = "Name can only contain letters.";
-                if (!drawerForm.phone.trim()) errs.phone = "Phone is required.";
-                else if (!/^[6-9]\d{9}$/.test(drawerForm.phone)) errs.phone = "Enter a valid 10-digit Indian mobile number.";
-                if (!drawerForm.next_follow_up_date) errs.next_follow_up_date = "Next follow-up date is required.";
-                if (Object.keys(errs).length > 0) { setDrawerErrors(errs); return; }
-                // T7: Duplicate phone check against in-memory inquiries (zero API cost)
-                const quickForm: DrawerForm = {
-                  ...drawerForm,
-                  assigned: drawerForm.assigned.trim() || "Unassigned",
-                  source: drawerForm.source || (sources[0] ? String(sources[0].id) : ""),
-                  reference: drawerForm.reference || (references[0] ? String(references[0].id) : ""),
-                  note: drawerForm.note,
-                };
-                const dupPhone = quickForm.phone.trim();
-                const duplicate = inquiries.find((i) => i.phone === dupPhone);
-                if (duplicate) {
-                  const existingClass = duplicate.school_class;
-                  const existingClassName = classes.find((c) => c.id === existingClass)?.name || "";
-                  const duplicatePayload = {
-                    full_name: quickForm.full_name.trim(),
-                    phone: quickForm.phone.trim(),
-                    email: quickForm.email.trim(),
-                    description: quickForm.description.trim(),
-                    query_date: quickForm.query_date,
-                    next_follow_up_date: quickForm.next_follow_up_date,
-                    assigned: quickForm.assigned,
-                    reference: quickForm.reference ? Number(quickForm.reference) : null,
-                    source: quickForm.source ? Number(quickForm.source) : null,
-                    school_class: quickForm.school_class ? Number(quickForm.school_class) : null,
-                    no_of_child: Number(quickForm.no_of_child) || 1,
-                    active_status: 1,
-                    note: quickForm.note.trim(),
-                  };
-                  setDuplicateCreateConfirm({
-                    record: duplicate,
-                    payload: duplicatePayload,
-                    showAITip: true,
-                    message: `Phone already exists for ${duplicate.full_name}${existingClassName ? ` · ${existingClassName}` : ""} · ${STAGE_LABELS[duplicate.status] ?? duplicate.status}`,
-                  });
-                  return;
-                }
-                const payload = {
-                  full_name: quickForm.full_name.trim(),
-                  phone: quickForm.phone.trim(),
-                  email: quickForm.email.trim(),
-                  description: quickForm.description.trim(),
-                  query_date: quickForm.query_date,
-                  next_follow_up_date: quickForm.next_follow_up_date,
-                  assigned: quickForm.assigned,
-                  reference: quickForm.reference ? Number(quickForm.reference) : null,
-                  source: quickForm.source ? Number(quickForm.source) : null,
-                  school_class: quickForm.school_class ? Number(quickForm.school_class) : null,
-                  no_of_child: Number(quickForm.no_of_child) || 1,
-                  active_status: 1,
-                  note: quickForm.note.trim(),
-                };
-                setDrawerSaving(true);
-                void apiRequestWithRefresh("/api/v1/admissions/inquiries/", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(payload),
-                }).then(() => {
-                  toast.success("Inquiry added.", { autoClose: 3000 });
-                  setAITipForm({ ...quickForm });
-                  setShowAITip(true);
-                  setShowAdmissionModal(false);
-                  void loadAll();
-                }).catch((error) => {
-                  toast.error(error instanceof Error && error.message ? error.message : "Unable to create inquiry.", { autoClose: 5000 });
-                }).finally(() => setDrawerSaving(false));
-                return;
-              }
-              void submitDrawer(e);
-            }} style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+            <form noValidate onSubmit={submitDrawer} style={{ flex: 1, overflowY: "auto", padding: 20 }}>
 
               {/* ⚡ Quick Add form — 5 essential fields, flat, no wizard */}
-              {quickAddMode && !editingId && (
+              {quickAddMode && !editing && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                  <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 10, padding: "10px 14px", fontSize: 12, color: "#1d4ed8" }}>
-                    <strong>Quick Add</strong> — capture a lead in seconds. Add more details later from the inquiry page.
+                  <div style={{ background: "var(--pu-soft)", border: "1px solid var(--erp-line)", borderRadius: 10, padding: "10px 14px", fontSize: 12, color: "var(--pu-deep)" }}>
+                    <strong>Quick Add</strong> — capture a lead in seconds. Add more details later with Edit.
                   </div>
                   <PopField label="Parent / Guardian Name *" error={drawerErrors.full_name}>
                     <input value={drawerForm.full_name} onChange={(e) => setDf("full_name", e.target.value)} style={inp(Boolean(drawerErrors.full_name))} placeholder="e.g. Rahul Sharma" autoFocus />
@@ -958,64 +832,13 @@ export function AdmissionsCommandCenter() {
                       <input
                         value={drawerForm.phone}
                         onChange={(e) => { setDupRecord(null); setDuplicateCreateConfirm(null); setDrawerErrors((prev) => ({ ...prev, phone: "" })); setDf("phone", e.target.value.replace(/\D/g, "").slice(0, 10)); }}
-                        onBlur={() => {
-                          if (!editingId && /^[6-9]\d{9}$/.test(drawerForm.phone)) {
-                            const duplicate = findDuplicateInquiryByPhone(drawerForm.phone);
-                            setDupRecord(duplicate);
-                          }
-                        }}
+                        onBlur={checkDuplicate}
                         style={{ ...inp(Boolean(drawerErrors.phone)), flex: 1 }}
                         placeholder="9876543210"
                         inputMode="numeric"
                       />
                     </div>
-                    {dupRecord && (
-                      <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          onClick={() => { setShowAdmissionModal(false); setDupRecord(null); openEditAdmission(dupRecord); }}
-                          style={{ fontSize: 11, fontWeight: 600, color: "#4f46e5", background: "#eff6ff", border: "1px solid #c7d2fe", borderRadius: 6, padding: "4px 10px", cursor: "pointer" }}
-                        >
-                          👤 Open existing record →
-                        </button>
-                        <button
-                          type="button"
-                          disabled={dupMerging}
-                          onClick={async () => {
-                            if (!dupRecord) return;
-                            setDupMerging(true);
-                            try {
-                              // Merge: PATCH existing record with any non-empty new fields
-                              const patch: Record<string, unknown> = {};
-                              if (drawerForm.child_name.trim()) patch.child_name = drawerForm.child_name.trim();
-                              if (drawerForm.email.trim()) patch.email = drawerForm.email.trim();
-                              if (drawerForm.note.trim()) patch.note = dupRecord.note ? `${dupRecord.note}\n[Merged] ${drawerForm.note.trim()}` : drawerForm.note.trim();
-                              if (drawerForm.next_follow_up_date) patch.next_follow_up_date = drawerForm.next_follow_up_date;
-                              if (drawerForm.assigned.trim()) patch.assigned = drawerForm.assigned.trim();
-                              if (Object.keys(patch).length > 0) {
-                                await apiRequestWithRefresh(`/api/v1/admissions/inquiries/${dupRecord.id}/`, {
-                                  method: "PATCH",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify(patch),
-                                });
-                              }
-                              toast.success("Merged into existing record.", { autoClose: 3000 });
-                              setShowAdmissionModal(false);
-                              setDupRecord(null);
-                              void loadAll();
-                              openEditAdmission({ ...dupRecord, ...patch } as ApiInquiry);
-                            } catch (error) {
-                              toast.error("Merge failed.");
-                            } finally {
-                              setDupMerging(false);
-                            }
-                          }}
-                          style={{ fontSize: 11, fontWeight: 600, color: "#ffffff", background: dupMerging ? "#94a3b8" : "#f97316", border: "none", borderRadius: 6, padding: "4px 10px", cursor: dupMerging ? "not-allowed" : "pointer" }}
-                        >
-                          {dupMerging ? "Merging…" : "🔀 Merge into existing"}
-                        </button>
-                      </div>
-                    )}
+                    {duplicateBox}
                   </PopField>
                   <PopField label="Grade Applying For">
                     <select value={drawerForm.school_class} onChange={(e) => setDf("school_class", e.target.value)} style={inp()}>
@@ -1025,13 +848,13 @@ export function AdmissionsCommandCenter() {
                   </PopField>
                   <PopField label="How did they hear about us?">
                     <select value={drawerForm.source} onChange={(e) => setDf("source", e.target.value)} style={inp()}>
-                      <option value="">Select Source</option>
+                      <option value="">{sources.length ? "Select Source" : "No sources set up yet"}</option>
                       {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   </PopField>
                   <PopField label="Reference">
                     <select value={drawerForm.reference} onChange={(e) => setDf("reference", e.target.value)} style={inp()}>
-                      <option value="">Select Reference</option>
+                      <option value="">{references.length ? "Select Reference" : "No references set up yet"}</option>
                       {references.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                     </select>
                   </PopField>
@@ -1047,7 +870,7 @@ export function AdmissionsCommandCenter() {
                   </PopField>
                   <div style={{ display: "flex", gap: 8, marginTop: 4, paddingTop: 16, borderTop: "1px solid var(--line, #e5e7eb)" }}>
                     <button type="submit" disabled={drawerSaving} style={{ ...btnPrimary, flex: 1, justifyContent: "center" }}>
-                      {drawerSaving ? "Saving..." : "⚡ Add Inquiry"}
+                      {drawerSaving ? "Saving..." : "⚡ Add Enquiry"}
                     </button>
                     <button type="button" onClick={() => setShowAdmissionModal(false)} style={{ ...btnGhost, flex: 1, justifyContent: "center" }}>Cancel</button>
                   </div>
@@ -1055,7 +878,7 @@ export function AdmissionsCommandCenter() {
               )}
 
               {/* Full 3-step form (when editing or quickAddMode is off) */}
-              {(!quickAddMode || editingId) && <>
+              {(!quickAddMode || editing) && <>
               {admissionSection === 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <PopField label="Parent / Guardian Full Name *" error={drawerErrors.full_name}><input value={drawerForm.full_name} onChange={(e) => setDf("full_name", e.target.value)} style={inp(Boolean(drawerErrors.full_name))} placeholder="e.g. Rahul Sharma" /></PopField>
@@ -1065,52 +888,22 @@ export function AdmissionsCommandCenter() {
                       <span style={{ width: 48, height: 36, border: "1px solid var(--line)", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 600, flexShrink: 0, background: "#f8fafc" }}>+91</span>
                       <input
                         value={drawerForm.phone}
-                        onChange={(e) => { setDuplicateCreateConfirm(null); setDf("phone", e.target.value.replace(/\D/g, "").slice(0, 10)); setDrawerErrors((prev) => ({ ...prev, phone: "" })); }}
-                        onBlur={() => {
-                          if (!editingId && /^[6-9]\d{9}$/.test(drawerForm.phone)) {
-                            const duplicate = findDuplicateInquiryByPhone(drawerForm.phone);
-                            if (duplicate) {
-                              const existingClass = duplicate.school_class;
-                              const existingClassName = classes.find((c) => c.id === existingClass)?.name || "";
-                              setDuplicateCreateConfirm({
-                                record: duplicate,
-                                payload: {
-                                  full_name: drawerForm.full_name.trim(),
-                                  phone: drawerForm.phone.trim(),
-                                  email: drawerForm.email.trim(),
-                                  description: drawerForm.description.trim(),
-                                  query_date: drawerForm.query_date,
-                                  next_follow_up_date: drawerForm.next_follow_up_date,
-                                  assigned: drawerForm.assigned.trim(),
-                                  reference: drawerForm.reference ? Number(drawerForm.reference) : null,
-                                  source: drawerForm.source ? Number(drawerForm.source) : null,
-                                  school_class: drawerForm.school_class ? Number(drawerForm.school_class) : null,
-                                  no_of_child: Number(drawerForm.no_of_child),
-                                  active_status: Number(drawerForm.active_status),
-                                  note: drawerForm.note.trim(),
-                                  child_name: drawerForm.child_name.trim(),
-                                  has_sibling_enrolled: drawerForm.has_sibling_enrolled,
-                                  sibling_name: drawerForm.sibling_name.trim(),
-                                },
-                                showAITip: false,
-                                message: `Phone already exists for ${duplicate.full_name}${existingClassName ? ` · ${existingClassName}` : ""} · ${STAGE_LABELS[duplicate.status] ?? duplicate.status}`,
-                              });
-                            }
-                          }
-                        }}
+                        onChange={(e) => { setDupRecord(null); setDuplicateCreateConfirm(null); setDf("phone", e.target.value.replace(/\D/g, "").slice(0, 10)); setDrawerErrors((prev) => ({ ...prev, phone: "" })); }}
+                        onBlur={checkDuplicate}
                         style={{ ...inp(Boolean(drawerErrors.phone)), flex: 1 }}
                         placeholder="9876543210"
                         inputMode="numeric"
                       />
                     </div>
+                    {duplicateBox}
                   </PopField>
-                  <PopField label="Email"><input value={drawerForm.email} onChange={(e) => setDf("email", e.target.value)} style={inp()} placeholder="parent@example.com" type="email" /></PopField>
+                  <PopField label="Email" error={drawerErrors.email}><input value={drawerForm.email} onChange={(e) => setDf("email", e.target.value)} style={inp(Boolean(drawerErrors.email))} placeholder="parent@example.com" type="email" /></PopField>
                   <PopField label="Home Area / Locality"><input value={drawerForm.home_area} onChange={(e) => setDf("home_area", e.target.value)} style={inp()} placeholder="e.g. Koramangala" /></PopField>
                 </div>
               )}
               {admissionSection === 1 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  <PopField label="Child's Full Name"><input value={drawerForm.child_name} onChange={(e) => setDf("child_name", e.target.value)} style={inp()} placeholder="Child's full name" /></PopField>
+                  <PopField label="Child's Full Name" error={drawerErrors.child_name}><input value={drawerForm.child_name} onChange={(e) => setDf("child_name", e.target.value)} style={inp()} placeholder="Child's full name" /></PopField>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                     <PopField label="Date of Birth"><input value={drawerForm.child_dob} onChange={(e) => setDf("child_dob", e.target.value)} style={inp()} type="date" /></PopField>
                     <PopField label="Gender"><select value={drawerForm.child_gender} onChange={(e) => setDf("child_gender", e.target.value)} style={inp()}><option value="">Select</option><option>Boy</option><option>Girl</option><option>Prefer not to say</option></select></PopField>
@@ -1127,23 +920,23 @@ export function AdmissionsCommandCenter() {
                     <PopField label="Preferred Visit Date"><input value={drawerForm.preferred_visit_date} onChange={(e) => setDf("preferred_visit_date", e.target.value)} style={inp()} type="date" /></PopField>
                     <PopField label="Preferred Visit Time"><select value={drawerForm.preferred_visit_time} onChange={(e) => setDf("preferred_visit_time", e.target.value)} style={inp()}><option value="">Select</option><option>Morning 9-11 AM</option><option>Afternoon 1-3 PM</option><option>Evening 4-6 PM</option><option>Flexible</option></select></PopField>
                   </div>
-                  <PopField label="Parent's Message / Notes"><textarea value={drawerForm.description} onChange={(e) => setDf("description", e.target.value)} style={{ ...inp(), height: 64, padding: "8px 10px", resize: "vertical" as const }} placeholder="Any message from the parent..." /></PopField>
-                  <PopField label="Internal Note"><textarea value={drawerForm.note} onChange={(e) => setDf("note", e.target.value)} style={{ ...inp(), height: 56, padding: "8px 10px", resize: "vertical" as const }} placeholder="Internal notes..." /></PopField>
+                  <PopField label="Parent's Message / Notes" error={drawerErrors.description}><textarea value={drawerForm.description} onChange={(e) => setDf("description", e.target.value)} style={{ ...inp(), height: 64, padding: "8px 10px", resize: "vertical" as const }} placeholder="Any message from the parent..." /></PopField>
+                  <PopField label="Internal Note" error={drawerErrors.note}><textarea value={drawerForm.note} onChange={(e) => setDf("note", e.target.value)} style={{ ...inp(), height: 56, padding: "8px 10px", resize: "vertical" as const }} placeholder="Internal notes..." /></PopField>
                   <PopField label="Assigned Counsellor *" error={drawerErrors.assigned}><input value={drawerForm.assigned} onChange={(e) => setDf("assigned", e.target.value)} style={inp(Boolean(drawerErrors.assigned))} placeholder="e.g. Mr. Sharma" /></PopField>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <PopField label="Query Date *" error={drawerErrors.query_date}><input value={drawerForm.query_date} onChange={editingId ? (e) => setDf("query_date", e.target.value) : undefined} readOnly={!editingId} style={{ ...inp(Boolean(drawerErrors.query_date)), background: !editingId ? "#f8fafc" : undefined }} type="date" /></PopField>
+                    <PopField label="Query Date *" error={drawerErrors.query_date}><input value={drawerForm.query_date} onChange={editing ? (e) => setDf("query_date", e.target.value) : undefined} readOnly={!editing} style={{ ...inp(Boolean(drawerErrors.query_date)), background: !editing ? "#f8fafc" : undefined }} type="date" /></PopField>
                     <PopField label="Next Follow-up *" error={drawerErrors.next_follow_up_date}><input value={drawerForm.next_follow_up_date} onChange={(e) => setDf("next_follow_up_date", e.target.value)} style={inp(Boolean(drawerErrors.next_follow_up_date))} type="date" /></PopField>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <PopField label="Reference *" error={drawerErrors.reference}><select value={drawerForm.reference} onChange={(e) => setDf("reference", e.target.value)} style={inp(Boolean(drawerErrors.reference))}><option value="">Select</option>{references.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></PopField>
+                    <PopField label={references.length ? "Reference *" : "Reference"} error={drawerErrors.reference}><select value={drawerForm.reference} onChange={(e) => setDf("reference", e.target.value)} style={inp(Boolean(drawerErrors.reference))}><option value="">Select</option>{references.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></PopField>
                     <PopField label="Status"><select value={drawerForm.active_status} onChange={(e) => setDf("active_status", e.target.value as "1" | "2")} style={inp()}><option value="1">Active</option><option value="2">Inactive</option></select></PopField>
                   </div>
                 </div>
               )}
               <div style={{ display: "flex", gap: 8, marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--line, #e5e7eb)", justifyContent: admissionSection === 0 ? "flex-end" : "space-between" }}>
                 {admissionSection > 0 && <button type="button" onClick={() => setAdmissionSection((s) => s - 1)} style={btnGhost}>Back</button>}
-                {admissionSection < 2 && <button type="button" onClick={() => { if (admissionSection === 0) { const errs: Record<string, string> = {}; if (!drawerForm.full_name.trim()) errs.full_name = "Required"; if (!drawerForm.phone.trim() || !/^[6-9]\d{9}$/.test(drawerForm.phone)) errs.phone = "Invalid phone"; if (Object.keys(errs).length > 0) { setDrawerErrors(errs); return; } setDrawerErrors({}); } setAdmissionSection((s) => s + 1); }} style={btnPrimary}>Next</button>}
-                {admissionSection === 2 && <button type="submit" disabled={drawerSaving} style={btnPrimary}>{drawerSaving ? "Saving..." : editingId ? "Update" : "Save"}</button>}
+                {admissionSection < 2 && <button type="button" onClick={() => { if (admissionSection === 0) { const errs: Record<string, string> = {}; if (!drawerForm.full_name.trim()) errs.full_name = "Name is required."; if (!/^[6-9]\d{9}$/.test(drawerForm.phone)) errs.phone = "Enter a valid 10-digit Indian mobile number."; if (Object.keys(errs).length > 0) { setDrawerErrors(errs); return; } setDrawerErrors({}); } setAdmissionSection((s) => s + 1); }} style={btnPrimary}>Next</button>}
+                {admissionSection === 2 && <button type="submit" disabled={drawerSaving} style={btnPrimary}>{drawerSaving ? "Saving..." : editing ? "Update" : "Save"}</button>}
               </div>
               </>}
             </form>
@@ -1152,18 +945,18 @@ export function AdmissionsCommandCenter() {
       )}
 
       {/* AI TIP */}
-      {showAITip && aiTipForm && (() => {
-        const tip = generateAITip(aiTipForm, sources, classes);
+      {aiTip && (() => {
+        const tip = generateAITip(aiTip.form, sources, classes);
         return (
           <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: 400, width: 320, background: "#fff", borderRadius: 14, boxShadow: "0 8px 32px rgba(0,0,0,.18)", borderLeft: "4px solid var(--primary, #4f46e5)" }}>
             <div style={{ padding: "12px 14px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                 <span style={{ fontSize: 13, fontWeight: 700 }}>{tip.headline}</span>
-                <button onClick={() => setShowAITip(false)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 16 }}>x</button>
+                <button aria-label="Close" onClick={() => setAITip(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 16 }}>x</button>
               </div>
               <p style={{ margin: "0 0 8px", fontSize: 12, lineHeight: 1.5 }}>{tip.insight}</p>
               <div style={{ background: "#eff6ff", borderRadius: 8, padding: "8px 10px", fontSize: 11, lineHeight: 1.5, marginBottom: 8, whiteSpace: "pre-wrap" }}>{tip.suggestedMsg}</div>
-              <button onClick={() => { if (aiTipForm.phone) window.open(`https://wa.me/91${aiTipForm.phone}?text=${encodeURIComponent(tip.suggestedMsg)}`, "_blank"); setShowAITip(false); }} style={{ width: "100%", height: 32, background: "#16a34a", border: "none", color: "#fff", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Send WhatsApp</button>
+              <button onClick={() => { setAITip(null); openWhatsApp(aiTip.inquiry, tip.suggestedMsg, "Welcome message sent"); }} style={{ width: "100%", height: 32, background: "#16a34a", border: "none", color: "#fff", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Send WhatsApp</button>
             </div>
           </div>
         );

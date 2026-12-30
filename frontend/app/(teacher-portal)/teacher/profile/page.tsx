@@ -1,16 +1,14 @@
-'use client';
+"use client";
 
-/**
- * Teacher Portal — My Profile
- *
- * Reuses the admin Settings > Staff Profile panel unchanged (same pattern as
- * teacher/attendance reusing admin attendance components 1-to-1). The panel
- * already self-scopes: a teacher without human_resource.staff.view only ever
- * sees their own record via /api/v1/hr/staff/me/, never a staff picker.
- */
-
-import { StaffProfilePanel } from '@/components/settings/StaffProfilePanel';
+/** Teacher Portal: the signed-in person's own staff record (/api/v1/hr/staff/me/). */
+import { ErpTitle } from "@/components/common/ErpPage";
+import { StaffProfile } from "@/components/hr/StaffProfile";
 
 export default function TeacherProfilePage() {
-  return <StaffProfilePanel />;
+  return (
+    <div className="erp-frame erp-frame--solo">
+      <ErpTitle title="My Profile" sub="Your details, classes, attendance, leave and documents." />
+      <StaffProfile />
+    </div>
+  );
 }
