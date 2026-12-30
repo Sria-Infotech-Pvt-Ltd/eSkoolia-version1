@@ -8,6 +8,7 @@ from apps.assistant.answers import plural, rupees as exact_rupees
 from apps.attendance.rates import attended_percent, count_types
 from apps.fees.models import Payment
 from apps.fees.services import SCHOOL_TZ, school_today
+from apps.students.health import health_brief
 
 from .base import BaseReportAPIView, Column, Group, card
 from .serializers import (
@@ -21,6 +22,7 @@ from .serializers import (
     HrStaffAttendanceFilterSerializer,
     InventoryStockFilterSerializer,
     LibraryIssueReturnFilterSerializer,
+    MedicalFilterSerializer,
     StudentAttendanceFilterSerializer,
     StudentListFilterSerializer,
     TransportStudentFilterSerializer,
@@ -319,6 +321,50 @@ class StudentListReportView(BaseReportAPIView):
             "phone": label_of(item.guardian, "phone"),
             "gender": item.get_gender_display() if item.gender else "",
             "status": item.get_status_display(),
+        }
+
+
+class StudentMedicalReportView(BaseReportAPIView):
+    """For a class teacher's file, a trip or the sick bay wall."""
+
+    read_code = "student_info.student_list.view"
+    filter_serializer_class = MedicalFilterSerializer
+    service_method = "student_medical"
+    card_filters = ("need",)
+    export_filename = "medical_information_report"
+    export_title = "Medical Information"
+    columns = (
+        *student_columns(""),
+        Column("Allergies", "allergies"),
+        Column("Medical conditions", "conditions"),
+        Column("Medicines", "medicines"),
+        Column("Doctor", "doctor", sort=("treating_doctor",)),
+        Column("Emergency contact", "emergency_name"),
+        Column("Emergency phone", "emergency_phone"),
+    )
+    groups = {"class": class_group("current_class", "current_section")}
+    measures = (
+        number("Allergies", "with_allergies", Count("id", filter=~Q(allergies=[]))),
+        number("Conditions", "with_conditions", Count("id", filter=~Q(medical_conditions=[]))),
+        number("Medicines", "with_medicines", Count("id", filter=~Q(current_medications=""))),
+        number("Students", "students", Count("id")),
+    )
+
+    def cards(self, rows, filters, school):
+        found = rows.order_by().aggregate(students=Count("id"), **{column.key: count for column, count in self.measures[:3]})
+        return [
+            card("Students to look out for", found["students"], "Studying here now"),
+            card("Allergies", found["with_allergies"], "Show them", filter={"need": "allergy"}),
+            card("Medicines", found["with_medicines"], "Show them", filter={"need": "medicine"}),
+            card("Medical conditions", found["with_conditions"], "Show them", filter={"need": "condition"}),
+        ]
+
+    def map_row(self, item):
+        health = health_brief(item)
+        return {
+            "student_id": item.id, **student_cells(item), "allergies": ", ".join(health["allergies"]), "conditions": ", ".join(health["conditions"]),
+            "medicines": health["medicines"], "doctor": item.treating_doctor, "emergency_name": item.emergency_contact_name or label_of(item.guardian, "full_name"),
+            "emergency_phone": item.emergency_contact_phone or label_of(item.guardian, "phone"),
         }
 
 

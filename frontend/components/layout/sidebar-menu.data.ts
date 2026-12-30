@@ -48,6 +48,7 @@ export const sidebarMenu: SidebarItem[] = [
       { id: "multi-subject-assignment", name: "Multi Subject Assignment", route: "/students/multi-class" },
       { id: "student-attendance", name: "Student Attendance", route: "/attendance/student" },
       { id: "student-group", name: "Student Group", route: "/student-groups" },
+      { id: "sick-bay", name: "Sick Bay", route: "/students/sick-bay" },
       { id: "student-promote", name: "Student Promote", route: "/students/promote" },
       { id: "student-leaving", name: "Leaving School", route: "/students/leaving" },
     ],
@@ -102,6 +103,7 @@ export const sidebarMenu: SidebarItem[] = [
     icon: "/icons/sidebar/reports.svg",
     children: [
       { id: "student-list-report", name: "Student List", route: "/reports/students/list" },
+      { id: "student-medical-report", name: "Medical Information", route: "/reports/students/medical" },
       { id: "student-attendance-report", name: "Student Attendance", route: "/reports/students/attendance" },
       { id: "exam-report", name: "Exam Report", route: "/reports/examination/marks" },
       { id: "staff-report", name: "Staff Report", route: "/hr/directory" },

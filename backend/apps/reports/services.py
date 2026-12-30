@@ -195,6 +195,21 @@ class ReportQueryService:
         return queryset.order_by("first_name", "last_name", "id")
 
     @staticmethod
+    def student_medical(school_id: int, filters: dict):
+        """Students here now with something to look out for, from the medical part of the onboarding form."""
+        some = {"allergy": ~Q(allergies=[]), "medicine": ~Q(current_medications=""), "condition": ~Q(medical_conditions=[])}
+        queryset = Student.objects.select_related("current_class", "current_section", "guardian").filter(
+            some.get(filters.get("need")) or some["allergy"] | some["medicine"] | some["condition"], school_id=school_id, is_deleted=False, status="active")
+        for name, field in (("class_id", "current_class_id"), ("section_id", "current_section_id"), ("student_id", "id")):
+            if filters.get(name):
+                queryset = queryset.filter(**{field: filters[name]})
+        if (keyword := filters.get("keyword")):
+            queryset = queryset.filter(
+                Q(admission_no__icontains=keyword) | _by_name("first_name", "last_name", keyword) | Q(current_medications__icontains=keyword)
+                | Q(allergies__icontains=keyword) | Q(medical_conditions__icontains=keyword))
+        return queryset.order_by("current_class__numeric_order", "current_class__name", "current_section__name", "first_name", "last_name", "id")
+
+    @staticmethod
     def student_attendance(school_id: int, filters: dict):
         # The class the child was in on that day, not the one they are in now. Old rows without it use today's class.
         def then(model, field, name):

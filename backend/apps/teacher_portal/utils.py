@@ -133,6 +133,7 @@ def get_student_view_scope(user) -> frozenset[tuple[int, int]]:
     A teacher cannot view students from a class they have no connection to.
     """
     from apps.academics.models import ClassSubjectAssignment, ClassTeacherAssignment
+    from apps.core.models import Section
 
     school = getattr(user, 'school', None)
     if not school:
@@ -162,7 +163,10 @@ def get_student_view_scope(user) -> frozenset[tuple[int, int]]:
         for r in ct_qs.values('school_class_id', 'section_id')
     )
 
-    return subject_pairs | ct_pairs
+    # A subject given to a whole class counts for each of its sections.
+    whole = [class_id for class_id, section_id in subject_pairs | ct_pairs if section_id is None]
+    sections = Section.objects.filter(school_class_id__in=whole).values_list('school_class_id', 'id') if whole else ()
+    return subject_pairs | ct_pairs | frozenset(sections)
 
 
 # ── Assert helpers (raise 403 on violation) ───────────────────────────────────
@@ -551,6 +555,7 @@ def build_students_list(user, class_id: int, section_id: int) -> list:
     """
     from datetime import timedelta
     from collections import Counter, defaultdict
+    from apps.students.health import health_brief
     from apps.students.models import Student
     from apps.attendance.models import StudentAttendance
     from apps.attendance.rates import attended_percent
@@ -605,6 +610,7 @@ def build_students_list(user, class_id: int, section_id: int) -> list:
             'photo_url':      s.photo or None,
             'attendance_pct': pct_map.get(s.pk),
             'avg_score':      scores.get(s.pk),
+            'health':         health_brief(s),
         })
 
     return students
@@ -636,6 +642,7 @@ def build_student_profile(user, student_pk: int) -> dict:
 
     Data sections:
       overview      — name, DOB, gender, guardian. Never the address or identity numbers
+      medical       — everything the onboarding form has on the student's health, and visits to the sick bay
       academic      — marks: every subject for the class teacher, their own for a subject teacher
       attendance    — last 90 days
       behaviour     — only when something was recorded
@@ -644,6 +651,7 @@ def build_student_profile(user, student_pk: int) -> dict:
       credentials   — only for someone who manages logins
       notes         — the teacher's own notes; the page keeps them with their sticky notes
     """
+    from apps.students.health import medical_card
     from apps.students.models import Student
     from rest_framework.exceptions import NotFound
 
@@ -690,12 +698,13 @@ def build_student_profile(user, student_pk: int) -> dict:
         'behaviour':     _build_behaviour(student),
         'homework':      _build_homework(student),
         'communication': _build_communication(user, student),
+        'medical':       medical_card(student),
         'notes':         None,
     }
     if not profile['behaviour']['records']:
         profile['behaviour'] = None
     shown = {'behaviour': bool(profile['behaviour']), 'credentials': may_manage_logins(user)}
-    tabs = ('overview', 'academic', 'attendance', 'behaviour', 'homework', 'communication', 'credentials', 'notes')
+    tabs = ('overview', 'medical', 'academic', 'attendance', 'behaviour', 'homework', 'communication', 'credentials', 'notes')
     profile['sections_available'] = [tab for tab in tabs if shown.get(tab, True)]
     return profile
 

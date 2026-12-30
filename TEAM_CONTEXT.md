@@ -30,7 +30,12 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - Admission: a fillable form that parents complete on a phone and the office uploads and checks, document checklist, QR scanning in any browser.
 - Parent login is made only when enrolment is finished; brothers and sisters share one parent. `merge_parents` joins parents entered twice.
 - Leaving School walks through fees, library, papers and access. Bulk import and export with Excel and CSV samples. Setup guide for a new school.
-- Sick Bay and Staff Leave widgets, school figures for the management, calendar events of any kind on working days or days off.
+- **Sick Bay** has its own page under Students, beside the widget. A status can be changed in any direction, with Undo. Every note, message and change is kept
+  with name and time. The student is searched, and the parents' numbers and allergies come from the profile. The Calls Queue uses the same search.
+- **Medical information** (allergies, conditions, medicines, doctor, notes) is stored once, on the student. The school admin changes it in the Medical tab of the
+  student's profile or on the form. Others with edit rights fill it in at enrolment and cannot change it after that; the server refuses it too (`apps/students/health.py`).
+  Every change is kept with the old value, the new value, who and when (`StudentMedicalChange`).
+- Staff Leave widget, school figures for the management, calendar events of any kind on working days or days off.
 
 **Exams**
 - Exam Setup is one page: every class, section and subject is filled in, changed in bulk and saved once. Marking patterns for CBSE, SSC, ICSE, IB and
@@ -40,11 +45,14 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 - A zero or a big jump in marks needs a decision before results go out. One report card for office, teacher and parent.
 
 **Teachers and parents**
+- Messages are conversations with a reply box, quick replies, unread counts and "Seen", for both portals (`apps/communication/conversations.py`, `components/messages`).
+  A teacher writes only to parents of their own students, a parent only to their child's teachers.
+- Teachers see allergies, conditions and medicines in the class list, the register and the student's Medical tab, and get a bell when they change. They cannot edit them.
 - Teachers: leave against the balance with a substitute and one or two approval levels, class updates, messages, remarks suggested from the marks.
 - Parents: absence reports, messages to the class teacher, calendar with exams, events and holidays, report cards after publishing only.
 
 **Reports**
-- One page (`components/reports/`) and one server class (`backend/apps/reports/base.py`) for all 13 reports. A new report is a list of columns, groups and headline figures.
+- One page (`components/reports/`) and one server class (`backend/apps/reports/base.py`) for all 14 reports (Medical Information is the newest). A new report is a list of columns, groups and headline figures.
 - Every report sorts, groups, hides columns, keeps its filters in the address and saves the same list as Excel, PDF or CSV.
 - Dues & Reminders: a student stands once, by the oldest unpaid fee. A write-off takes the money off the fees and needs the Carry Forward (add) permission. Parents without
   a login cannot get a reminder and are listed for a call.
@@ -62,11 +70,12 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 |---|---|
 | access_control | 0024_seed_sick_bay, 0025_private_details |
 | admissions | 0020_admission_waitlist_documents_visit |
+| calls_queue | 0002_call_about_student |
 | core | 0030_calendar_events |
 | exams | 0015_report_card_comments |
 | hr | 0046_attendance_by_school_and_date |
 | inbox (new app) | 0001_requests |
-| students | 0030_sick_bay |
+| students | 0030_sick_bay, 0031_sick_bay_story, 0032_sick_bay_story_so_far, 0033_medical_changes |
 
 A server older than 30 December 2026 also gets the migrations of commit `44745210`. `migrate` applies all of them in the right order.
 
@@ -87,6 +96,8 @@ A server older than 30 December 2026 also gets the migrations of commit `4474521
 - Exam weights are saved but not yet used in results.
 - Camera QR scanning needs https and has not been tried on many phones. Handwriting on scanned forms may be misread, so doubtful answers are marked.
 - About 60 older server tests fail because they are out of date; they fail on the earlier versions too.
+- Medical notes had no box on the student form before this version, and an allergy typed without pressing Add was not saved. Ask class teachers to check the allergies of their students once.
+- The history of medical changes starts with this version.
 - Attendance "Reset" in versions before this one stored children as Present. Look at days where it was used.
 - Staff allowances may have been emptied by earlier edits of a single field. Check salary records.
 

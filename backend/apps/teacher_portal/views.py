@@ -22,10 +22,13 @@ from rest_framework import status as http_status
 from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from apps.communication import conversations
 from apps.core.refusals import refuse
 from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
 from apps.attendance.holiday_utils import get_calendar_holiday
+
+from apps.students.health import BRIEF, health_brief
 
 from .permissions import IsTeacherPortalUser
 from .utils import (
@@ -413,7 +416,7 @@ class TeacherAttendanceFetchView(APIView):
                 Q(current_section_id=section_id) | Q(current_section_id__isnull=True)
             )
             .order_by("roll_no", "id")
-            .values("id", "admission_no", "first_name", "last_name", "roll_no")
+            .values("id", "admission_no", "first_name", "last_name", "roll_no", *BRIEF)
         )
 
         student_ids = [s["id"] for s in students]
@@ -436,6 +439,7 @@ class TeacherAttendanceFetchView(APIView):
                 "first_name": student["first_name"],
                 "last_name": student["last_name"],
                 "roll_no": student["roll_no"],
+                "health": health_brief(student),
                 "attendance_type": att.attendance_type if att else None,
                 "attendance_note": att.notes if att else "",
                 "arrival_time": att.arrival_time.strftime("%H:%M") if att and att.arrival_time else None,
@@ -1232,44 +1236,26 @@ class TeacherClassUpdateDeleteView(APIView):
         return Response(status=http_status.HTTP_204_NO_CONTENT)
 
 
-class TeacherMessagesView(APIView):
-    """
-    GET  /api/v1/teacher/messages/
-    Returns in-app messages where the teacher is sender or recipient.
-
-    POST /api/v1/teacher/messages/
-    Creates an in-app message. sender is set server-side to request.user;
-    recipient_id must be supplied in the body.
-    """
-
+class _TeacherMessages:
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsTeacherPortalUser]
+    side = conversations.TeacherSide()
 
-    def get(self, request):
-        from django.db.models import Q
-        from apps.communication.models import InAppMessage
-        from apps.communication.serializers import InAppMessageSerializer
 
-        user = request.user
-        messages = InAppMessage.objects.select_related('sender', 'recipient').filter(
-            Q(sender=user) | Q(recipient=user),
-        ).order_by('-created_at')[:200]
-        return Response(InAppMessageSerializer(messages, many=True, context={'request': request}).data)
+class TeacherConversationsView(_TeacherMessages, conversations.ConversationList):
+    """GET /api/v1/teacher/messages/"""
 
-    def post(self, request):
-        from apps.communication.realtime import push_new_message
-        from apps.communication.serializers import InAppMessageSerializer
 
-        user = request.user
-        serializer = InAppMessageSerializer(data=request.data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
-        message = serializer.save(sender=user, school=user.school)
-        push_new_message(message)
-        from apps.communication import events
-        events.message_received(message)
-        return Response(
-            InAppMessageSerializer(message, context={'request': request}).data, status=http_status.HTTP_201_CREATED,
-        )
+class TeacherMessagePeopleView(_TeacherMessages, conversations.PeopleList):
+    """GET /api/v1/teacher/messages/people/"""
+
+
+class TeacherConversationView(_TeacherMessages, conversations.Conversation):
+    """GET, POST /api/v1/teacher/messages/<user_id>/"""
+
+
+class TeacherConversationReadView(_TeacherMessages, conversations.ConversationRead):
+    """POST /api/v1/teacher/messages/<user_id>/read/"""
 
 
 # ── Sprint 6: Student Results tab ───────────────────────────────────────────────

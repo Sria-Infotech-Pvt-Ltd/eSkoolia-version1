@@ -18,6 +18,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from apps.users.authentication import SchoolJWTAuthentication as JWTAuthentication
 
+from apps.communication import conversations
+from apps.students.health import vaccine_names
 from apps.students.leaving import visible_to_parent
 
 from .permissions import IsParentPortalUser
@@ -344,7 +346,7 @@ class ChildDetailView(APIView):
                     "allergies": student.allergies,
                     "current_medications": student.current_medications,
                     "treating_doctor": student.treating_doctor,
-                    "vaccinations": student.vaccinations,
+                    "vaccinations": vaccine_names(student.vaccinations),
                     "medical_notes": student.medical_notes,
                     "is_pwd": student.is_pwd,
                     "disability_types": student.disability_types,
@@ -899,46 +901,26 @@ class ParentReportCardView(APIView):
 
 # ── Item 7: Messages (Two-Way) ───────────────────────────────────────────────────
 
-class ParentMessagesView(APIView):
-    """
-    GET  /api/v1/parent/messages/
-    Returns in-app messages where request.user (the guardian's portal
-    account) is sender or recipient.
-
-    POST /api/v1/parent/messages/
-    Creates a message to the school/teacher. sender is set server-side to
-    request.user; recipient_id must be supplied in the body.
-    """
-
+class _ParentMessages:
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsParentPortalUser]
+    side = conversations.ParentSide()
 
-    def get(self, request):
-        from django.db.models import Q
-        from apps.communication.models import InAppMessage
-        from apps.communication.serializers import InAppMessageSerializer
 
-        user = request.user
-        messages = InAppMessage.objects.select_related("sender", "recipient").filter(
-            Q(sender=user) | Q(recipient=user),
-        ).order_by("-created_at")[:200]
-        return Response(InAppMessageSerializer(messages, many=True, context={"request": request}).data)
+class ParentConversationsView(_ParentMessages, conversations.ConversationList):
+    """GET /api/v1/parent/messages/"""
 
-    def post(self, request):
-        from apps.communication.realtime import push_new_message
-        from apps.communication.serializers import InAppMessageSerializer
 
-        user = request.user
-        guardian = user.guardian_profile
-        serializer = InAppMessageSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        message = serializer.save(sender=user, school=guardian.school)
-        push_new_message(message)
-        from apps.communication import events
-        events.message_received(message)
-        return Response(
-            InAppMessageSerializer(message, context={"request": request}).data, status=201,
-        )
+class ParentMessagePeopleView(_ParentMessages, conversations.PeopleList):
+    """GET /api/v1/parent/messages/people/"""
+
+
+class ParentConversationView(_ParentMessages, conversations.Conversation):
+    """GET, POST /api/v1/parent/messages/<user_id>/"""
+
+
+class ParentConversationReadView(_ParentMessages, conversations.ConversationRead):
+    """POST /api/v1/parent/messages/<user_id>/read/"""
 
 
 # ── Item 8: Behaviour Log ────────────────────────────────────────────────────────
@@ -993,16 +975,19 @@ class ParentHealthView(APIView):
     permission_classes = [IsParentPortalUser]
 
     def get(self, request):
+        from apps.students.sick_bay import recent_visits
+
         student = _resolve_child(request)
 
         return Response({
             "child_id": student.id,
+            "sick_bay": recent_visits(student),
             "vision": student.vision,
             "medical_conditions": student.medical_conditions,
             "allergies": student.allergies,
             "current_medications": student.current_medications,
             "treating_doctor": student.treating_doctor,
-            "vaccinations": student.vaccinations,
+            "vaccinations": vaccine_names(student.vaccinations),
             "medical_notes": student.medical_notes,
             "is_pwd": student.is_pwd,
             "disability_types": student.disability_types,
@@ -1015,47 +1000,11 @@ class ParentHealthView(APIView):
 # ── Item 7 support: who can a parent message? ───────────────────────────────────
 
 class ChildTeachersView(APIView):
-    """
-    GET /api/v1/parent/teachers/?child_id=<id>
-
-    Returns the child's teachers — class teacher plus every subject
-    teacher for the child's current class+section — each with their
-    portal user id, so the Messages compose flow has someone to message.
-    Added for the same reason apps.teacher_portal.utils.build_student_credentials
-    now returns account ids: there was no recipient directory endpoint at
-    all, so composing a fresh message had nowhere to source a recipient_id
-    from.
-    """
+    """GET /api/v1/parent/teachers/?child_id=<id>: the class teacher and the subject teachers of the child."""
 
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsParentPortalUser]
 
     def get(self, request):
-        from django.db.models import Q
-        from apps.academics.class_teachers import class_teachers_of
-        from apps.academics.models import ClassSubjectAssignment
-
-        student = _resolve_child(request)
-        if not student.current_class_id:
-            return Response([])
-
-        teachers: dict = {
-            t.pk: {"id": t.pk, "name": t.get_full_name() or t.username, "role": "Class Teacher"}
-            for t in class_teachers_of(student)
-        }
-
-        subj_qs = ClassSubjectAssignment.objects.select_related("teacher", "subject").filter(
-            Q(section_id__isnull=True) | Q(section_id=student.current_section_id),
-            school_class_id=student.current_class_id,
-            school=student.school,
-            active_status=True,
-        )
-        for sa in subj_qs:
-            if sa.teacher_id and sa.teacher_id not in teachers:
-                teachers[sa.teacher_id] = {
-                    "id": sa.teacher_id,
-                    "name": f"{sa.teacher.first_name} {sa.teacher.last_name}".strip() or sa.teacher.username,
-                    "role": sa.subject.name if sa.subject else "Subject Teacher",
-                }
-
-        return Response(list(teachers.values()))
+        return Response([{"id": teacher.pk, "name": conversations.person_name(teacher), "role": role}
+                         for teacher, role in conversations.teachers_of(_resolve_child(request))])

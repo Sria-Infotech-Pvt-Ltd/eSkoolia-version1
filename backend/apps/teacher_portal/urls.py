@@ -32,7 +32,10 @@ from .views import (
     TeacherAbsencesView,
     TeacherClassUpdateDeleteView,
     TeacherClassUpdatesView,
-    TeacherMessagesView,
+    TeacherConversationReadView,
+    TeacherConversationsView,
+    TeacherConversationView,
+    TeacherMessagePeopleView,
     StudentReportCardView,
     StudentResultsView,
     # Sprint 8 — Marks Entry
@@ -75,7 +78,10 @@ urlpatterns = [
     path("students/<int:pk>/report-card/", StudentReportCardView.as_view(),     name="teacher-student-report-card"),
     # Sprint 7 — Notices & Messages
     path("notices/",                     TeacherNoticesView.as_view(),          name="teacher-notices"),
-    path("messages/",                    TeacherMessagesView.as_view(),         name="teacher-messages"),
+    path("messages/",                    TeacherConversationsView.as_view(),    name="teacher-messages"),
+    path("messages/people/",             TeacherMessagePeopleView.as_view(),    name="teacher-message-people"),
+    path("messages/<int:user_id>/",      TeacherConversationView.as_view(),     name="teacher-conversation"),
+    path("messages/<int:user_id>/read/", TeacherConversationReadView.as_view(), name="teacher-conversation-read"),
     path("absences/",                    TeacherAbsencesView.as_view(),         name="teacher-absences"),
     path("updates/",                     TeacherClassUpdatesView.as_view(),     name="teacher-class-updates"),
     path("updates/<int:pk>/",            TeacherClassUpdateDeleteView.as_view(), name="teacher-class-update-delete"),

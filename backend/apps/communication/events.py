@@ -15,6 +15,7 @@ from .models import CommunicationNotification, CommunicationPreference
 from .school_mail import notify_user, send_welcome
 
 logger = logging.getLogger(__name__)
+NEW_MESSAGE = "New message from"
 
 
 def _never_break(func):
@@ -141,24 +142,46 @@ def absence_reported(report, withdrawn=False):
 
 
 @_never_break
-def sick_bay_parent(visit):
+def sick_bay_parent(visit, text=""):
+    """The first message about a visit, or, with `text`, one that the sick bay writes itself."""
     student = visit.student
     name = f"{student.first_name} {student.last_name}".strip()
-    notify_user(visit.school, student.guardian.user, f"{student.first_name} is in the sick bay",
-                f"{name} is not feeling well and is being looked after in the school's sick bay. Reason: {visit.complaint}."
-                + (f" Care given: {visit.care_given}." if visit.care_given else "") + " Please call the school.",
-                event="sick_bay", created_by=visit.recorded_by, dedupe_key=f"sick-bay:{visit.pk}")
+    title, body, key = f"{student.first_name} is in the sick bay", text, ""
+    if text:
+        title = f"Sick bay: {student.first_name}"
+    else:
+        key = f"sick-bay:{visit.pk}"
+        body = (f"{name} is not feeling well and is being looked after in the school's sick bay. Reason: {visit.complaint}."
+                + (f" Care given: {visit.care_given}." if visit.care_given else "") + " Please call the school.")
+    notify_user(visit.school, student.guardian.user, title, body, event="sick_bay", link_url="/parent/health", created_by=visit.recorded_by, dedupe_key=key)
 
 
 @_never_break
-def sick_bay_sent_home(visit):
-    """The class teacher hears that the student has gone home."""
+def sick_bay_class_teacher(visit, by, still_here=False):
+    """The class teacher hears that the student has gone home, or that this was a mistake."""
     from apps.academics.class_teachers import class_teachers_of
 
     student = visit.student
-    ring_many(visit.school, class_teachers_of(student), "Student sent home",
-              f"{student.first_name} {student.last_name}".strip() + " was sent home from the sick bay.",
-              link_url="/teacher/attendance", created_by=visit.recorded_by)
+    name = f"{student.first_name} {student.last_name}".strip()
+    title, body = (("Student is still at school", f"{name} has not gone home. Sick bay: {visit.get_status_display().lower()}.") if still_here else
+                   ("Student sent home", f"{name} was sent home from the sick bay."))
+    ring_many(visit.school, class_teachers_of(student), title, body, link_url="/teacher/attendance", created_by=by)
+
+
+@_never_break
+def student_health_noted(student, by=None):
+    """Every teacher of the class hears what to look out for, when it is first filled in and when it changes."""
+    from apps.students.health import health_brief
+
+    from .conversations import teachers_of
+
+    health = health_brief(student)
+    parts = [f"{label}: {text}" for label, text in (
+        ("Allergies", ", ".join(health["allergies"])), ("Conditions", ", ".join(health["conditions"])), ("Medicines", health["medicines"])) if text]
+    if student.status == "active" and parts:
+        name = f"{student.first_name} {student.last_name}".strip()
+        ring_many(student.school, [teacher for teacher, _role in teachers_of(student)], f"Medical information: {name}", ". ".join(parts) + ".",
+                  link_url=f"/teacher/classes?student={student.pk}", created_by=by)
 
 
 @_never_break
@@ -166,8 +189,10 @@ def message_received(message):
     """Bell only: the message itself is in the Messages page."""
     sender, person = message.sender, message.recipient
     page = {"parent": "/parent/messages", "teacher": "/teacher/messages", "student": ""}.get(person.resolve_portal_type(), "/utilities/chat")
+    if sender and page in ("/parent/messages", "/teacher/messages"):
+        page += f"?with={sender.pk}"
     name = (sender.get_full_name() or sender.username) if sender else "the school"
-    ring_many(person.school, [person], f"New message from {name}", (message.body or "")[:200], link_url=page, created_by=sender)
+    ring_many(person.school, [person], f"{NEW_MESSAGE} {name}", (message.body or "")[:200], link_url=page, created_by=sender)
 
 
 @_never_break

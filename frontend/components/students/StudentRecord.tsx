@@ -3,6 +3,7 @@
 /** What the profile of a student shows: who they are, their place in school, the family, health; and the academic tab. */
 import { useEffect, useState } from "react";
 import { BookOpen, CalendarClock, ClipboardList, FileWarning, GraduationCap, HeartPulse, Hourglass, MapPin, School, User, UserCheck, Users } from "lucide-react";
+import { HealthFlags, hasHealth } from "@/components/students/MedicalInfo";
 import { ProCard, ProFact, ProFeature, ProRow, ProRows } from "@/components/common/ProfilePanel";
 import { attendedPercent, currentYear, type AttendanceRow } from "@/components/shared/AttendanceHistory";
 import { ageOf, timeSince } from "@/lib/profile-facts";
@@ -72,6 +73,7 @@ export function StudentRecord({ student: s, overview, className, guardian, loadA
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.id]);
 
+  const health = { allergies: s.allergies ?? [], conditions: s.medical_conditions ?? [], medicines: s.current_medications ?? "" };
   const missing = owesDocuments(s) ? s.missing_documents ?? [] : [];
   const siblings = overview?.siblings ?? [];
   const address = [s.address_line, s.landmark, s.city, s.district, s.state, s.pincode].filter(Boolean).join(", ");
@@ -144,13 +146,11 @@ export function StudentRecord({ student: s, overview, className, guardian, loadA
           </ProRows>
         </ProCard>
 
-        <ProCard title="Health & emergency" icon={HeartPulse}>
+        <ProCard title="Emergency contact" icon={HeartPulse}>
           <ProRows>
-            <ProRow label="Emergency contact">{s.emergency_contact_name}</ProRow>
-            <ProRow label="Emergency phone">{tel(s.emergency_contact_phone)}</ProRow>
-            <ProRow label="Allergies">{s.allergies?.join(", ")}</ProRow>
-            <ProRow label="Medical conditions">{s.medical_conditions?.join(", ")}</ProRow>
-            <ProRow label="Medicines">{s.current_medications}</ProRow>
+            <ProRow label="Name">{s.emergency_contact_name}</ProRow>
+            <ProRow label="Phone">{tel(s.emergency_contact_phone)}</ProRow>
+            <ProRow label="Look out for">{hasHealth(health) ? <HealthFlags health={health} /> : "Nothing on record"}</ProRow>
           </ProRows>
         </ProCard>
       </div>

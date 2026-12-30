@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  AlertCircle, AlertTriangle, BookmarkCheck, Bus, ChevronRight, ClipboardList, FileBarChart, GraduationCap, HandCoins, Landmark, Package,
+  AlertCircle, AlertTriangle, BookmarkCheck, Bus, ChevronRight, ClipboardList, FileBarChart, GraduationCap, HandCoins, HeartPulse, Landmark, Package,
   Search, Trophy, UserCheck, UserCog, Users, type LucideIcon,
 } from "lucide-react";
 import { ErpPage } from "@/components/common/ErpPage";
@@ -16,7 +16,7 @@ type Listed = [key: string, Icon: LucideIcon];
 
 /** Reports by the question they answer. A key with a leading "/" is a list on its own module's page. */
 const SECTIONS: { title: string; reports: Listed[] }[] = [
-  { title: "Students", reports: [["students/list", Users], ["students/attendance", UserCheck], ["behaviour/incidents", AlertTriangle], ["/students/export", FileBarChart]] },
+  { title: "Students", reports: [["students/list", Users], ["students/medical", HeartPulse], ["students/attendance", UserCheck], ["behaviour/incidents", AlertTriangle], ["/students/export", FileBarChart]] },
   { title: "Fees and accounts", reports: [["accounts/fee-collection", HandCoins], ["accounts/fees-due", AlertCircle], ["accounts/expense", Landmark]] },
   { title: "Examination", reports: [["examination/marks", ClipboardList], ["examination/result-summary", Trophy], ["academic/class-performance", GraduationCap]] },
   { title: "Staff", reports: [["/hr/directory", UserCog], ["hr/staff-attendance", UserCheck]] },

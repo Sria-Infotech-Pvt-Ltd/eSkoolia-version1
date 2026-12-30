@@ -1,5 +1,6 @@
 'use client';
 import React from 'react';
+import { HealthFlags } from '@/components/students/MedicalInfo';
 import type { Student, AttendanceStatus } from '../types';
 
 interface Props {
@@ -82,6 +83,7 @@ export default function AttendanceTableRow({
             <span className="text-[12px] font-semibold text-[#0B0B14] truncate max-w-[140px]">
               {student.full_name}
             </span>
+            <HealthFlags health={student.health} short />
             <div className="text-[10px] text-[#9CA0AE] flex items-center gap-1 flex-wrap">
               <span className="flex-shrink-0">{student.group}</span>
               {student.synced_from_app && (

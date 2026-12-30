@@ -236,6 +236,29 @@ const REPORTS: Record<string, ReportDefinition> = {
     endpoint: "/api/v1/reports/students/list/",
     filterFields: STUDENT_LIST_FILTERS,
   },
+  "students/medical": {
+    key: "students/medical",
+    title: "Medical Information",
+    about: "Allergies, conditions, medicines and who to call, for class teachers, trips and the sick bay.",
+    main: ["class_id", "section_id", "need"],
+    work: { label: "Sick bay", path: "/students/sick-bay", permission: "student_info.sick_bay" },
+    endpoint: "/api/v1/reports/students/medical/",
+    filterFields: [
+      ...CLASS_SECTION_STUDENT_FILTERS.filter((field) => ["class_id", "section_id", "student_id"].includes(field.key)),
+      {
+        key: "need",
+        label: "With",
+        type: "select",
+        options: [
+          { value: "", label: "Anything" },
+          { value: "allergy", label: "Allergies" },
+          { value: "medicine", label: "Medicines" },
+          { value: "condition", label: "Medical conditions" },
+        ],
+      },
+      KEYWORD_FILTER,
+    ],
+  },
   "students/attendance": {
     key: "students/attendance",
     title: "Student Attendance",
@@ -408,6 +431,7 @@ export function getGroupedReportDefinitions(): Record<string, ReportDefinition[]
 /** The permission each report needs on the server (apps/reports/views.py, read_code). */
 const REPORT_PERMISSIONS: Record<string, string | string[]> = {
   "students/list": "student_info.student_list",
+  "students/medical": "student_info.student_list",
   "students/attendance": "student_info.student_attendance",
   "examination/marks": "examination.marks_register",
   "examination/result-summary": ["examination.result_publish", "examination.merit_list"],

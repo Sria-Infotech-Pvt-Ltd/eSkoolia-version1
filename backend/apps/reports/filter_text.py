@@ -24,7 +24,7 @@ NAMED = {  # filter -> (its label, model, fields that make its name)
 SCHOOL_PATH = {"core.Section": "school_class__school"}
 OTHER = {
     "method": "Paid by", "status": "Status", "attendance_type": "Attendance", "gender": "Gender", "member_type": "Member type",
-    "overdue": "Overdue for", "tier": "Students", "low_stock_only": "Low stock only", "result": "Result", "keyword": "Search",
+    "overdue": "Overdue for", "tier": "Students", "need": "With", "low_stock_only": "Low stock only", "result": "Result", "keyword": "Search",
 }
 
 

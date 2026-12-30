@@ -50,6 +50,11 @@ class StudentListFilterSerializer(BaseReportFilterSerializer):
     )
 
 
+class MedicalFilterSerializer(BaseReportFilterSerializer):
+    need = serializers.ChoiceField(
+        required=False, allow_blank=True, choices=[("allergy", "Allergies"), ("medicine", "Medicines"), ("condition", "Medical conditions")])
+
+
 class StudentAttendanceFilterSerializer(BaseReportFilterSerializer):
     attendance_type = serializers.ChoiceField(required=False, allow_blank=True, choices=ATTENDANCE)
 

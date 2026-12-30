@@ -14,7 +14,7 @@ test("values read the way people write them", () => {
 });
 
 test("every report has a permission, a purpose and main filters that exist", () => {
-  expect(REPORTS).toHaveLength(13);
+  expect(REPORTS).toHaveLength(14);
   for (const report of REPORTS) {
     expect(getReportPermission(report.key)).toBeTruthy();
     expect(report.about).toMatch(/\.$/);

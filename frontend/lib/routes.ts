@@ -1,7 +1,9 @@
 import { DOCUMENTS_STUDIO_ENABLED } from "@/lib/administration/features";
 import { TRANSPORT_LIVE_TRACKING_ENABLED } from "@/lib/transport/features";
 import {
+  HeartPulse,
   LayoutGrid,
+  Thermometer,
   Users,
   GraduationCap,
   UserCheck,
@@ -177,6 +179,7 @@ export const MODULES: ModuleRoute[] = [
       { label: 'Student Enroll & List', path: '/students/list', icon: Users, permission: 'student_info.student_list.view' },
       { label: 'Multi Subject Assignment', path: '/students/multi-class', icon: GraduationCap, permission: 'student_info.multi_class_student.view' },
       { label: 'Student Group', path: '/student-groups', icon: UserCheck, permission: 'student_info.student_group.view' },
+      { label: 'Sick Bay', path: '/students/sick-bay', icon: Thermometer, permission: 'student_info.sick_bay.view' },
       { label: 'Student Promote', path: '/students/promote', icon: Star, permission: 'student_info.student_promote.view' },
       { label: 'Leaving School', path: '/students/leaving', icon: LogOut, permission: 'student_info.student_list.view' },
     ],
@@ -240,6 +243,7 @@ export const MODULES: ModuleRoute[] = [
     ic: '#BE123C',
     sub: [
       { label: 'Student List', path: '/reports/students/list', icon: Users, permission: 'student_info.student_list' },
+      { label: 'Medical Information', path: '/reports/students/medical', icon: HeartPulse, permission: 'student_info.student_list' },
       { label: 'Student Attendance', path: '/reports/students/attendance', icon: UserCheck, permission: 'student_info.student_attendance' },
       { label: 'Exam Result', path: '/reports/examination/marks', icon: ClipboardList, permission: 'examination.marks_register' },
       { label: 'Staff List', path: '/hr/directory', icon: UserCog, permission: 'human_resource.staff' },

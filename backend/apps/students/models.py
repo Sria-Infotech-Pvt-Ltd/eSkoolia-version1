@@ -408,6 +408,19 @@ class StudentLeaving(models.Model):
         indexes = [models.Index(fields=["school", "status"], name="idx_student_leaving_status")]
 
 
+class StudentMedicalChange(models.Model):
+    """One save that changed a student's medical information: what it was, what it became, by whom. Never edited."""
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="medical_changes")
+    changes = models.JSONField()  # {"allergies": [["Dust"], ["Dust", "Peanuts"]]}: field -> [before, after]
+    changed_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, related_name="+")
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "student_medical_changes"
+        ordering = ["-changed_at", "-id"]
+
+
 class SickBayVisit(models.Model):
     """One visit of a student to the sick bay. See sick_bay.py."""
 
@@ -425,6 +438,7 @@ class SickBayVisit(models.Model):
     status = models.CharField(max_length=10, choices=STATUSES, default=IN_CARE)
     arrived_at = models.DateTimeField(default=timezone.now)
     parent_told_at = models.DateTimeField(null=True, blank=True)
+    parent_told_by = models.CharField(max_length=7, blank=True, choices=[("message", "Message"), ("call", "Phone call")])
     closed_at = models.DateTimeField(null=True, blank=True)
     recorded_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
@@ -435,7 +449,28 @@ class SickBayVisit(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["student"], condition=models.Q(closed_at__isnull=True), name="uq_sick_bay_open_visit"),
         ]
-        indexes = [models.Index(fields=["school", "closed_at"], name="idx_sick_bay_school_closed")]
+        indexes = [
+            models.Index(fields=["school", "closed_at"], name="idx_sick_bay_school_closed"),
+            models.Index(fields=["school", "-arrived_at"], name="idx_sick_bay_school_arrived"),
+        ]
+
+
+class SickBayNote(models.Model):
+    """One line of a visit's story: who did what, and when. Lines are only added, never changed."""
+
+    ARRIVED, STATUS, CARE, PARENT = "arrived", "status", "care", "parent"
+    KINDS = [(ARRIVED, "Arrived"), (STATUS, "Status"), (CARE, "Care"), (PARENT, "Parent")]
+
+    visit = models.ForeignKey(SickBayVisit, on_delete=models.CASCADE, related_name="notes")
+    kind = models.CharField(max_length=7, choices=KINDS)
+    text = models.CharField(max_length=400, blank=True)
+    temperature = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)  # degrees Fahrenheit
+    by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, related_name="+")
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "student_sick_bay_notes"
+        ordering = ["at", "id"]
 
 
 class StudentMultiClassRecord(models.Model):
