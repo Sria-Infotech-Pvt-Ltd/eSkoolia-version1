@@ -14,6 +14,7 @@ from apps.fees.services import PENDING_PAYMENT_STATUSES, overdue_fees, paid_betw
 from apps.finance.models import LedgerEntry
 from apps.hr.models import StaffAttendance
 from apps.library.models import BookIssue
+from apps.students.health import filled
 from apps.students.models import Student
 
 LEFT = ("transferred", "passed_out", "dropped")  # students who were here and have gone
@@ -199,7 +200,7 @@ class ReportQueryService:
     @staticmethod
     def student_medical(school_id: int, filters: dict):
         """Students here now with something to look out for, from the medical part of the onboarding form."""
-        some = {"allergy": ~Q(allergies=[]), "medicine": ~Q(current_medications=""), "condition": ~Q(medical_conditions=[])}
+        some = {"allergy": filled("allergies"), "medicine": filled("current_medications"), "condition": filled("medical_conditions")}
         queryset = Student.objects.select_related("current_class", "current_section", "guardian").filter(
             some.get(filters.get("need")) or some["allergy"] | some["medicine"] | some["condition"], school_id=school_id, is_deleted=False, status="active")
         for name, field in (("class_id", "current_class_id"), ("section_id", "current_section_id"), ("student_id", "id")):

@@ -133,6 +133,8 @@ def test_the_students_teachers_see_it_and_others_do_not(place):
 def test_the_report_lists_only_students_with_something(place):
     enrol(place, place.admin)
     Student.objects.create(school=place.school, admission_no="B1", first_name="Well", last_name="Child", status="active", current_class=place.room)
+    Student.objects.create(school=place.school, admission_no="B2", first_name="Typed", last_name="None", status="active", current_class=place.room,
+                           allergies=["None"], medical_conditions=["no"], current_medications="Nil")
     api = client(place.admin)
     report = api.get("/api/v1/reports/students/medical/").data
     assert report["count"] == 1 and report["results"][0]["allergies"] == "Peanuts, Dust" and report["results"][0]["emergency_phone"] == "9848000001"
@@ -163,3 +165,17 @@ def test_admin_changes_medical_information_of_an_incomplete_student(place):
     assert clerk.patch(url, {"allergies": []}, format="json").status_code == 400
     student.refresh_from_db()
     assert student.allergies == ["Peanuts", "Dust"]
+
+
+def test_the_class_teacher_is_reminded_of_attendance_only_until_it_is_marked(place, monkeypatch):
+    from apps.attendance.models import StudentAttendance
+
+    day = date.today()
+    while day.weekday() > 4:
+        day -= timedelta(days=1)
+    monkeypatch.setattr("django.utils.timezone.localdate", lambda *_: day)
+    child = Student.objects.create(school=place.school, admission_no="C1", first_name="Asha", status="active", current_class=place.room, current_section=place.section)
+    waiting = lambda user: client(user).get("/api/v1/teacher/me/").data["pending_items"]["attendance_pending"]  # noqa: E731
+    assert (waiting(place.teacher), waiting(place.maths)) == (True, False)  # only the class teacher marks it
+    StudentAttendance.objects.create(school=place.school, student=child, class_id=place.room.pk, section_id=place.section.pk, attendance_date=day, attendance_type="P")
+    assert waiting(place.teacher) is False

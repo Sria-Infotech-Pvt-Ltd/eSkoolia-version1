@@ -6,6 +6,7 @@ may change it: see `refuse_medical_change`.
 from datetime import timedelta
 from decimal import Decimal
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -25,6 +26,18 @@ def listed(value):
     """The filled-in entries of a list. "None" typed into the box is not an allergy."""
     values = value if isinstance(value, list) else [value]
     return [text for text in (str(v).strip() for v in values if v) if text.lower() not in NOTHING]
+
+
+def filled(name):
+    """The same rule as a database filter: something other than "None" is entered in this field of BRIEF."""
+    empty = Q()
+    for word in NOTHING:
+        if name == "current_medications":
+            empty |= Q(current_medications__iexact=word)
+        else:
+            for one in {word, word.capitalize(), word.upper()}:
+                empty |= Q(**{name: [one]})
+    return ~(empty if name == "current_medications" else empty | Q(**{name: []}))
 
 
 def vaccine_names(value):

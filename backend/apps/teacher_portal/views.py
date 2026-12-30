@@ -18,6 +18,7 @@ from datetime import date as date_type, datetime
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status as http_status
 from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
@@ -29,6 +30,7 @@ from apps.users.authentication import SchoolJWTAuthentication as JWTAuthenticati
 
 from apps.attendance.holiday_utils import get_calendar_holiday
 from apps.attendance.reasons import student_reason
+from apps.attendance.to_mark import sections_to_mark
 
 from apps.students.health import BRIEF, health_brief
 
@@ -95,9 +97,11 @@ class TeacherMeView(APIView):
         # Today's periods from ClassRoutineSlot
         todays_periods = build_todays_periods(user)
 
+        own = summary['class_teacher_for']
         pending_items = {
             **build_pending_items(user),
-            'attendance_pending': bool(summary['class_teacher_for']),
+            'attendance_pending': bool(own) and any(
+                s['section_id'] == own['section_id'] and not s['marked'] for s in sections_to_mark(user.school_id, timezone.localdate())),
         }
 
         # Safe photo URL — only if file actually exists

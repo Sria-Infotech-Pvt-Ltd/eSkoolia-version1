@@ -9,7 +9,7 @@ from apps.attendance.reasons import readable
 from apps.attendance.rates import attended_percent, count_types
 from apps.fees.models import Payment
 from apps.fees.services import SCHOOL_TZ, school_today
-from apps.students.health import health_brief
+from apps.students.health import filled, health_brief
 
 from .base import BaseReportAPIView, Column, Group, card
 from .serializers import (
@@ -347,9 +347,9 @@ class StudentMedicalReportView(BaseReportAPIView):
     )
     groups = {"class": class_group("current_class", "current_section")}
     measures = (
-        number("Allergies", "with_allergies", Count("id", filter=~Q(allergies=[]))),
-        number("Conditions", "with_conditions", Count("id", filter=~Q(medical_conditions=[]))),
-        number("Medicines", "with_medicines", Count("id", filter=~Q(current_medications=""))),
+        number("Allergies", "with_allergies", Count("id", filter=filled("allergies"))),
+        number("Conditions", "with_conditions", Count("id", filter=filled("medical_conditions"))),
+        number("Medicines", "with_medicines", Count("id", filter=filled("current_medications"))),
         number("Students", "students", Count("id")),
     )
 
