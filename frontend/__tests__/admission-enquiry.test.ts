@@ -1,6 +1,7 @@
-import { detailRows, errorText, fieldErrors, gradeLabel, joinDescription, runBulk, splitDescription } from "@/lib/admissionEnquiry";
+import { detailRows, enrolmentRead, errorText, fieldErrors, gradeLabel, joinDescription, runBulk, splitDescription } from "@/lib/admissionEnquiry";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
-import type { DrawerForm } from "@/types/admissions";
+import { toEnrolmentAnswers } from "@/lib/admission-form";
+import type { ApiInquiry, DrawerForm } from "@/types/admissions";
 
 jest.mock("@/lib/api-auth", () => ({ apiRequestWithRefresh: jest.fn() }));
 const request = apiRequestWithRefresh as jest.Mock;
@@ -46,4 +47,28 @@ test("a bulk action waits for the result and reports what failed", async () => {
     .mockResolvedValueOnce({ data: { status: "done", processed: 2, failed: 1, error_detail: [{ error: "Not found" }] } });
   await expect(runBulk("assign", [1, 2, 3], { assigned: "Priya" })).resolves.toEqual({ done: 2, failed: 1, reason: "Not found" });
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+describe("an enquiry fills the Enroll Student form", () => {
+  const enquiry = {
+    id: 1, full_name: "Sanjay Verma", phone: "9811100002", email: "sv@example.com", address: "", class_name_resolved: "Grade 2",
+    description: "Hello\nChild: Aarav Kumar Verma | DOB: 2018-05-04 | Gender: Boy | Prev School: Little Stars | Relationship: Father | Area: Kondapur",
+  } as ApiInquiry;
+  const lists = { classes: [{ id: 7, name: "Grade 2" }], categories: [], motherTongues: [], states: [] };
+
+  test("the child and the parent land in the right boxes", () => {
+    const { answers, unusable } = toEnrolmentAnswers(enrolmentRead(enquiry), lists);
+    expect(unusable).toEqual([]);
+    expect(answers).toMatchObject({
+      firstName: "Aarav Kumar", lastName: "Verma", dateOfBirth: "2018-05-04", gender: "male", classId: "7", previousSchool: "Little Stars", addressLine: "Kondapur",
+      guardians: [{ fullName: "Sanjay Verma", relation: "Father", phone: "9811100002", email: "sv@example.com", main: true }],
+    });
+  });
+
+  test("a second child gets the family's details only", () => {
+    const { answers } = toEnrolmentAnswers(enrolmentRead({ ...enquiry, students: [{ id: 3, name: "Aarav Verma", admission_no: "ADM1" }] }), lists);
+    expect(answers.firstName).toBeUndefined();
+    expect(answers.classId).toBeUndefined();
+    expect(answers.guardians?.[0].fullName).toBe("Sanjay Verma");
+  });
 });

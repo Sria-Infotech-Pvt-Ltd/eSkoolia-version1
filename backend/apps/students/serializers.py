@@ -896,6 +896,10 @@ class StudentSerializer(FieldRulesMixin, serializers.ModelSerializer):
                 {attrs["status"], self.instance.status} & LEFT_STATUSES):
             # Dues, books and logins would be forgotten.
             errors["status"] = "Use the leaving steps in the student list when a student leaves or comes back."
+        inquiry = attrs.get("admission_inquiry")
+        user = getattr(self.context.get("request"), "user", None)
+        if inquiry is not None and user is not None and inquiry.school_id != user.school_id:
+            errors["admission_inquiry"] = "This enquiry was not found."
         raw_draft_flag = self.initial_data.get("is_draft") if hasattr(self, "initial_data") else None
         is_draft = str(raw_draft_flag).strip().lower() in {"1", "true", "yes"}
 

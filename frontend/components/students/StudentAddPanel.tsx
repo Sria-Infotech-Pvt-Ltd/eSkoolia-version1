@@ -16,6 +16,8 @@ import { StudentExtraPapers, isExtraPaper, type StudentPaper } from "./StudentEx
 import { ScanFillModal, STUDENT_FIELD_GROUPS } from "./ScanFillModal";
 import { ageOutsideClass } from "@/lib/class-age";
 import { withClearedFields } from "@/lib/student-cleared-fields";
+import { enrolmentRead } from "@/lib/admissionEnquiry";
+import type { ApiInquiry } from "@/types/admissions";
 import { ACCOMMODATIONS, DISABILITY_TYPES, toEnrolmentAnswers, type ParentAnswers } from "@/lib/admission-form";
 import { PAPERS } from "@/lib/admission-form-layout";
 import { fitForUpload } from "@/lib/fit-for-upload";
@@ -68,6 +70,7 @@ type Section = {
 type NewGuardianInput = { full_name: string; relation: string; phone: string; email: string; occupation: string };
 
 type StudentCreatePayload = {
+  admission_inquiry?: number;
   admission_no: string;
   roll_no?: string;
   first_name: string;
@@ -1025,6 +1028,12 @@ export function StudentAddPanel() {
   // True once the class list request has finished (used to tell "no classes
   // configured" apart from "still loading").
   const [classesLoaded, setClassesLoaded] = useState(false);
+  // The admission enquiry this student comes from ("Convert to Student"); kept with a draft too.
+  const enquiryParam = Number(searchParams.get("enquiry")) || null;
+  const [enquiryId, setEnquiryId] = useState<number | null>(null);
+  const [enquiry, setEnquiry] = useState<ApiInquiry | null>(null);
+  const [enquiryReady, setEnquiryReady] = useState(false);
+  const enquiryAppliedRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(false);
   const [sectionLoadError, setSectionLoadError] = useState("");
@@ -1480,6 +1489,7 @@ export function StudentAddPanel() {
     if (typeof window === "undefined") return;
     const payload = {
       savedAt: Date.now(),
+      enquiryId,
       maxReachedIdx,
       sectionLater,
       activeNavSection,
@@ -1551,6 +1561,10 @@ export function StudentAddPanel() {
 
     try {
       const draft = JSON.parse(raw) as Record<string, unknown>;
+      // An enquiry opens its own unfinished form, not somebody else's.
+      if (enquiryParam && draft.enquiryId !== enquiryParam) return false;
+      enquiryAppliedRef.current = true;
+      setEnquiryId(typeof draft.enquiryId === "number" ? draft.enquiryId : null);
       setAdmissionNo(String(draft.admissionNo || ""));
       setIsManualEdit(Boolean(draft.isManualEdit));
       // Restore draft student ID so document uploads reuse the existing record
@@ -1616,6 +1630,8 @@ export function StudentAddPanel() {
   };
 
   const restoreDraftFromObject = (draft: Record<string, unknown>) => {
+    enquiryAppliedRef.current = true;
+    setEnquiryId(typeof draft.enquiryId === "number" ? draft.enquiryId : null);
     setAdmissionNo(String(draft.admissionNo || ""));
     setIsManualEdit(Boolean(draft.isManualEdit));
     if (typeof draft.newlyCreatedStudentId === "number" && draft.newlyCreatedStudentId > 0) {
@@ -2056,6 +2072,7 @@ export function StudentAddPanel() {
           // the user actually types a first name (see effect below) so the form
           // doesn't show a wasted/random ADM number on a blank screen.
           restoreDraftSnapshot();
+          setEnquiryReady(true);
           // Nothing can be assigned yet for a student that doesn't exist server-side.
           setExistingFeeAssignments([]);
         }
@@ -2419,6 +2436,8 @@ export function StudentAddPanel() {
   ]);
 
   const resetStudentForm = () => {
+    setEnquiryId(null);
+    setEnquiry(null);
     setAdmissionNo("");
     setIsManualEdit(false);
     admissionNoInitRequestedRef.current = false;
@@ -2921,7 +2940,7 @@ export function StudentAddPanel() {
   };
 
   /** Puts the answers read from an uploaded admission form into this form. Only answers that were given replace what is here. */
-  const applyScannedForm = (results: Record<string, string>, from: { papers: string[]; files: File[] }) => {
+  const applyScannedForm = (results: Record<string, string>, from: { papers: string[]; files: File[] }, source = "form") => {
     const { answers: a, unusable } = toEnrolmentAnswers(results, {
       classes: orderedClasses,
       categories: validCategories,
@@ -2976,9 +2995,26 @@ export function StudentAddPanel() {
     setFieldErrors({});
     setPapersTicked(from.papers);
     setFormFiles(from.files);
-    if (unusable.length > 0) showToast(`Filled from the form. Please type these yourself, they could not be used: ${unusable.join(", ")}.`, "error", 20000);
-    else showToast(a.classId ? "Filled from the form. Check each step, then choose the section." : "Filled from the form. Check each step, then choose the class and section.", "success", 6000);
+    if (unusable.length > 0) showToast(`Filled from the ${source}. Please type these yourself, they could not be used: ${unusable.join(", ")}.`, "error", 20000);
+    else showToast(`Filled from the ${source}. Check each step, then choose the ${a.classId ? "section" : "class and section"}.`, "success", 6000);
   };
+
+  // "Convert to Student" in Admissions opens this form with ?enquiry=<id>. The lists the answers are matched
+  // against are loaded by then. A draft of that enquiry is continued as it was left.
+  useEffect(() => {
+    const wanted = enquiryId ?? (enquiryAppliedRef.current ? null : enquiryParam);
+    if (!enquiryReady || !wanted || enquiry?.id === wanted) return;
+    const fill = !enquiryAppliedRef.current;
+    enquiryAppliedRef.current = true;
+    apiGet<ApiInquiry>(`/api/v1/admissions/inquiries/${wanted}/`).then((found) => {
+      setEnquiry(found);
+      setEnquiryId(found.id);
+      if (fill) applyScannedForm(enrolmentRead(found), { papers: [], files: [] }, "enquiry");
+    }).catch((reason) => {
+      setEnquiryId(null);
+      showToast(`The enquiry could not be opened, so this student will not be linked to it. ${parseError(reason)}`, "error", 12000);
+    });
+  }, [enquiryReady, enquiryId]);
 
   const runAdmissionAvailabilityCheck = async (valueOverride?: string): Promise<boolean> => {
     const value = sanitizeText(typeof valueOverride === "string" ? valueOverride : admissionNo);
@@ -3953,6 +3989,8 @@ export function StudentAddPanel() {
         student_group: houseId ? Number(houseId) : undefined,
         // A new primary guardian has no id yet; the backend sets the FK when it creates it.
         guardian: resolvedPrimaryGuardianId ?? undefined,
+        // Saved with the enrolment itself, never with a draft: this is what marks the enquiry as converted.
+        admission_inquiry: (!isEditMode && enquiryId) || undefined,
         guardians: persistResult.allLinks.map((g) =>
           g.id != null ? { id: g.id, is_primary: g.isPrimary } : { new: g.newGuardian, is_primary: g.isPrimary },
         ),
@@ -4011,7 +4049,11 @@ export function StudentAddPanel() {
       // Edit mode keeps its redirect since the user came FROM the list.
       const finishSuccessAsEnrollment = (toastMessage: string) => {
         invalidateGeneratedAdmissionNoCache();
-        if (typeof window !== "undefined") {
+        // The form saved now has no draft any more; the draft of another child stays.
+        try {
+          const draft = JSON.parse(window.localStorage.getItem(STUDENT_DRAFT_STORAGE_KEY) || "null") as { enquiryId?: number | null } | null;
+          if ((draft?.enquiryId ?? null) === enquiryId) window.localStorage.removeItem(STUDENT_DRAFT_STORAGE_KEY);
+        } catch {
           window.localStorage.removeItem(STUDENT_DRAFT_STORAGE_KEY);
         }
         // Clear everything the next enrollment shouldn't inherit.
@@ -4210,6 +4252,15 @@ export function StudentAddPanel() {
                 onClick={() => { setScanBannerHidden(true); sessionStorage.setItem("enrollScanBannerDismissed", "true"); }}>X</button>
             </div>
           </div>
+        ) : null}
+
+        {enquiry ? (
+          <p className="erp-notice" role="status" style={{ borderColor: "var(--pu-soft)", background: "var(--pu-soft)", color: "var(--pu-deep)" }}>
+            From the admission enquiry of <strong>{enquiry.full_name}</strong>{enquiry.phone ? ` (${enquiry.phone})` : ""}.{" "}
+            {enquiry.students?.length
+              ? `${enquiry.students.map((student) => student.name).join(", ")} already joined from it, so only the family's details are filled in.`
+              : "It is marked as converted when you enroll the student."}
+          </p>
         ) : null}
 
         {error ? <div className="banner-error">{error}</div> : null}

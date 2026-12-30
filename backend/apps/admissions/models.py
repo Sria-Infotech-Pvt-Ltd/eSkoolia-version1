@@ -7,7 +7,7 @@ INQUIRY_STATUS_CHOICES = [
     ("contacted", "Contacted"),
     ("visited", "Visited"),
     ("waitlisted", "Waitlisted"),
-    ("enrolled", "Enrolled"),
+    ("enrolled", "Converted to Student"),
     ("declined", "Declined"),
 ]
 

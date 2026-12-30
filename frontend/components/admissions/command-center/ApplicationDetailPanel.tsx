@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Phone, MessageSquare, Clock, Pencil, ChevronDown, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
+import { GraduationCap, X, Phone, MessageSquare, Clock, Pencil, ChevronDown, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { detailRows, errorText, logContact, moveStage, saveEnquiry, splitDescription } from "@/lib/admissionEnquiry";
@@ -18,6 +18,8 @@ interface Props {
   onEdit: (inquiry: ApiInquiry) => void;
   today: string;
   onReload: () => void;
+  /** Missing when this person may not enrol students. */
+  onConvert?: (inquiry: ApiInquiry) => void;
 }
 
 const REQUIRED_DOCS = [
@@ -33,7 +35,6 @@ const STAGE_OPTIONS = [
   { value: "new",        label: "New" },
   { value: "contacted",  label: "In Conversation" },
   { value: "visited",    label: "Decision Pending" },
-  { value: "enrolled",   label: "Enrolled" },
   { value: "waitlisted", label: "Waitlist" },
   { value: "declined",   label: "Cold / Dropped" },
 ];
@@ -49,7 +50,7 @@ const STAGE_MAP: Record<string, string> = {
 
 const STAGE_LABELS: Record<string, string> = {
   new: "New", contacted: "In Conversation", visited: "Decision Pending",
-  enrolled: "Enrolled", waitlisted: "Waitlist", declined: "Cold / Dropped",
+  enrolled: "Converted", waitlisted: "Waitlist", declined: "Cold / Dropped",
 };
 
 function getDocIcon(status: string) {
@@ -65,7 +66,7 @@ function formatDate(v: string | null | undefined): string {
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 }
 
-export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, onOpenCall, onOpenWA, onEdit, today, onReload }: Props) {
+export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, onOpenCall, onOpenWA, onEdit, today, onReload, onConvert }: Props) {
   const [siblingBanner, setSiblingBanner] = useState(false);
   const [dupRecord, setDupRecord] = useState<ApiInquiry | null>(null);
   const [merging, setMerging] = useState(false);
@@ -267,8 +268,19 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
             <div className="flex-1 overflow-y-auto">
               {/* Quick actions */}
               <div className="px-4 py-3 border-b border-gray-50 flex flex-wrap gap-2">
-                {/* Move Stage */}
-                <div className="relative">
+                {inquiry.students?.map((student) => (
+                  <p key={student.id} className="m-0 flex w-full items-center gap-1.5 rounded-lg bg-green-50 px-3 py-2 text-xs font-semibold text-green-700">
+                    <GraduationCap size={14} /> Student: {student.name} ({student.admission_no})
+                  </p>
+                ))}
+                {onConvert && (
+                  <button type="button" onClick={() => onConvert(inquiry)} className={inquiry.students?.length ? "erp-btn" : "erp-btn erp-btn--primary"} style={{ width: "100%", justifyContent: "center" }}>
+                    <GraduationCap size={15} /> {inquiry.students?.length ? "Enroll another child" : "Convert to Student"}
+                  </button>
+                )}
+
+                {/* Move Stage: a converted enquiry stays converted */}
+                {!inquiry.students?.length && <div className="relative">
                   <button
                     onClick={() => setStageOpen((v) => !v)}
                     className="flex items-center gap-1 border border-gray-200 text-gray-700 rounded-lg px-3 py-1.5 text-xs hover:bg-gray-50 transition-colors"
@@ -295,7 +307,7 @@ export function ApplicationDetailPanel({ inquiry, isOpen, onClose, onOpenLog, on
                       </motion.div>
                     )}
                   </AnimatePresence>
-                </div>
+                </div>}
 
                 <button
                   onClick={() => onOpenLog(inquiry)}

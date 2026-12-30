@@ -29,6 +29,8 @@ export type ApiInquiry = {
   /** Each required document the school has marked: "received" or "missing". */
   documents?: Record<string, string>;
   visited_on?: string | null;
+  /** The students this enquiry became. */
+  students?: { id: number; name: string; admission_no: string }[];
   follow_ups?: { id: number; author_name: string | null; response: string; note: string; created_at: string }[];
   last_contacted_at?: string;
 };

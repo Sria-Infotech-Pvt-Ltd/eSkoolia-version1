@@ -351,7 +351,7 @@ export function ClassPortfolioGrid({ classes, selectedClassId, onSelectClass, on
                     <span className="text-xs font-semibold text-gray-800 truncate">All Classes</span>
                   </div>
                   <div className="text-lg font-bold text-indigo-600">{allPipeline}</div>
-                  <div className="text-[10px] text-gray-500">pipeline · {allEnrolled} enrolled</div>
+                  <div className="text-[10px] text-gray-500">pipeline · {allEnrolled} converted</div>
                 </motion.button>
 
                 {/* Per-class cards */}

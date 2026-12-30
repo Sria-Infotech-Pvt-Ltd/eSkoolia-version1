@@ -384,7 +384,7 @@ class AdmissionInquiryViewSet(AdminSectionRBACMixin, DuplicateSafeWriteMixin, vi
             "source",
             "reference",
             "school_class",
-        ).prefetch_related("follow_ups__author")
+        ).prefetch_related("follow_ups__author", "students")
         if user.school_id:
             scoped = queryset.filter(school_id=user.school_id)
         else:

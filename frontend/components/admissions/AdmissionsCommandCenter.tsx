@@ -2,13 +2,14 @@
 
 import { toLocalISODate } from "@/lib/local-date";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
-import { X, Download, RefreshCw, Plus, Search, Send, Phone, MessageSquare, FileCheck, Copy, CheckCircle2, Sparkles, BarChart2 } from "lucide-react";
+import { X, Download, RefreshCw, Plus, Search, Send, Phone, MessageSquare, FileCheck, Copy, CheckCircle2, Sparkles, BarChart2, GraduationCap } from "lucide-react";
 import { AnimatePresence } from "framer-motion";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { fetchAllRows } from "@/lib/csv";
-import { errorText, fieldErrors, gradeLabel, joinDescription, logContact, saveEnquiry, splitDescription } from "@/lib/admissionEnquiry";
+import { CONVERT_PERMISSION, convertPath, errorText, fieldErrors, gradeLabel, joinDescription, logContact, saveEnquiry, splitDescription } from "@/lib/admissionEnquiry";
+import { usePermissions } from "@/hooks/usePermissions";
 import { ErpTitle } from "@/components/common/ErpPage";
 import type { ApiInquiry, ApiSchoolClass, ApiAdminSetup, ApiList, ClassConfig, DrawerForm, LogForm, MorningBriefData, StageTab } from "@/types/admissions";
 import { MorningBrief } from "./command-center/MorningBrief";
@@ -171,12 +172,11 @@ const OUTCOMES = [
   { value: "visit_scheduled",       label: "Campus Visit Scheduled" },
   { value: "visit_done",            label: "Campus Visit Done" },
   { value: "documents_collected",   label: "Documents Collected" },
-  { value: "enrolled",              label: "Enrolled" },
 ];
 
 const STAGE_LABELS: Record<string, string> = {
   new: "New", contacted: "In Conversation", visited: "Decision Pending",
-  enrolled: "Enrolled", waitlisted: "Waitlist", declined: "Cold / Dropped",
+  enrolled: "Converted", waitlisted: "Waitlist", declined: "Cold / Dropped",
 };
 
 const BROADCAST_TEMPLATES = {
@@ -200,6 +200,10 @@ const btnGhost: React.CSSProperties = { height: 36, background: "transparent", b
 const overlay: React.CSSProperties = { position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" };
 
 export function AdmissionsCommandCenter() {
+  const router = useRouter();
+  const { can } = usePermissions();
+  // The student is enrolled on the usual form, opened with this enquiry's details in it.
+  const onConvert = can(CONVERT_PERMISSION) ? (inquiry: ApiInquiry) => router.push(convertPath(inquiry.id)) : undefined;
   const today = useMemo(() => toLocalISODate(), []);
   const searchParams = useSearchParams();
 
@@ -475,10 +479,10 @@ export function AdmissionsCommandCenter() {
     if (outcome === "log") { setShowCallModal(false); setCallStep("contact"); openLogModal(callInquiry); return; }
     setLogSaving(true);
     try {
-      await logContact(callInquiry.id, { outcome: "enrolled", channel: "call" });
+      await logContact(callInquiry.id, { outcome: "called_interested", note: "Ready to join", next_follow_up_date: today });
       setCallStep("converted"); void loadAll();
     } catch (error) {
-      toast.error(errorText(error, "Could not mark this student as enrolled. Please try again."));
+      toast.error(errorText(error, "Could not save this call. Please try again."));
     } finally { setLogSaving(false); }
   };
   const handleConversionChoice = (choiceKey: string) => {
@@ -491,7 +495,7 @@ export function AdmissionsCommandCenter() {
       form_filling: `Dear ${callInquiry.full_name.split(" ")[0]},\n\nPlease fill the official enrollment form.\n\nOur team will guide you. Contact us to schedule.\n\nAdmissions Team`,
     };
     setShowCallModal(false); setCallStep("contact");
-    if (callInquiry.phone && msgMap[choiceKey]) openWhatsApp(callInquiry, msgMap[choiceKey], "Message sent after enrolment");
+    if (callInquiry.phone && msgMap[choiceKey]) openWhatsApp(callInquiry, msgMap[choiceKey], "Message sent to a family ready to join");
   };
 
   const openWAModal = (inq: ApiInquiry) => {
@@ -551,7 +555,7 @@ export function AdmissionsCommandCenter() {
             <ErpTitle
               title="Admissions"
               accent="Command Center"
-              sub={`${stats.total} enquiries · ${stats.newThisWeek} this week · ${stats.enrolled} enrolled${stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ""}`}
+              sub={`${stats.total} enquiries · ${stats.newThisWeek} this week · ${stats.enrolled} converted${stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ""}`}
               actions={<>
                 <div className="relative">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -585,6 +589,7 @@ export function AdmissionsCommandCenter() {
                   onEdit={openEditAdmission}
                   onNewInquiry={openNewAdmission}
                   onReload={() => void loadAll()}
+                  onConvert={onConvert}
                   forcedStage={forcedStage}
                   classConfig={selectedClassId != null ? classConfigs.find((c) => c.id === selectedClassId) : undefined}
                 />
@@ -689,17 +694,22 @@ export function AdmissionsCommandCenter() {
                   return <div key={i} style={{ padding: "8px 12px", background: c.bg, border: `1px solid ${c.border}`, borderRadius: 8 }}><span style={{ fontSize: 12, color: c.color }}>{tip.tip}</span></div>;
                 })}
                 <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
-                  <button disabled={logSaving} onClick={() => void handleCallOutcome("converted")} style={{ flex: 1, height: 42, background: "#059669", border: "none", color: "#fff", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>{logSaving ? "Saving..." : "Student Enrolled!"}</button>
+                  <button disabled={logSaving} onClick={() => void handleCallOutcome("converted")} style={{ flex: 1, height: 42, background: "#059669", border: "none", color: "#fff", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>{logSaving ? "Saving..." : "Ready to Join"}</button>
                   <button onClick={() => void handleCallOutcome("log")} style={{ flex: 1, height: 42, background: "#eff6ff", border: "1px solid #bfdbfe", color: "#4f46e5", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Log Update</button>
                 </div>
               </div>
             </>)}
             {callStep === "converted" && (<>
               <div style={{ padding: "16px 20px", background: "linear-gradient(135deg,#059669,#10b981)", color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div><h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Congratulations! Student enrolled!</h3></div>
+                <div><h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>The family is ready to join!</h3></div>
                 <button onClick={() => { setShowCallModal(false); setCallStep("contact"); }} style={{ background: "rgba(255,255,255,.2)", border: "none", cursor: "pointer", borderRadius: 8, padding: 6, color: "#fff", display: "flex" }}><X size={18} /></button>
               </div>
               <div style={{ padding: 20 }}>
+                {onConvert && callInquiry && !callInquiry.students?.length && (
+                  <button type="button" className="erp-btn erp-btn--primary" onClick={() => onConvert(callInquiry)} style={{ width: "100%", justifyContent: "center", marginBottom: 12 }}>
+                    <GraduationCap size={16} /> Convert to Student
+                  </button>
+                )}
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {[{ key: "fee_structure", label: "Share Fee Structure" }, { key: "school_tour", label: "Book School Tour" }, { key: "parent_visit", label: "Parent Meet Appointment" }, { key: "document_collection", label: "Document Checklist" }, { key: "form_filling", label: "Enrollment Form" }].map((opt) => (
                     <button key={opt.key} onClick={() => handleConversionChoice(opt.key)} style={{ height: 44, border: "1px solid var(--line, #e5e7eb)", borderRadius: 10, background: "#f8fafc", fontSize: 13, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 10, padding: "0 16px" }}>

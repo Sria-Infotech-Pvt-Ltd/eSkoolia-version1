@@ -6,6 +6,8 @@ import { toLocalISODate } from "@/lib/local-date";
 import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ToastContainer, toast } from "react-toastify";
+import { usePermissions } from "@/hooks/usePermissions";
+import { CONVERT_PERMISSION, convertPath } from "@/lib/admissionEnquiry";
 import { apiRequestWithRefresh } from "@/lib/api-auth";
 import { ExportButton } from "@/components/common/ExportButton";
 import { fetchAllRows } from "@/lib/csv";
@@ -17,6 +19,7 @@ type ApiList<T> = T[] | { results?: T[] };
 
 type Inquiry = {
   id: number;
+  students?: { id: number }[];
   full_name: string;
   phone: string;
   email: string;
@@ -256,6 +259,7 @@ function parseComposedAddress(value: string) {
 }
 
 export function AdmissionsPanel() {
+  const { can } = usePermissions();
   const router = useRouter();
   const [items, setItems] = useState<Inquiry[]>([]);
   const [sources, setSources] = useState<AdminSetup[]>([]);
@@ -277,7 +281,7 @@ export function AdmissionsPanel() {
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [filterErrors, setFilterErrors] = useState<Record<string, string>>({});
-  const [rowActions, setRowActions] = useState<Record<number, "" | "add_query" | "edit" | "delete">>({});
+  const [rowActions, setRowActions] = useState<Record<number, "" | "add_query" | "convert" | "edit" | "delete">>({});
 
   // Club/group toggle: when true, enquiries with same phone are grouped
   const [clubbedView, setClubbedView] = useState(false);
@@ -876,6 +880,11 @@ export function AdmissionsPanel() {
       return;
     }
 
+    if (action === "convert") {
+      router.push(convertPath(item.id));
+      return;
+    }
+
     if (action === "edit") {
       edit(item);
       return;
@@ -886,8 +895,9 @@ export function AdmissionsPanel() {
     }
   };
 
-  const selectedActionButton = (action: "" | "add_query" | "edit" | "delete") => {
+  const selectedActionButton = (action: "" | "add_query" | "convert" | "edit" | "delete") => {
     if (action === "add_query") return { label: "Add Query", color: "#0f766e" };
+    if (action === "convert") return { label: "Convert", color: "#16a34a" };
     if (action === "edit") return { label: "Edit", color: "#0ea5e9" };
     if (action === "delete") return { label: "Delete", color: "#dc2626" };
     return { label: "Run", color: "#94a3b8" };
@@ -997,11 +1007,12 @@ export function AdmissionsPanel() {
           <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 6, alignItems: "center" }}>
             <select
               value={rowActions[item.id] || ""}
-              onChange={(event) => setRowActions((prev) => ({ ...prev, [item.id]: event.target.value as "" | "add_query" | "edit" | "delete" }))}
+              onChange={(event) => setRowActions((prev) => ({ ...prev, [item.id]: event.target.value as "" | "add_query" | "convert" | "edit" | "delete" }))}
               style={fieldStyle()}
             >
               <option value="" disabled>Select Action</option>
               <option value="add_query">Add Query</option>
+              {can(CONVERT_PERMISSION) && !item.students?.length ? <option value="convert">Convert to Student</option> : null}
               <option value="edit">Edit</option>
               <option value="delete">Delete</option>
             </select>

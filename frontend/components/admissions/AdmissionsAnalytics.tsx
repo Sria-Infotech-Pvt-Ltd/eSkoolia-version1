@@ -47,22 +47,22 @@ function exportCSV(data: AnalyticsData, period: Period) {
     ["Total enquiries", data.total],
     ["Contacted", data.contacted],
     ["Visited", data.visited],
-    ["Enrolled", data.enrolled],
+    ["Converted to students", data.enrolled],
     ["Dropped", data.declined],
     ["Contact rate %", data.contact_rate_pct],
     ["Visit rate %", data.visit_rate_pct],
-    ["Enrol rate %", data.enroll_rate_pct],
+    ["Conversion rate %", data.enroll_rate_pct],
     [],
-    ["Month", "Enquiries", "Contacted", "Visited", "Enrolled"],
+    ["Month", "Enquiries", "Contacted", "Visited", "Converted"],
     ...data.monthly_trend.map((m) => [monthName(m.month), m.inquiries, m.contacted, m.visited, m.enrolled]),
     [],
-    ["Source", "Enquiries", "Enrolled"],
+    ["Source", "Enquiries", "Converted"],
     ...data.by_source.map((s) => [sourceName(s.source__name), s.count, s.enrolled]),
     [],
     ["Grade", "Enquiries"],
     ...data.by_grade.map((g) => [gradeLabel(g.school_class__name, "Not recorded"), g.count]),
     [],
-    ["Counsellor", "Enquiries", "Contacted", "Enrolled", "Conversion %"],
+    ["Counsellor", "Enquiries", "Contacted", "Converted", "Conversion %"],
     ...data.counsellor_stats.map((c) => [c.assigned, c.total, c.contacted, c.enrolled, c.conversion_pct]),
     [],
     ["Contact channel", "Contacts"],
@@ -116,12 +116,12 @@ function Trend({ months }: { months: TrendMonth[] }) {
           <YAxis allowDecimals={false} tick={tick} axisLine={false} tickLine={false} />
           <Tooltip contentStyle={{ borderRadius: 10, border: "1px solid var(--erp-line)", fontSize: 12 }} itemStyle={{ color: "var(--ink-1)" }} />
           <Area type="linear" dataKey="inquiries" name="Enquiries" stroke="var(--erp-primary)" fill="var(--erp-primary)" fillOpacity={0.08} strokeWidth={2} dot={{ r: 3 }} />
-          <Area type="linear" dataKey="enrolled" name="Enrolled" stroke="#0d9488" fill="none" strokeWidth={2} dot={{ r: 3 }} />
+          <Area type="linear" dataKey="enrolled" name="Converted" stroke="#0d9488" fill="none" strokeWidth={2} dot={{ r: 3 }} />
         </AreaChart>
       </ResponsiveContainer>
       <div className="mt-2 flex gap-4 text-xs" style={{ color: "var(--ink-2)" }}>
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded" style={{ background: "var(--erp-primary)" }} />Enquiries</span>
-        <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded" style={{ background: "#0d9488" }} />Enrolled</span>
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-3 rounded" style={{ background: "#0d9488" }} />Converted to students</span>
       </div>
     </>
   );
@@ -160,7 +160,7 @@ export function AdmissionsAnalytics() {
     { name: "Enquiries", value: data.total },
     { name: "Contacted", value: data.contacted },
     { name: "Visited", value: data.visited },
-    { name: "Enrolled", value: data.enrolled },
+    { name: "Converted", value: data.enrolled },
   ] : [];
   const mostGrade = Math.max(0, ...(data?.by_grade.map((g) => g.count) ?? []));
   const mostSource = Math.max(0, ...(data?.by_source.map((s) => s.count) ?? []));
@@ -193,7 +193,7 @@ export function AdmissionsAnalytics() {
             <ErpStat label="Total enquiries" value={data.total} hint={plural(data.declined, "dropped", "dropped")} />
             <ErpStat label="Contact rate" value={`${data.contact_rate_pct}%`} hint={`${data.contacted} contacted`} />
             <ErpStat label="Visit rate" value={`${data.visit_rate_pct}%`} hint={plural(data.visited, "family visited", "families visited")} />
-            <ErpStat label="Enrol rate" value={`${data.enroll_rate_pct}%`} hint={`${data.enrolled} enrolled`} />
+            <ErpStat label="Conversion rate" value={`${data.enroll_rate_pct}%`} hint={`${data.enrolled} became students`} />
           </div>
 
           <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -215,7 +215,7 @@ export function AdmissionsAnalytics() {
                 empty="No enquiries in this period."
                 rows={data.by_source.map((s) => ({
                   name: sourceName(s.source__name), value: s.count, of: mostSource,
-                  detail: `${plural(s.count, "enquiry", "enquiries")} · ${s.enrolled} enrolled (${share(s.enrolled, s.count)}%)`,
+                  detail: `${plural(s.count, "enquiry", "enquiries")} · ${s.enrolled} converted (${share(s.enrolled, s.count)}%)`,
                 }))}
               />
             </Panel>
@@ -231,7 +231,7 @@ export function AdmissionsAnalytics() {
           </div>
 
           <div className="mb-4">
-            <Panel icon={Trophy} title="Counsellor Leaderboard" note="Conversion = enrolled ÷ assigned enquiries">
+            <Panel icon={Trophy} title="Counsellor Leaderboard" note="Conversion = students ÷ assigned enquiries">
               {data.counsellor_stats.length === 0 ? (
                 <p className="py-5 text-center text-sm" style={{ color: "var(--ink-3)" }}>No enquiry in this period has a counsellor. Set one with Edit or with Assign.</p>
               ) : (
@@ -240,7 +240,7 @@ export function AdmissionsAnalytics() {
                     <thead>
                       <tr className="text-left text-xs" style={{ color: "var(--erp-th)" }}>
                         <th className="px-2 py-2 font-semibold">Counsellor</th>
-                        {["Enquiries", "Contacted", "Enrolled", "Conversion"].map((h) => <th key={h} className="px-2 py-2 text-right font-semibold">{h}</th>)}
+                        {["Enquiries", "Contacted", "Converted", "Conversion"].map((h) => <th key={h} className="px-2 py-2 text-right font-semibold">{h}</th>)}
                       </tr>
                     </thead>
                     <tbody>
@@ -273,8 +273,8 @@ export function AdmissionsAnalytics() {
               <ul className="m-0 grid list-disc gap-2 pl-4 text-sm" style={{ color: "var(--ink-2)" }}>
                 {data.total === 0 && <li>There are no enquiries in this period yet.</li>}
                 {waiting > 0 && <li><strong>{plural(waiting, "enquiry is", "enquiries are")}</strong> still waiting for a first contact.</li>}
-                {bestSource && <li><strong>{bestSource.source__name}</strong> brings the most enrolments ({bestSource.enrolled} of {data.enrolled}).</li>}
-                {data.total > 0 && data.enrolled === 0 && <li>Nobody has enrolled from this period&apos;s enquiries yet.</li>}
+                {bestSource && <li><strong>{bestSource.source__name}</strong> brings the most students ({bestSource.enrolled} of {data.enrolled}).</li>}
+                {data.total > 0 && data.enrolled === 0 && <li>None of this period&apos;s enquiries has become a student yet.</li>}
                 {topGrade && <li><strong>{gradeLabel(topGrade.school_class__name, "")}</strong> has the most enquiries ({topGrade.count}).</li>}
               </ul>
             </Panel>

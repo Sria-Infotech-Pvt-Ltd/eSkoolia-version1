@@ -1,4 +1,5 @@
 import copy
+from apps.admissions.services import mark_converted
 from apps.core.deletion import KeepsRecords
 from apps.core.name_search import full_name_q
 from apps.access_control.default_roles import portal_role
@@ -1154,16 +1155,25 @@ class StudentViewSet(StudentImportMixin, TenantScopedModelViewSet):
         # failed enrollment never leaves orphan guardian records behind.
         with transaction.atomic():
             student = serializer.save(school=school) if school else serializer.save()
+            self._close_enquiry(serializer, student)
         # A draft (saved while documents are uploaded) gets its logins when the enrolment is finished.
         if student.status == "active" and not self._is_draft():
             self._give_logins(student, enrolled=True)
 
     def perform_update(self, serializer):
+        before = serializer.instance.admission_inquiry_id
         student = serializer.save()
+        if student.admission_inquiry_id != before:
+            self._close_enquiry(serializer, student)
         self._login_notes = []
         if student.status == "active" and not self._is_draft():
             # "is_draft": false is only sent when a draft becomes a real enrolment.
             self._give_logins(student, enrolled="is_draft" in self.request.data)
+
+    def _close_enquiry(self, serializer, student):
+        """An admission enquiry becomes "Converted" together with the student record made from it."""
+        if serializer.validated_data.get("admission_inquiry") and not self._is_draft():
+            mark_converted(student.admission_inquiry, student, self.request.user)
 
     def _is_draft(self):
         return str(self.request.data.get("is_draft", "")).strip().lower() in {"1", "true", "yes"}

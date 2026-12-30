@@ -75,6 +75,33 @@ export function gradeLabel(name: string | null | undefined, fallback: string): s
   return /^\d/.test(text) ? `Grade ${text}` : text;
 }
 
+/** The Enroll Student form, filled in from this enquiry. Saving the student marks the enquiry as converted. */
+export const convertPath = (id: number) => `/students/add?enquiry=${id}`;
+/** Permission to enrol a student, and so to convert an enquiry. */
+export const CONVERT_PERMISSION = "student_info.add_student.view";
+
+/**
+ * An enquiry as the answers of an admission form (see `toEnrolmentAnswers`), so both fill the
+ * Enroll Student form the same way. When a child of this enquiry is already a student, only the
+ * family's details are given: the child's belong to the one who joined.
+ */
+export function enrolmentRead(inquiry: ApiInquiry): Record<string, string> {
+  const { details } = splitDescription(inquiry.description);
+  const read: Record<string, string | undefined> = {
+    guardianName: inquiry.full_name, guardianRelation: details.relationship, guardianPhone: inquiry.phone,
+    guardianEmail: inquiry.email, guardianOccupation: details.parent_occupation,
+    phone: inquiry.phone, addressLine: inquiry.address || details.home_area,
+  };
+  if (!inquiry.students?.length) {
+    const child = (inquiry.child_name || details.child_name || "").trim().split(/\s+/);
+    Object.assign(read, {
+      firstName: child.length > 1 ? child.slice(0, -1).join(" ") : child[0], lastName: child.length > 1 ? child[child.length - 1] : "",
+      dateOfBirth: details.child_dob, gender: details.child_gender, classApplied: inquiry.class_name_resolved, previousSchool: details.previous_school,
+    });
+  }
+  return Object.fromEntries(Object.entries(read).filter((entry): entry is [string, string] => !!entry[1]?.trim()));
+}
+
 /** What the server said, so nobody has to guess why a save failed. */
 export function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message && error.message !== "401" ? error.message : fallback;

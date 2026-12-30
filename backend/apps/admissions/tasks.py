@@ -35,7 +35,7 @@ def process_bulk_job(self, job_id: int) -> dict:
     """
     from apps.admissions.models import AdmissionInquiry, BulkJob
     from apps.admissions.providers import get_sms_adapter
-    from apps.admissions.services import record_contact, set_stage
+    from apps.admissions.services import record_contact, set_stage, stage_problem
 
     try:
         job = BulkJob.objects.select_related("school", "created_by").get(pk=job_id)
@@ -117,6 +117,8 @@ def process_bulk_job(self, job_id: int) -> dict:
                 inquiry.save(update_fields=["assigned", "updated_at"])
 
             elif job.action == "update_status":
+                if problem := stage_problem(inquiry, job.payload["status"]):
+                    raise ValueError(problem)
                 set_stage(inquiry, job.payload["status"], job.created_by)
 
             elif job.action == "update_stage":

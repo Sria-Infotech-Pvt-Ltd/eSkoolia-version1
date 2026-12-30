@@ -259,6 +259,7 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
     reference_name = serializers.CharField(source="reference.name", read_only=True)
     class_name_resolved = serializers.CharField(source="school_class.name", read_only=True)
     created_by_name = serializers.SerializerMethodField(read_only=True)
+    students = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = AdmissionInquiry
@@ -298,6 +299,7 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
             "visited_on",
             "calendar_event_id",
             "follow_ups",
+            "students",
             "created_at",
             "updated_at",
         ]
@@ -310,6 +312,23 @@ class AdmissionInquirySerializer(serializers.ModelSerializer):
         if obj.created_by:
             return obj.created_by.get_full_name() or obj.created_by.username
         return None
+
+    def get_students(self, obj):
+        """The students this enquiry became; more than one when brothers and sisters joined."""
+        return [
+            {"id": s.pk, "name": f"{s.first_name} {s.last_name}".strip(), "admission_no": s.admission_no}
+            for s in obj.students.all() if not s.is_deleted
+        ]
+
+    def validate_status(self, value):
+        from .services import stage_problem
+
+        if self.instance is None:
+            if value == "enrolled":
+                raise serializers.ValidationError("Save the enquiry first, then use Convert to Student.")
+        elif problem := stage_problem(self.instance, value):
+            raise serializers.ValidationError(problem)
+        return value
 
     def validate_documents(self, value):
         from .services import REQUIRED_DOCUMENTS

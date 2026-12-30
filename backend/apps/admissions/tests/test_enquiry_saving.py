@@ -9,7 +9,8 @@ from apps.admissions.models import (
     AdminSetupEntry, AdmissionFollowUp, AdmissionInquiry, BulkJob, ConsentLog, ContactLog,
 )
 from apps.admissions.tasks import process_bulk_job
-from apps.core.models import Class
+from apps.core.models import AcademicYear, Class, Section
+from apps.students.models import Student
 from apps.tenancy.models import School
 from apps.users.models import User
 
@@ -59,11 +60,11 @@ def analytics(client, period="all"):
 # ── Saving an enquiry ────────────────────────────────────────────────────────
 
 def test_waitlist_and_overdue_enquiries_can_change_stage(client, enquiry):
-    for stage, active in (("waitlisted", 1), ("visited", 1), ("enrolled", 2)):
+    for stage, active in (("waitlisted", 1), ("visited", 1), ("declined", 2)):
         response = client.patch(f"{URL}{enquiry.pk}/", {"status": stage, "active_status": active}, format="json")
         assert response.status_code == 200, response.data
     enquiry.refresh_from_db()
-    assert (enquiry.status, enquiry.active_status, enquiry.visited_on) == ("enrolled", 2, day(0))
+    assert (enquiry.status, enquiry.active_status, enquiry.visited_on) == ("declined", 2, day(0))
 
 
 def test_sending_an_old_date_back_unchanged_is_accepted(client, enquiry):
@@ -194,17 +195,90 @@ def test_merge_keeps_everything_of_the_duplicate(client, school):
     assert not AdmissionInquiry.objects.filter(pk=extra.pk).exists()
 
 
+# ── An enquiry becomes a student ─────────────────────────────────────────────
+
+STUDENTS = "/api/v1/students/students/"
+
+
+@pytest.fixture
+def new_student(school):
+    school_class = Class.objects.create(school=school, name="Grade 1", numeric_order=1)
+    section = Section.objects.create(school_class=school_class, name="A")
+    year = AcademicYear.objects.create(school=school, name=f"{day(-200).year}-{day(-200).year + 1}", start_date=day(-200), end_date=day(160), is_current=True)
+    return {
+        "admission_no": "ADM001", "first_name": "Asha", "last_name": "Sharma", "gender": "female",
+        "date_of_birth": f"{day(0).year - 6}-01-15", "academic_year": year.pk, "phone": "9876500001", "current_class": school_class.pk,
+        "current_section": section.pk, "status": "active",
+    }
+
+
+def test_saving_the_student_converts_the_enquiry(client, enquiry, new_student):
+    response = client.post(STUDENTS, {**new_student, "admission_inquiry": enquiry.pk}, format="json")
+    assert response.status_code == 201, response.data
+    enquiry.refresh_from_db()
+    assert (enquiry.status, enquiry.active_status, enquiry.next_follow_up_date) == ("enrolled", 2, None)
+    assert "Converted to student: Asha Sharma (ADM001)" in enquiry.note
+    assert [row["name"] for row in client.get(f"{URL}{enquiry.pk}/").data["students"]] == ["Asha Sharma"]
+    assert analytics(client)["enrolled"] == 1
+    # A brother or sister can follow from the same enquiry.
+    second = {**new_student, "admission_no": "ADM002", "first_name": "Ravi", "admission_inquiry": enquiry.pk}
+    assert client.post(STUDENTS, second, format="json").status_code == 201
+    assert enquiry.students.count() == 2 and analytics(client)["enrolled"] == 1
+
+
+def test_an_unfinished_enrolment_does_not_convert(client, enquiry, new_student):
+    draft = client.post(STUDENTS, {**new_student, "is_draft": True}, format="json")
+    enquiry.refresh_from_db()
+    assert draft.status_code == 201 and enquiry.status == "new"
+    pk = Student.objects.get().pk
+    finished = client.put(f"{STUDENTS}{pk}/", {**new_student, "is_draft": False, "admission_inquiry": enquiry.pk}, format="json")
+    assert finished.status_code == 200, finished.data
+    enquiry.refresh_from_db()
+    assert enquiry.status == "enrolled"
+    # Editing the student later adds nothing to the enquiry again.
+    client.patch(f"{STUDENTS}{pk}/", {"blood_group": "O+", "admission_inquiry": enquiry.pk}, format="json")
+    assert enquiry.follow_ups.count() == 1
+
+
+def test_a_refused_student_leaves_the_enquiry_open(client, enquiry, other_school, new_student):
+    assert client.post(STUDENTS, {**new_student, "first_name": "", "admission_inquiry": enquiry.pk}, format="json").status_code == 400
+    theirs = make(other_school)
+    assert client.post(STUDENTS, {**new_student, "admission_inquiry": theirs.pk}, format="json").status_code == 400
+    enquiry.refresh_from_db(), theirs.refresh_from_db()
+    assert enquiry.status == theirs.status == "new" and not Student.objects.exists()
+
+
+def test_direct_enrolment_needs_no_enquiry(client, enquiry, new_student):
+    assert client.post(STUDENTS, new_student, format="json").status_code == 201
+    enquiry.refresh_from_db()
+    assert enquiry.status == "new"
+
+
+def test_converted_always_means_a_student(client, school, enquiry, new_student):
+    refused = client.patch(f"{URL}{enquiry.pk}/", {"status": "enrolled"}, format="json")
+    assert refused.status_code == 400 and "Convert to Student" in str(refused.data)
+    job = BulkJob.objects.create(school=school, action="update_status", lead_ids=[enquiry.pk], payload={"status": "enrolled"})
+    process_bulk_job(job.pk)
+    job.refresh_from_db()
+    assert job.failed == 1 and "Convert to Student" in job.error_detail[0]["error"]
+
+    client.post(STUDENTS, {**new_student, "admission_inquiry": enquiry.pk}, format="json")
+    assert client.patch(f"{URL}{enquiry.pk}/", {"status": "declined"}, format="json").status_code == 400
+    assert log(client, enquiry, outcome="called_not_interested").status_code == 200
+    assert enquiry.status == "enrolled"
+
+
 # ── Many at once ─────────────────────────────────────────────────────────────
 
 def test_bulk_change_reaches_only_this_school(client, school, other_school):
     ours, theirs = make(school), make(other_school)
-    for action, payload in (("update_status", {"status": "enrolled"}), ("assign", {"assigned": " Priya "})):
+    for action, payload in (("update_status", {"status": "declined"}), ("assign", {"assigned": " Priya "})):
         job = BulkJob.objects.create(school=school, action=action, lead_ids=[ours.pk, theirs.pk], payload=payload)
         process_bulk_job(job.pk)
         job.refresh_from_db()
         assert (job.status, job.processed, job.failed) == ("done", 1, 1)
     ours.refresh_from_db(), theirs.refresh_from_db()
-    assert (ours.status, ours.active_status, ours.assigned) == ("enrolled", 2, "Priya")
+    assert (ours.status, ours.active_status, ours.assigned) == ("declined", 2, "Priya")
     assert (theirs.status, theirs.assigned) == ("new", "")
 
 

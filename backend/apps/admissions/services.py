@@ -16,13 +16,24 @@ CONTACT_OUTCOMES = {
     "visit_scheduled": ("Campus Visit Scheduled", "", "contacted"),
     "visit_done": ("Campus Visit Done", "walk_in", "visited"),
     "documents_collected": ("Documents Collected", "", None),
-    "enrolled": ("Enrolled", "", "enrolled"),
 }
 
 REQUIRED_DOCUMENTS = ("birth_cert", "tc", "aadhar", "photos", "report_card", "address_proof")
 CLOSED_STATUSES = ("enrolled", "declined")
 # A call or message must not move an enquiry back from these.
 _AHEAD_OF_CONTACTED = ("visited", "waitlisted", "enrolled")
+
+
+def stage_problem(inquiry, status):
+    """Why an enquiry may not move to this stage, or "". "enrolled" always means there is a student record."""
+    if status == inquiry.status:
+        return ""
+    is_student = inquiry.students.filter(is_deleted=False).exists()
+    if status == "enrolled" and not is_student:
+        return "Use Convert to Student. The enquiry is marked as converted when the student is saved."
+    if status != "enrolled" and is_student:
+        return "This enquiry is already a student, so it stays Converted."
+    return ""
 
 
 def documents_status_for(documents):
@@ -66,12 +77,33 @@ def record_contact(inquiry, channel, actor=None, **log):
         set_stage(inquiry, "contacted", actor)
 
 
+def _add_history(inquiry, text):
+    line = f"[{timezone.localtime():%d/%m/%y, %I:%M %p}] {text}"
+    inquiry.note = f"{inquiry.note}\n{line}" if inquiry.note else line
+
+
+@transaction.atomic
+def mark_converted(inquiry, student, actor=None):
+    """The enquiry has become a student: close it, stop its follow-ups and keep a line in its history."""
+    if inquiry.status != "enrolled":
+        set_stage(inquiry, "enrolled", actor)
+    name = f"{student.first_name} {student.last_name}".strip()
+    text = f"Converted to student: {name} ({student.admission_no})"
+    AdmissionFollowUp.objects.create(inquiry=inquiry, author=actor, response=text, status_after="enrolled")
+    _add_history(inquiry, text)
+    inquiry.active_status = 2
+    inquiry.next_follow_up_date = None
+    inquiry.save(update_fields=["note", "active_status", "next_follow_up_date", "updated_at"])
+
+
 @transaction.atomic
 def log_contact(inquiry, *, outcome="", channel="", note="", next_follow_up_date=None, actor=None):
     """Save what happened with a family: history line, follow-up, contact channel, stage and next date together."""
     label, usual_channel, stage = CONTACT_OUTCOMES.get(outcome, ("", "", None))
     channel = channel or usual_channel
     if outcome:
+        if stage and stage_problem(inquiry, stage):
+            stage = inquiry.status
         if stage is None:
             stage = "contacted" if inquiry.status == "new" else inquiry.status
         elif stage == "contacted" and inquiry.status in _AHEAD_OF_CONTACTED:
@@ -83,9 +115,6 @@ def log_contact(inquiry, *, outcome="", channel="", note="", next_follow_up_date
         AdmissionFollowUp.objects.create(inquiry=inquiry, author=actor, response=label, note=note, status_after=stage)
         inquiry.follow_up_date = timezone.localdate()
         inquiry.next_follow_up_date = None if stage in CLOSED_STATUSES else next_follow_up_date
-    now = timezone.localtime()
-    text = ": ".join(part for part in (label, note) if part)
-    line = f"[{now:%d/%m/%y, %I:%M %p}] {text}"
-    inquiry.note = f"{inquiry.note}\n{line}" if inquiry.note else line
+    _add_history(inquiry, ": ".join(part for part in (label, note) if part))
     inquiry.save(update_fields=["note", "follow_up_date", "next_follow_up_date", "updated_at"])
     return inquiry

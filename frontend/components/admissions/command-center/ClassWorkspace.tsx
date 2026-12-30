@@ -26,6 +26,7 @@ interface Props {
   onReload: () => void;
   forcedStage?: StageTab | null;
   classConfig?: ClassConfig;
+  onConvert?: (inq: ApiInquiry) => void;
 }
 
 const PAGE_SIZE = 25;
@@ -35,7 +36,7 @@ const STAGE_TABS: { key: StageTab; label: string }[] = [
   { key: "new",      label: "New" },
   { key: "active",   label: "In Conversation" },
   { key: "pending",  label: "Decision Pending" },
-  { key: "enrolled", label: "Enrolled" },
+  { key: "enrolled", label: "Converted" },
   { key: "waitlist", label: "Waitlist" },
   { key: "cold",     label: "Cold / Dropped" },
   { key: "overdue",  label: "Overdue" },
@@ -58,7 +59,7 @@ function filterByStage(inqs: ApiInquiry[], stage: StageTab, today: string): ApiI
   if (stage === "waitlist") return inqs.filter((i) => i.status === "waitlisted");
   if (stage === "overdue")  return inqs.filter((i) => i.active_status === 1 && i.next_follow_up_date && i.next_follow_up_date < today);
   if (stage === "visits")   return inqs.filter((i) => isVisitToday(i, today));
-  if (stage === "cold")     return inqs.filter((i) => i.status === "declined" || i.active_status === 2);
+  if (stage === "cold")     return inqs.filter((i) => i.status === "declined" || (i.active_status === 2 && i.status !== "enrolled"));
   return inqs;
 }
 
@@ -88,6 +89,7 @@ export function ClassWorkspace({
   onReload,
   forcedStage,
   classConfig,
+  onConvert,
 }: Props) {
   const [activeStage, setActiveStage] = useState<StageTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -390,6 +392,7 @@ export function ClassWorkspace({
                         onOpenCall={onOpenCall}
                         onOpenWA={onOpenWA}
                         onInlineStageMove={handleInlineStageMove}
+                        onConvert={onConvert}
                       />
                     ))}
                   </AnimatePresence>
@@ -436,6 +439,7 @@ export function ClassWorkspace({
         onEdit={(inq) => { setDetailId(null); onEdit(inq); }}
         today={today}
         onReload={onReload}
+        onConvert={onConvert}
       />
 
       {/* Bulk action bar */}

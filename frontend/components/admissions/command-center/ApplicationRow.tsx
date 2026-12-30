@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Phone, MessageSquare, Clock, Pencil, ChevronDown } from "lucide-react";
+import { Phone, MessageSquare, Clock, Pencil, ChevronDown, GraduationCap } from "lucide-react";
 import type { ApiInquiry } from "@/types/admissions";
 
 interface Props {
@@ -15,13 +16,14 @@ interface Props {
   onOpenCall: (inquiry: ApiInquiry) => void;
   onOpenWA: (inquiry: ApiInquiry) => void;
   onInlineStageMove: (id: number, stage: string) => Promise<void>;
+  /** Missing when this person may not enrol students. */
+  onConvert?: (inquiry: ApiInquiry) => void;
 }
 
 const INLINE_STAGE_OPTIONS = [
   { value: "new",       label: "New" },
   { value: "contacted", label: "In Conversation" },
   { value: "visited",   label: "Decision Pending" },
-  { value: "enrolled",  label: "Enrolled" },
   { value: "waitlisted",label: "Waitlist" },
   { value: "declined",  label: "Cold / Dropped" },
 ];
@@ -64,6 +66,7 @@ function detectSentiment(note: string | null | undefined): SentimentSignal | nul
 function nextBestAction(inq: ApiInquiry, today: string): { label: string; color: string; bg: string } | null {
   const overdue = inq.next_follow_up_date != null && inq.next_follow_up_date < today;
   const dueToday = inq.next_follow_up_date === today;
+  if (inq.status === "enrolled" && !inq.students?.length) return { label: "🎓 No student record yet", color: "#92400e", bg: "#fef3c7" };
   if (inq.status === "enrolled" || inq.status === "declined") return null;
   if (overdue) return { label: "📞 Call now", color: "#991b1b", bg: "#fee2e2" };
   if (dueToday && inq.status === "visited") return { label: "⚖️ Ask for decision", color: "#92400e", bg: "#fef3c7" };
@@ -84,7 +87,7 @@ const STAGE_MAP: Record<string, { label: string; cls: string }> = {
   new:        { label: "New",               cls: "bg-blue-100 text-blue-700" },
   contacted:  { label: "In Conversation",   cls: "bg-indigo-100 text-indigo-700" },
   visited:    { label: "Decision Pending",  cls: "bg-amber-100 text-amber-700" },
-  enrolled:   { label: "Enrolled",          cls: "bg-green-100 text-green-700" },
+  enrolled:   { label: "Converted",         cls: "bg-green-100 text-green-700" },
   waitlisted: { label: "Waitlist",          cls: "bg-purple-100 text-purple-700" },
   declined:   { label: "Cold / Dropped",    cls: "bg-gray-100 text-gray-500" },
 };
@@ -106,10 +109,13 @@ export function ApplicationRow({
   onOpenCall,
   onOpenWA,
   onInlineStageMove,
+  onConvert,
 }: Props) {
-  const [stageMenuOpen, setStageMenuOpen] = useState(false);
+  // Where the open menu stands on the screen. Inside the table it would be cut off at the last rows.
+  const [stageMenuAt, setStageMenuAt] = useState<{ top: number; left: number } | null>(null);
   const [movingStage, setMovingStage] = useState(false);
 
+  const student = inq.students?.[0];
   const age = inquiryAge(inq, today);
   const ageColor =
     age <= 2 ? "text-gray-500" : age <= 7 ? "text-amber-600 font-semibold" : "text-red-600 font-semibold";
@@ -138,7 +144,7 @@ export function ApplicationRow({
 
   const handleStageSelect = async (e: React.MouseEvent, value: string) => {
     e.stopPropagation();
-    setStageMenuOpen(false);
+    setStageMenuAt(null);
     setMovingStage(true);
     try {
       await onInlineStageMove(inq.id, value);
@@ -214,21 +220,30 @@ export function ApplicationRow({
       <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
         <div className="relative">
           <button
-            onClick={(e) => { e.stopPropagation(); setStageMenuOpen((v) => !v); }}
+            disabled={!!student}
+            onClick={(e) => {
+              e.stopPropagation();
+              const { bottom, left } = e.currentTarget.getBoundingClientRect();
+              setStageMenuAt({ top: Math.max(8, Math.min(bottom + 4, window.innerHeight - 240)), left });
+            }}
+            aria-haspopup="menu"
+            aria-expanded={!!stageMenuAt}
             className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full transition-opacity hover:opacity-80 ${stage.cls}`}
-            title="Click to change stage"
+            title={student ? `Student: ${student.name} (${student.admission_no})` : "Click to change stage"}
           >
             {stage.label}
-            <ChevronDown size={9} className="opacity-60" />
+            {!student && <ChevronDown size={9} className="opacity-60" />}
           </button>
-          <AnimatePresence>
-            {stageMenuOpen && (
+          {typeof document !== "undefined" && createPortal(<AnimatePresence>
+            {stageMenuAt && (
+              <div key="stage-menu" className="fixed inset-0 z-50" onClick={(e) => { e.stopPropagation(); setStageMenuAt(null); }}>
               <motion.div
+                style={stageMenuAt}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 6 }}
                 transition={{ duration: 0.15 }}
-                className="absolute top-full mt-1 left-0 bg-white rounded-xl shadow-xl border border-gray-100 py-1 z-30 min-w-[165px]"
+                className="absolute bg-white rounded-xl shadow-xl border border-gray-100 py-1 w-44"
               >
                 {INLINE_STAGE_OPTIONS.map((s) => (
                   <button
@@ -239,9 +254,18 @@ export function ApplicationRow({
                     {s.label}
                   </button>
                 ))}
+                {onConvert && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onConvert(inq); }}
+                    className="flex w-full items-center gap-1.5 border-t border-gray-100 px-3 py-2 text-left text-xs font-semibold text-green-700 transition-colors hover:bg-green-50"
+                  >
+                    <GraduationCap size={13} /> Convert to Student
+                  </button>
+                )}
               </motion.div>
+              </div>
             )}
-          </AnimatePresence>
+          </AnimatePresence>, document.body)}
         </div>
       </td>
 
@@ -278,7 +302,16 @@ export function ApplicationRow({
 
       {/* Actions */}
       <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex gap-1 justify-end opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+          {onConvert && !student && inq.status !== "declined" && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onConvert(inq); }}
+              className="p-1.5 rounded-lg hover:bg-green-100 text-green-700 transition-colors"
+              title="Convert to Student"
+            >
+              <GraduationCap size={13} />
+            </button>
+          )}
           {inq.phone && (
             <button
               onClick={(e) => { e.stopPropagation(); onOpenCall(inq); }}
