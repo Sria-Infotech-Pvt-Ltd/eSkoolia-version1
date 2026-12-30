@@ -3,6 +3,7 @@
  * HR Onboard — 10-step wizard matching the mockup design.
  * Layout: page header → QR banner → [252px grouped sidebar | step card] → sticky footer bar
  */
+import { ErpTitle } from "@/components/common/ErpPage";
 import { toLocalISODate } from "@/lib/local-date";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -4872,21 +4873,13 @@ export default function HrOnboardPage(props: any) {
         </div>
       )}
 
+      <div className="erp-frame erp-frame--solo">
       {/* Page header */}
-      <div className="flex items-start justify-between mb-4">
-        <div>
-          {!isPopup && <div className="mb-2"><BackButton label="Back" /></div>}
-          <h1 className="onboard-hero-title">
-            Onboard a <span className="onboard-title-accent">staff member</span>
-          </h1>
-          <p className="onboard-hero-subtitle">
-            Create a staff profile, assign department and role, collect statutory details, documents, payroll setup
-            and attendance-ready access.
-          </p>
-        </div>
-
-        <div className="flex flex-col items-end gap-2 shrink-0">
-          <div className="flex items-center gap-3">
+      <ErpTitle
+        title="Onboard Staff"
+        sub="Create a staff profile, assign department and role, collect statutory details, documents, payroll setup and attendance-ready access."
+        actions={
+          <>
             {draftId && (
               <div
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E8E8F0] text-[12px] font-[600] text-[#475569]"
@@ -4896,16 +4889,10 @@ export default function HrOnboardPage(props: any) {
                 Draft saved
               </div>
             )}
-            <div className="onboard-hero-kpi">
-              <p className="onboard-hero-kpi-count">{staffCount}</p>
-              <p className="onboard-hero-kpi-label">Current Staff</p>
-            </div>
-          </div>
-
-          <div className="onboard-hero-actions-row">
+            <p className="erp-head__count"><strong>{staffCount}</strong> current staff</p>
             <button
               type="button"
-              className="onboard-hero-action-btn onboard-hero-action-drafts"
+              className="erp-btn"
               onClick={() => setShowDraftsModal(true)}
               title="View saved drafts"
             >
@@ -4921,7 +4908,7 @@ export default function HrOnboardPage(props: any) {
 
             <button
               type="button"
-              className="onboard-hero-action-btn onboard-hero-action-pdf"
+              className="erp-btn"
               onClick={() => setVerificationFormOpen(true)}
               title="Preview & download the staff verification PDF"
             >
@@ -4931,7 +4918,7 @@ export default function HrOnboardPage(props: any) {
 
             <button
               type="button"
-              className="onboard-hero-action-btn onboard-hero-action-info"
+              className="erp-btn"
               onClick={() => toast("Documents checklist: NIN, Photos, Certs, Offer letter", "info")}
               title="What documents & details will I need?"
             >
@@ -4942,9 +4929,10 @@ export default function HrOnboardPage(props: any) {
               </svg>
               <span>What I&apos;ll need</span>
             </button>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
+      {!isPopup && <div className="mb-3"><BackButton label="Back" /></div>}
 
       {/* QR Scan banner */}
       {showQrBanner && !editingStaffId && (
@@ -5032,6 +5020,8 @@ export default function HrOnboardPage(props: any) {
 
           </div>
         </div>
+      </div>
+
       </div>
 
       {/* Sticky footer bar */}
@@ -5201,61 +5191,13 @@ export default function HrOnboardPage(props: any) {
           (StepIdentity, StepRole, etc.) are separate top-level functions in this
           file — styled-jsx's normal per-component scoping wouldn't reach them. */}
       <style jsx global>{`
-        .onboard-hero-title {
-          margin: 0;
-          font-size: 28px;
-          font-weight: 900;
-          font-family: var(--serif);
-          letter-spacing: -0.01em;
-          line-height: 1.2;
-          color: #15172A;
-        }
         .onboard-title-accent {
           color: var(--brand);
           font-style: italic;
           font-family: var(--serif);
           font-weight: 400;
         }
-        .onboard-hero-subtitle {
-          max-width: 520px;
-          color: #5B5E72;
-          line-height: 1.5;
-          margin-top: 4px;
-          font-size: 13px;
-        }
-        .onboard-hero-kpi { text-align: right; }
-        .onboard-hero-kpi-count { font-size: 28px; font-weight: 900; margin: 0; color: #15172A; line-height: 1; }
-        .onboard-hero-kpi-label { margin: 4px 0 0; font-size: 9.5px; letter-spacing: 0.1em; color: #94A3B8; font-weight: 700; text-transform: uppercase; }
 
-        .onboard-hero-actions-row { display: flex; gap: 8px; align-items: center; }
-        .onboard-hero-action-btn {
-          position: relative;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 8px 14px;
-          border-radius: 10px;
-          font-size: 12.5px;
-          font-weight: 600;
-          line-height: 1;
-          cursor: pointer;
-          transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-          border: 1px solid transparent;
-        }
-        .onboard-hero-action-btn:hover { transform: translateY(-1px); }
-        .onboard-hero-action-btn:active { transform: translateY(0); }
-        .onboard-hero-action-drafts { background: #fff; border-color: #E2E8F0; color: #475569; }
-        .onboard-hero-action-drafts:hover { background: #fff; border-color: #c7d2fe; box-shadow: 0 4px 14px -4px rgba(99,102,241,0.25); }
-        .onboard-hero-action-pdf { background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%); border-color: #ddd6fe; color: #6c3ce1; }
-        .onboard-hero-action-pdf:hover { background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%); border-color: #c4b5fd; box-shadow: 0 6px 18px -6px rgba(108,60,225,0.35); }
-        .onboard-hero-action-info { background: linear-gradient(135deg, #ecfeff 0%, #cffafe 100%); border-color: #a5f3fc; color: #0e7490; }
-        .onboard-hero-action-info:hover { background: linear-gradient(135deg, #cffafe 0%, #a5f3fc 100%); border-color: #67e8f9; box-shadow: 0 4px 14px -4px rgba(8,145,178,0.3); }
-        .onboard-hero-action-ai {
-          background: linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%);
-          color: #fff; border-color: transparent;
-          box-shadow: 0 4px 14px -3px rgba(139,92,246,0.45);
-        }
-        .onboard-hero-action-ai:hover { box-shadow: 0 8px 22px -4px rgba(236,72,153,0.55); background: linear-gradient(135deg, #7c3aed 0%, #db2777 100%); }
         .onboard-hero-action-badge {
           background: rgba(108,60,225,0.12); color: #6c3ce1; font-size: 10px; font-weight: 700;
           padding: 2px 6px; border-radius: 999px; margin-left: 2px; min-width: 16px; text-align: center;

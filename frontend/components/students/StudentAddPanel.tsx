@@ -1,5 +1,6 @@
 "use client";
 
+import { ErpTitle } from "@/components/common/ErpPage";
 import { toLocalISODate } from "@/lib/local-date";
 import { AuthImage } from "@/components/shared/AuthImage";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -4099,44 +4100,16 @@ export function StudentAddPanel() {
     <div className="enroll-page student-add-panel-wrap">
       <form onSubmit={submit} noValidate onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type !== 'submit' && e.target.type !== 'checkbox' && e.target.type !== 'radio') { e.preventDefault(); const currentIndex = getSectionIndex(activeNavSection); if (currentIndex < NAV_ITEMS.length - 1) { const nextItem = NAV_ITEMS[currentIndex + 1]; if (validateNavigationStep(activeNavSection, nextItem.id)) jumpToSection(nextItem.id); } } }}>
         <div className="enroll-scroll">
-        <div className="top-row">
-          <p className="crumbs">
-            <a href="/dashboard">Dashboard</a> <span className="crumb-sep">/</span> <a href="/students/list">Students</a> <span className="crumb-sep">/</span> <strong>Enroll</strong>
-          </p>
-          <div className="draft-right">
-            <span 
-              className={draftSaveStatus === 'saved' ? "dot-green" : "dot-green"} 
-              style={
-                isFormDirty && draftSaveStatus === 'unsaved' ? { background: '#f59e0b' } :
-                draftSaveStatus === 'saving' ? { background: '#9ca3af', animation: 'pulse 1.5s ease-in-out infinite' } :
-                { background: '#10b981' }
-              } 
-            />
-            <span>
-              {isFormDirty && draftSaveStatus === 'unsaved' ? 'Unsaved changes' :
-               draftSaveStatus === 'saving' ? 'Saving…' :
-               'Draft saved'}
-            </span>
-            <span className="avatar-circle">{currentUserInitials}</span>
-          </div>
-        </div>
-
-        <div className="page-title-row">
-          <div>
-            <h1 className="hero-title">
-              Enroll a <span className="title-accent">student</span>
-            </h1>
-            <p className="hero-subtitle">Admit a new student into the school records. We&apos;ll generate an admission number, place them in a class &amp; section, and notify their guardian.</p>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10 }}>
-            <div className="hero-kpi">
-              <p className="hero-kpi-count">{currentEnrolledCount ?? '…'}</p>
-              <p className="hero-kpi-label">CURRENTLY ENROLLED</p>
-            </div>
-            <div className="hero-actions-row">
+        <div className="erp-frame erp-frame--solo">
+        <ErpTitle
+          title="Enroll Student"
+          sub={<>Admit a new student into the school records. We&apos;ll generate an admission number, place them in a class &amp; section, and notify their guardian.</>}
+          actions={
+            <>
+              <p className="erp-head__count"><strong>{currentEnrolledCount ?? '…'}</strong> currently enrolled</p>
               <button
                 type="button"
-                className="hero-action-btn hero-action-drafts"
+                className="erp-btn"
                 onClick={() => setDraftsOpen(true)}
                 title="View saved drafts"
               >
@@ -4156,7 +4129,7 @@ export function StudentAddPanel() {
 
               <button
                 type="button"
-                className="hero-action-btn hero-action-ai"
+                className="erp-btn erp-btn--primary enroll-ai"
                 onClick={() => setAiOpen(true)}
                 title="Get AI-powered help & suggestions"
               >
@@ -4169,7 +4142,7 @@ export function StudentAddPanel() {
 
               <button
                 type="button"
-                className="hero-action-btn hero-action-pdf"
+                className="erp-btn"
                 onClick={() => { setConsentOpen(true); }}
                 title="Preview & customize the consent PDF"
               >
@@ -4184,7 +4157,7 @@ export function StudentAddPanel() {
 
               <button
                 type="button"
-                className="hero-action-btn hero-action-info"
+                className="erp-btn"
                 onClick={() => setInfoChecklistOpen(true)}
                 title="What documents & details will I need?"
                 aria-label="View enrollment checklist"
@@ -4196,7 +4169,29 @@ export function StudentAddPanel() {
                 </svg>
                 <span>What I&apos;ll need</span>
               </button>
-            </div>
+            </>
+          }
+        />
+
+        <div className="top-row">
+          <p className="crumbs">
+            <a href="/dashboard">Dashboard</a> <span className="crumb-sep">/</span> <a href="/students/list">Students</a> <span className="crumb-sep">/</span> <strong>Enroll</strong>
+          </p>
+          <div className="draft-right">
+            <span 
+              className={draftSaveStatus === 'saved' ? "dot-green" : "dot-green"} 
+              style={
+                isFormDirty && draftSaveStatus === 'unsaved' ? { background: '#f59e0b' } :
+                draftSaveStatus === 'saving' ? { background: '#9ca3af', animation: 'pulse 1.5s ease-in-out infinite' } :
+                { background: '#10b981' }
+              } 
+            />
+            <span>
+              {isFormDirty && draftSaveStatus === 'unsaved' ? 'Unsaved changes' :
+               draftSaveStatus === 'saving' ? 'Saving…' :
+               'Draft saved'}
+            </span>
+            <span className="avatar-circle">{currentUserInitials}</span>
           </div>
         </div>
 
@@ -5157,6 +5152,7 @@ export function StudentAddPanel() {
           </div>
         </div>
 
+        </div>
         </div>{/* /.enroll-scroll */}
 
         <footer className="enroll-footer">
@@ -6228,6 +6224,7 @@ export function StudentAddPanel() {
           padding: 18px;
           padding-bottom: 32px;
         }
+        .enroll-ai { position: relative; }
 
         /* Action bar — lives OUTSIDE .enroll-scroll so it's always visible.
            flex-shrink: 0 keeps it at its natural height; the scroll sibling
@@ -6248,7 +6245,6 @@ export function StudentAddPanel() {
         }
 
         .top-row,
-        .page-title-row,
         .scan-banner,
         .banner-error,
         .enroll-body {
@@ -6321,23 +6317,7 @@ export function StudentAddPanel() {
           font-weight: 700;
         }
 
-        .page-title-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          margin-bottom: 32px;
-          gap: 20px;
-          padding: 0;
-        }
 
-        .hero-title {
-          margin: 0;
-          font-size: 40px;
-          font-weight: 700;
-          font-family: var(--font-playfair-display), Georgia, "Times New Roman", serif;
-          letter-spacing: -0.02em;
-          line-height: 1.1;
-        }
 
         .title-accent {
           color: var(--brand);
@@ -6346,31 +6326,9 @@ export function StudentAddPanel() {
           font-weight: 400;
         }
 
-        .hero-subtitle {
-          max-width: 520px;
-          color: var(--muted);
-          line-height: 1.5;
-          margin-top: 8px;
-          font-size: 14px;
-        }
 
-        .hero-kpi {
-          text-align: right;
-        }
 
-        .hero-kpi-count {
-          font-size: 40px;
-          font-weight: 700;
-          margin: 0;
-        }
 
-        .hero-kpi-label {
-          margin: 4px 0 0;
-          font-size: 11px;
-          letter-spacing: 0.1em;
-          color: var(--muted);
-          font-weight: 600;
-        }
 
         .scan-banner {
           background: #1a1a2e;
@@ -7484,9 +7442,6 @@ export function StudentAddPanel() {
            form has room to breathe.
            ============================================================ */
         @media (max-width: 1280px) {
-          .hero-title {
-            font-size: 32px;
-          }
           .section-title {
             font-size: 24px;
           }
@@ -7609,16 +7564,12 @@ export function StudentAddPanel() {
             grid-template-columns: 1fr;
           }
 
-          .page-title-row,
           .top-row,
           .scan-banner {
             flex-direction: column;
             align-items: flex-start;
           }
 
-          .hero-kpi {
-            text-align: left;
-          }
 
           .scan-actions {
             width: 100%;
@@ -7809,70 +7760,6 @@ export function StudentAddPanel() {
         }
 
         /* ===== Hero action buttons (Drafts / AI / PDF) ===== */
-        .hero-actions-row {
-          display: flex;
-          gap: 8px;
-          align-items: center;
-        }
-        .hero-action-btn {
-          position: relative;
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          padding: 10px 18px;
-          border-radius: 11px;
-          font-size: 13.5px;
-          font-weight: 600;
-          line-height: 1;
-          cursor: pointer;
-          transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-          letter-spacing: 0.1px;
-          border: 1px solid transparent;
-          backdrop-filter: blur(6px);
-        }
-        .hero-action-btn:hover { transform: translateY(-1px); }
-        .hero-action-btn:active { transform: translateY(0); }
-        .hero-action-btn svg { flex-shrink: 0; }
-        .hero-action-drafts {
-          background: rgba(255,255,255,0.85);
-          border-color: #e5e7eb;
-          color: #374151;
-        }
-        .hero-action-drafts:hover {
-          background: #fff;
-          border-color: #c7d2fe;
-          box-shadow: 0 4px 14px -4px rgba(99,102,241,0.25);
-        }
-        .hero-action-pdf {
-          background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
-          border-color: #ddd6fe;
-          color: #6c3ce1;
-        }
-        .hero-action-pdf:hover {
-          background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
-          border-color: #c4b5fd;
-          box-shadow: 0 6px 18px -6px rgba(108,60,225,0.35);
-        }
-        .hero-action-info {
-          background: linear-gradient(135deg, #ecfeff 0%, #cffafe 100%);
-          border-color: #a5f3fc;
-          color: #0e7490;
-        }
-        .hero-action-info:hover {
-          background: linear-gradient(135deg, #cffafe 0%, #a5f3fc 100%);
-          border-color: #67e8f9;
-          box-shadow: 0 4px 14px -4px rgba(8,145,178,0.3);
-        }
-        .hero-action-ai {
-          background: linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%);
-          color: #fff;
-          border-color: transparent;
-          box-shadow: 0 4px 14px -3px rgba(139,92,246,0.45);
-        }
-        .hero-action-ai:hover {
-          box-shadow: 0 8px 22px -4px rgba(236,72,153,0.55);
-          background: linear-gradient(135deg, #7c3aed 0%, #db2777 100%);
-        }
         .hero-action-pulse {
           position: absolute;
           top: 6px;
@@ -8364,8 +8251,6 @@ export function StudentAddPanel() {
         }
 
         @media (max-width: 600px) {
-          .hero-action-btn span:not(.hero-action-badge):not(.hero-action-pulse) { display: none; }
-          .hero-action-btn { padding: 8px 10px; }
           .ai-quickbar { flex-direction: column; }
           .ai-summary-card { flex-direction: column; align-items: flex-start; }
         }

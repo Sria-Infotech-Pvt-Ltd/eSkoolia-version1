@@ -31,7 +31,7 @@ body:has(#main-content) { --primary: var(--erp-primary); --primary-soft: var(--p
   padding: 14px 24px; margin-bottom: 16px;
   background: var(--bg-1); border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 12px;
 }
-.erp-head__text { min-width: 0; }
+.erp-head__text { flex: 1 1 360px; min-width: 0; }
 .erp-title, .erp-title em {
   font-family: var(--font-playfair), "Playfair Display", Georgia, "Times New Roman", serif;
   font-size: 32px; line-height: 1.15; letter-spacing: -0.02em;
@@ -40,6 +40,9 @@ body:has(#main-content) { --primary: var(--erp-primary); --primary-soft: var(--p
 .erp-title em { font-style: italic; font-weight: 400; color: var(--erp-accent); }
 .erp-sub { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: #6b6a65; }
 .erp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.erp-head__count { margin: 0 6px 0 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.erp-head__count strong { font-size: 20px; font-weight: 700; color: var(--erp-title); }
 
 .erp-crumbs { font-size: 12px; color: var(--ink-3); }
 .erp-crumbs a { color: inherit; text-decoration: none; }
