@@ -417,10 +417,10 @@ export default function NewInvoiceDrawer({ open, onClose, onCreated, invoice, te
                   <thead className="bg-[var(--bg-2)] text-[11px] uppercase tracking-wide text-[var(--ink-2)]">
                     <tr>
                       <th className="px-3 py-2 text-left font-semibold">Description</th>
-                      <th className="w-[90px] px-3 py-2 text-left font-semibold">SAC</th>
-                      <th className="w-[70px] px-3 py-2 text-right font-semibold">Qty</th>
+                      <th className="w-[104px] px-3 py-2 text-left font-semibold">SAC</th>
+                      <th className="w-[92px] px-3 py-2 text-right font-semibold">Qty</th>
                       <th className="w-[120px] px-3 py-2 text-right font-semibold">Rate (₹)</th>
-                      <th className="w-[130px] px-3 py-2 text-right font-semibold">Amount (₹)</th>
+                      <th className="w-[116px] px-3 py-2 text-right font-semibold">Amount (₹)</th>
                       <th className="w-[40px] px-2 py-2" />
                     </tr>
                   </thead>
