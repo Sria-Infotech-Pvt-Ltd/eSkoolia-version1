@@ -26,7 +26,7 @@ Create `backend/.env` from `backend/.env.example` (never commit it):
 | `SETTINGS_FIELD_ENCRYPTION_KEY` | Protects the email and SMS passwords schools save. Keep the same key for good. |
 | `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` | Mailbox used when a school has not set its own |
 | `DJANGO_TRUSTED_ORIGINS` | Only when the site is not on `eskoolia.com`: its addresses, e.g. `https://school.example.com` |
-| `PLATFORM_ADDRESS`, `PLATFORM_PAYMENT_DETAILS` | Your own address and bank details for invoices to schools |
+| `PLATFORM_ADDRESS`, `PLATFORM_PAYMENT_DETAILS` | Only the first values for Billing > Invoice format, where the super user keeps the company, bank and UPI details |
 
 Make the two keys:
 

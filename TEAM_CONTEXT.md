@@ -11,7 +11,7 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
 2. Back up the database, then try the update on a copy of it. The migrations were tested on SQLite only, not on PostgreSQL.
 3. Follow `docs/HOSTING.md`: packages, `migrate`, `seed_permissions`, `seed_default_roles` for each school, `npm ci`, `npm run build`, restart.
 4. Set the values listed in `backend/.env.example`. In production the app does not start without `DJANGO_SECRET_KEY` and `DATABASE_URL`.
-5. Put the platform's own address and bank details in `PLATFORM_ADDRESS` and `PLATFORM_PAYMENT_DETAILS`. Invoices to schools leave them out until then.
+5. Sign in as super user and fill **Billing > Invoice format**: company name, address, state, GSTIN, bank and UPI. No invoice can be sent to a school before that.
 6. Keep the Celery worker and Celery beat running. Reminders, scheduled messages and reported absences need them.
 7. On a demo server only: load the demo school with `seed_demo_school.py` from the Server Handoff zip.
 8. Tell everyone to sign in again after the update.
@@ -23,6 +23,15 @@ Hosting steps are in [docs/HOSTING.md](docs/HOSTING.md). Coding rules are in [CL
   requests in one place, with who decides next. Approval cards no longer sit on top of working pages. Code: `backend/apps/inbox`.
 - Sticky notes that save and return on the page they were left on, to-do and call lists that save, a My Account page, sign-out on every device after a password change.
 - The assistant opens pages, finds students, and answers from the school's own data. It is ordinary code: no AI key, no outside service.
+
+**Super user and the schools' own bill** (`backend/apps/tenancy/billing.py`, `billing_pdf.py`, `connect.py`; `frontend/app/(super-admin)/super-admin/billing`)
+- Invoices: the server works out amounts, GST and numbers (`ESK/26-27/0001`). Paid and overdue follow from the recorded payments and the due date; nobody sets them by hand.
+- Every payment gets a receipt (`RCT/26-27/0001`). A wrong one is reversed with a reason, never deleted. Invoices are cancelled, never deleted.
+- Invoice format: company details, logo, colour, layout, bank, UPI QR code and texts, with a live sample. The same PDF is downloaded, printed and emailed.
+- Payments due: on the dashboard, in Billing and in the schools list, with the schools whose next invoice is near.
+- School admins get Settings > Plan & Billing (plan, dates, limits, invoices, receipts, how to pay) and a note on the home page when a payment is near or late.
+- Connect with eSkoolia (`/connect`, super user: Messages): only between a school's admin accounts and the super user.
+- What the super user types when adding a school (type, medium, year, contact, logo and so on) is kept and shown in Settings > School Info.
 
 **Office**
 - Enquiries: every contact, document and stage is saved, a Waitlisted stage, correct Analytics, and one step from enquiry to student.
@@ -88,6 +97,7 @@ before (`library.remind_returns`, needs Celery beat). The desk's log shows the b
 | hr | 0046_attendance_by_school_and_date |
 | inbox (new app) | 0001_requests |
 | library | 0015_return_in_next_period |
+| tenancy | 0024_platform_billing_and_connect, 0025_fill_billing_history (gives earlier payments to schools their receipt numbers) |
 | students | 0030_sick_bay, 0031_sick_bay_story, 0032_sick_bay_story_so_far, 0033_medical_changes |
 
 A server older than 30 December 2026 also gets the migrations of commit `44745210`. `migrate` applies all of them in the right order.
