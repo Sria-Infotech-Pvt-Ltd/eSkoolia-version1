@@ -11,10 +11,10 @@ import {
   Edit2, ExternalLink, FileText, Filter, Info, Pause, Plus, RefreshCw, RotateCcw, Shield,
   Users, BarChart2, DollarSign, Bell, X,
 } from 'lucide-react';
-import { getSchools, impersonateSchool, provisionSchool, updateSchool, deleteSchool, uploadSchoolLogo, getLLMStates, toggleSchoolLLM, getSchoolFormChoices } from '@/lib/api/super-admin/schools';
+import { getSchools, getSchoolChoices, impersonateSchool, provisionSchool, updateSchool, deleteSchool, uploadSchoolLogo, getLLMStates, toggleSchoolLLM, getSchoolFormChoices } from '@/lib/api/super-admin/schools';
 import type { LLMSchoolState } from '@/lib/api/super-admin/schools';
 import { getPlans } from '@/lib/api/super-admin/billing';
-import { matchStateNameToCode, MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
+import { matchStateNameToCode, MEDIUM_OF_INSTRUCTION_OPTIONS, OWNER_ROLES } from '@/lib/school-choices';
 import { apiRequestWithRefreshResponse } from '@/lib/api-auth';
 import { API_BASE_URL } from '@/lib/api';
 import type {
@@ -48,7 +48,7 @@ const EMPTY_EDIT_FIELDS = {
   principal_name: '', principal_designation: 'Principal',
   principal_email: '', principal_phone: '',
   alternate_contact: '', owner_role: 'Principal',
-  campus_address: '', city: '', campus_state: '', pin_code: '', affiliation_number: '',
+  campus_address: '', city: '', pin_code: '', affiliation_number: '', affiliation_valid_till: '',
   student_seat_limit: '', staff_seat_limit: '', storage_cap_gb: '',
   trial_days: '30', go_live_date: '', billing_cycle: 'annual',
   school_type: '', year_established: '', medium_of_instruction: '',
@@ -69,6 +69,20 @@ const AVATAR_GRADIENT_CLS = [
 ];
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'] as const;
+
+/** "June 2026 – May 2027" as the first and last day. */
+function yearDates(label: string): { academic_year_start: string; academic_year_end: string } | Record<string, never> {
+  const [, from = '', startYear, to = '', endYear] = label.match(/^(\w+) (\d{4}) \u2013 (\w+) (\d{4})$/) ?? [];
+  const [first, last] = [from, to].map(name => MONTHS.indexOf(name as typeof MONTHS[number]));
+  if (first < 0 || last < 0) return {};
+  return { academic_year_start: toLocalISODate(new Date(Number(startYear), first, 1)), academic_year_end: toLocalISODate(new Date(Number(endYear), last + 1, 0)) };
+}
+/** The years that are not over yet, newest first. */
+const openYears = (labels: string[]) => [...new Set(labels)]
+  .filter(label => (yearDates(label).academic_year_end ?? '') >= toLocalISODate())
+  .sort((a, b) => (yearDates(b).academic_year_start ?? '').localeCompare(yearDates(a).academic_year_start ?? ''));
+const runningYear = (labels: string[]) => openYears(labels).find(label => (yearDates(label).academic_year_start ?? '') <= toLocalISODate()) ?? openYears(labels)[0] ?? '';
+
 const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] as const;
 
 const MONTH_ROWS = [[0,1,2,3],[4,5,6,7],[8,9,10,11]] as const;
@@ -713,7 +727,7 @@ export default function SuperAdminSchoolsPage() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const fetchIdRef = useRef(0);
-  const [globalStats, setGlobalStats] = useState({ total: 0, active: 0, trial: 0, attention: 0, archived: 0, added: 0, states: 0 });
+  const [globalStats, setGlobalStats] = useState({ total: 0, active: 0, trial: 0, suspended: 0, archived: 0, added: 0, states: 0 });
   const [statusFilter, setStatusFilter] = useState<StatusTab>('active');
   const [planFilter,    setPlanFilter]    = useState('');
   const [boardFilter,   setBoardFilter]   = useState('');
@@ -832,6 +846,7 @@ export default function SuperAdminSchoolsPage() {
       `April ${y - 1} \u2013 March ${y}`,
     ];
   });
+  const [acadYear, setAcadYear] = useState(() => runningYear(acadYears));
   const [addingAcadYear, setAddingAcadYear] = useState(false);
   const [acadYearDraft, setAcadYearDraft] = useState(() => {
     const y = new Date().getFullYear();
@@ -841,7 +856,7 @@ export default function SuperAdminSchoolsPage() {
   const rows = response.results;
   const activeCount   = rows.filter(s => !['archived', 'suspended'].includes(s.status as string)).length;
   const trialCount    = rows.filter(s => (s.plan as string) === 'trial' && !['archived', 'suspended'].includes(s.status as string)).length;
-  const attnCount     = rows.filter(s => s.status === 'suspended').length;
+  const attnCount     = healthFlagCounts.attention ?? 0;
   const archivedCount = rows.filter(s => s.status === 'archived').length;
   const activeFilterCount = [search, planFilter, boardFilter, stateFilter, statusFilter !== 'all' && statusFilter !== 'active' ? statusFilter : ''].filter(Boolean).length;
   const totalStudents = rows.reduce((a, b) => a + (b.students ?? 0), 0);
@@ -896,13 +911,12 @@ export default function SuperAdminSchoolsPage() {
 
   // Fetch global stats — extracted so it can be re-called after any status change
   const loadGlobalStats = useCallback(() => {
-    getSchools({ page_size: 200, brief: true }).then(res => {
-      const all = res.results;
+    getSchoolChoices().then(all => {
       setGlobalStats({
-        total: res.count,
+        total: all.length,
         active: all.filter(s => !['archived', 'suspended'].includes(s.status as string)).length,
         trial: all.filter(s => (s.plan as string) === 'trial' && !['archived', 'suspended'].includes(s.status as string)).length,
-        attention: all.filter(s => s.status === 'suspended').length,
+        suspended: all.filter(s => s.status === 'suspended').length,
         archived: all.filter(s => s.status === 'archived').length,
         added: all.filter(s => s.provisioned_at && Date.now() - new Date(s.provisioned_at).getTime() < 90 * 86_400_000).length,
         states: new Set(all.map(s => matchStateNameToCode(s.state)).filter(Boolean)).size,
@@ -984,19 +998,23 @@ export default function SuperAdminSchoolsPage() {
           sso_method: provisionForm.sso_method,
           short_code: editFields.short_code || undefined,
           gstin: editFields.gst_registered === 'yes' ? editFields.gstin : '',
-          pan: editFields.pan || undefined,
-          udise_code: editFields.udise_code || undefined,
+          pan: editFields.pan,
+          udise_code: editFields.udise_code,
           seats: editFields.seats ? Number(editFields.seats) : undefined,
           api_access: editFields.api_access === 'enabled',
           brand_color: editFields.brand_color || undefined,
           logo_url: logoUrl,
-          principal_name: editFields.principal_name.trim() || undefined,
-          principal_email: editFields.principal_email.trim() || undefined,
-          principal_phone: editFields.principal_phone || undefined,
-          campus_address: editFields.campus_address || undefined,
-          city: editFields.city || undefined,
-          pin_code: editFields.pin_code || undefined,
-          affiliation_number: editFields.affiliation_number || undefined,
+          principal_name: editFields.principal_name.trim(),
+          principal_email: editFields.principal_email.trim(),
+          principal_phone: editFields.principal_phone,
+          principal_designation: editFields.principal_designation.trim(),
+          alternate_contact: editFields.alternate_contact,
+          owner_role: editFields.owner_role,
+          campus_address: editFields.campus_address,
+          city: editFields.city,
+          pin_code: editFields.pin_code,
+          affiliation_number: editFields.affiliation_number,
+          affiliation_valid_till: editFields.affiliation_valid_till || null,
           school_type: editFields.school_type || undefined,
           year_established: Number(editFields.year_established) || null,
           medium_of_instruction: editFields.medium_of_instruction,
@@ -1059,10 +1077,15 @@ export default function SuperAdminSchoolsPage() {
         principal_name: editFields.principal_name || undefined,
         principal_email: editFields.principal_email || undefined,
         principal_phone: editFields.principal_phone || undefined,
+        principal_designation: editFields.principal_designation.trim(),
+        alternate_contact: editFields.alternate_contact,
+        owner_role: editFields.owner_role,
+        ...yearDates(acadYear),
         campus_address: editFields.campus_address || undefined,
         city: editFields.city || undefined,
         pin_code: editFields.pin_code || undefined,
         affiliation_number: editFields.affiliation_number || undefined,
+        affiliation_valid_till: editFields.affiliation_valid_till || undefined,
         school_type: editFields.school_type || undefined,
         year_established: Number(editFields.year_established) || undefined,
         medium_of_instruction: editFields.medium_of_instruction || undefined,
@@ -1246,10 +1269,14 @@ export default function SuperAdminSchoolsPage() {
       principal_name: school.principal_name ?? '',
       principal_email: school.principal_email ?? '',
       principal_phone: school.principal_phone ?? '',
+      principal_designation: school.principal_designation ?? '',
+      alternate_contact: school.alternate_contact ?? '',
+      owner_role: school.owner_role || 'Principal',
       campus_address: school.campus_address ?? '',
       city: school.city ?? '',
       pin_code: school.pin_code ?? '',
       affiliation_number: school.affiliation_number ?? '',
+      affiliation_valid_till: school.affiliation_valid_till ?? '',
       student_seat_limit: school.student_seat_limit != null ? String(school.student_seat_limit) : '',
       staff_seat_limit: school.staff_seat_limit != null ? String(school.staff_seat_limit) : '',
       storage_cap_gb: school.storage_cap_gb != null ? String(school.storage_cap_gb) : '',
@@ -1318,7 +1345,7 @@ export default function SuperAdminSchoolsPage() {
           <p className="mt-2.5 max-w-[680px] text-[13px] leading-[1.55] text-[var(--ink-2)]">
             Provision, monitor &amp; manage every school tenant.
             <span className="mx-1.5 text-[var(--ink-4)]">&middot;</span>
-            Each school has its own
+            Each school has its own{' '}
             <strong className="font-[550] text-[var(--ink-1)]">tenant ID</strong>, GSTIN, dedicated DB shard &amp; zero cross-tenant visibility.
           </p>
         </div>
@@ -1358,9 +1385,9 @@ export default function SuperAdminSchoolsPage() {
           sparkColor="#0E9F6E" pulse />
         <KpiCard label="On Trial" value={globalStats.trial || trialCount}
           trend={healthFlagCounts.trial_ending ? `${healthFlagCounts.trial_ending} ending soon` : ''} footnote="Free trials running" sparkColor="#A65D08" />
-        <KpiCard label="Needs Attention" value={globalStats.attention > 0 ? globalStats.attention : attnCount}
-          trend={globalStats.attention > 0 ? `${globalStats.attention} suspended` : 'All clear'}
-          trendDown={globalStats.attention > 0}
+        <KpiCard label="Needs Attention" value={attnCount}
+          trend={[healthFlagCounts.billing_overdue && `${healthFlagCounts.billing_overdue} overdue`, globalStats.suspended && `${globalStats.suspended} suspended`].filter(Boolean).join(', ') || 'All clear'}
+          trendDown={attnCount > 0}
           footnote="Open across tenants" sparkColor="#E0463A" />
       </div>
 
@@ -1547,7 +1574,7 @@ export default function SuperAdminSchoolsPage() {
                       )}
                       <div className="flex gap-1.5">
                         <button type="button" disabled={hasError}
-                          onClick={() => { setAcadYears(y => [label, ...y]); setAddingAcadYear(false); }}
+                          onClick={() => { setAcadYears(y => [label, ...y]); setAcadYear(label); setAddingAcadYear(false); }}
                           className="inline-flex h-8 items-center rounded-lg border border-[var(--pu)] bg-[var(--pu)] px-3 text-[12px] font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed">
                           Add
                         </button>
@@ -1560,11 +1587,8 @@ export default function SuperAdminSchoolsPage() {
                   );
                 })() : (
                   <div className="flex gap-1.5">
-                    <select className={`${selectCls} flex-1`} title="Academic year start">
-                      {Array.from(new Set(acadYears))
-                        .filter(yr => { const m = yr.match(/\d{4}/); return m ? parseInt(m[0]) >= new Date().getFullYear() : true; })
-                        .sort((a, b) => { const ma = a.match(/\d{4}/); const mb = b.match(/\d{4}/); return (mb ? parseInt(mb[0]) : 0) - (ma ? parseInt(ma[0]) : 0); })
-                        .map(yr => <option key={yr} value={yr}>{yr}</option>)}
+                    <select className={`${selectCls} flex-1`} title="Academic year start" value={acadYear} onChange={e => setAcadYear(e.target.value)}>
+                      {openYears(acadYears).map(yr => <option key={yr} value={yr}>{yr}</option>)}
                     </select>
                     <button type="button" title="Add academic year"
                       onClick={() => setAddingAcadYear(true)}
@@ -1616,7 +1640,8 @@ export default function SuperAdminSchoolsPage() {
                 </div>
               </Fld>
               <Fld label="Affiliation valid till">
-                <input type="date" className={inputCls} defaultValue="2030-03-31" min={toLocalISODate()} title="Affiliation valid till" />
+                <input type="date" className={inputCls} title="Affiliation valid till"
+                  value={editFields.affiliation_valid_till} onChange={e => setEditFields(f => ({ ...f, affiliation_valid_till: e.target.value }))} />
               </Fld>
             </div>
           </div>
@@ -1780,8 +1805,7 @@ export default function SuperAdminSchoolsPage() {
                   value={editFields.owner_role}
                   onChange={e => setEditFields(f => ({ ...f, owner_role: e.target.value }))}
                 >
-                  <option>Principal</option><option>Correspondent</option>
-                  <option>Trustee / Secretary</option><option>Owner / Founder</option><option>IT Admin</option>
+                  {OWNER_ROLES.map(role => <option key={role}>{role}</option>)}
                 </select>
               </Fld>
             </div>
@@ -1807,8 +1831,8 @@ export default function SuperAdminSchoolsPage() {
               </Fld>
               <Fld label="State">
                 <StateSelect
-                  value={editFields.campus_state}
-                  onChange={code => setEditFields(f => ({ ...f, campus_state: code }))}
+                  value={provisionForm.state}
+                  onChange={code => setProvisionForm(f => ({ ...f, state: code }))}
                   states={states}
                   placeholder="Select State..."
                 />
@@ -2343,7 +2367,7 @@ export default function SuperAdminSchoolsPage() {
                 [
                   { key: 'billing_overdue', label: 'Billing overdue', count: healthFlagCounts.billing_overdue },
                   { key: 'storage_80',      label: 'Storage 80%+',    count: healthFlagCounts.storage_80 },
-                  { key: 'trial_ending',    label: 'Trial ending <7d', count: healthFlagCounts.trial_ending },
+                  { key: 'trial_ending',    label: 'Trial ending <14d', count: healthFlagCounts.trial_ending },
                   { key: 'gstin_missing',   label: 'GSTIN missing',   count: healthFlagCounts.gstin_missing },
                 ] as const
               ).map(o => (
@@ -2386,7 +2410,7 @@ export default function SuperAdminSchoolsPage() {
               { value: 'all'       as const, label: 'All',       count: response.status_counts?.all       ?? globalStats.total   ?? response.count },
               { value: 'active'    as const, label: 'Active',    count: response.status_counts?.active    ?? globalStats.active },
               { value: 'trial'     as const, label: 'Trial',     count: response.status_counts?.trial     ?? globalStats.trial },
-              { value: 'suspended' as const, label: 'Suspended', count: response.status_counts?.suspended ?? globalStats.attention },
+              { value: 'suspended' as const, label: 'Suspended', count: response.status_counts?.suspended ?? globalStats.suspended },
               { value: 'archived'  as const, label: 'Archived',  count: response.status_counts?.archived  ?? globalStats.archived },
             ] as const).map(tab => (
               <button

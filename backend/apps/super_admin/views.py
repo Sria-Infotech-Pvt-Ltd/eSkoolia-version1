@@ -11,7 +11,7 @@ import io
 import json
 import secrets
 import string
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import uuid4
 
 import yaml
@@ -562,7 +562,8 @@ class SchoolTenantListView(SuperAdminBaseAPIView):
     def _health_flags_counts(self):
         """Return health-flag counts over ALL non-archived tenants."""
         base = self._public_queryset(SchoolTenant).exclude(status="archived")
-        billing_overdue = base.filter(pk__in=billing.overdue().values("tenant_id")).count()
+        overdue = Q(pk__in=billing.overdue().values("tenant_id"))
+        billing_overdue = base.filter(overdue).count()
         trial_ending = base.filter(self._trial_ending()).count()
 
         gstin_missing = base.filter(Q(gstin="") | Q(gstin__isnull=True)).count()
@@ -572,6 +573,7 @@ class SchoolTenantListView(SuperAdminBaseAPIView):
             "storage_80": 0,          # placeholder — no storage field yet
             "trial_ending": trial_ending,
             "gstin_missing": gstin_missing,
+            "attention": base.filter(overdue | Q(status="suspended")).count(),  # a school with both counts once
         }
 
     def _status_counts(self):
@@ -743,7 +745,7 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                     pin_code=data.get("pin_code") or "",
                     affiliation_number=data.get("affiliation_number") or "",
                     **{field: data[field] for field in (
-                        "school_type", "medium_of_instruction", "year_established", "motto", "school_phone", "school_email", "website",
+                        "principal_designation", "alternate_contact", "owner_role", "affiliation_valid_till", "school_type", "medium_of_instruction", "year_established", "motto", "school_phone", "school_email", "website",
                         "student_seat_limit", "staff_seat_limit", "storage_cap_gb", "trial_days", "go_live_date", "billing_cycle")},
                 )
                 if tenant.trial_days is None:
@@ -861,7 +863,7 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
-        # 6. Seed a current academic year (Apr–Mar cycle). Without this, every
+        # 6. Seed the academic year chosen in the form (else Apr–Mar). Without this, every
         #    academic-year-scoped feature (attendance, fees, homework, timetable,
         #    lesson planning, etc.) has nothing to attach to until a school admin
         #    manually creates one in Settings — which is easy to miss right after
@@ -878,13 +880,14 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                 from apps.core.models import AcademicYear
                 today = timezone.localdate()
                 year_start = today.year if today.month >= 4 else today.year - 1
+                first, last = data["academic_year_start"] or date(year_start, 4, 1), data["academic_year_end"] or date(year_start + 1, 3, 31)
                 AcademicYear.objects.get_or_create(
                     school=erp_school,
-                    name=f"{year_start}-{year_start + 1}",
+                    name=f"{first.year}-{last.year}" if last.year > first.year else str(first.year),
                     defaults={
                         "board": data["board"] if data.get("board") in dict(AcademicYear.BOARD_CHOICES) else None,
-                        "start_date": f"{year_start}-04-01",
-                        "end_date": f"{year_start + 1}-03-31",
+                        "start_date": first,
+                        "end_date": last,
                         "is_current": True,
                         "is_active": True,
                     },

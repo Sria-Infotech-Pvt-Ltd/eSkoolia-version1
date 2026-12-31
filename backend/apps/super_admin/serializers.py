@@ -150,10 +150,14 @@ class SchoolTenantBaseSerializer(serializers.ModelSerializer):
             "principal_name",
             "principal_email",
             "principal_phone",
+            "principal_designation",
+            "alternate_contact",
+            "owner_role",
             "campus_address",
             "city",
             "pin_code",
             "affiliation_number",
+            "affiliation_valid_till",
             "logo_url",
             "brand_color",
             "school_type",
@@ -227,8 +231,8 @@ class SchoolTenantUpdateSerializer(_SchoolRules, serializers.ModelSerializer):
         fields = [
             "name", "short_code", "subdomain_url", "shard_region", "storage_region", "backup_retention", "sso_method", "api_access", "plan", "status",
             "board", "state", "region", "gstin", "udise_code", "pan", "seats", "student_count", "staff_count", "last_activity_at",
-            "principal_name", "principal_email", "principal_phone", "school_phone", "school_email", "website", "campus_address", "city", "pin_code", "country",
-            "affiliation_number", "school_type", "medium_of_instruction", "year_established", "motto", "logo_url", "brand_color",
+            "principal_name", "principal_email", "principal_phone", "principal_designation", "alternate_contact", "owner_role", "school_phone", "school_email", "website", "campus_address", "city", "pin_code", "country",
+            "affiliation_number", "affiliation_valid_till", "school_type", "medium_of_instruction", "year_established", "motto", "logo_url", "brand_color",
             "student_seat_limit", "staff_seat_limit", "storage_cap_gb", "trial_days", "go_live_date", "trial_ends_at", "billing_cycle",
         ]
 
@@ -279,6 +283,20 @@ class ProvisionSchoolRequestSerializer(_SchoolRules, serializers.Serializer):
     pin_code = serializers.CharField(max_length=6, required=False, allow_blank=True, default="")
     # Board affiliation
     affiliation_number = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    affiliation_valid_till = serializers.DateField(required=False, allow_null=True, default=None)
+    principal_designation = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    alternate_contact = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    owner_role = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    # The school's first academic year. Empty = April to March
+    academic_year_start = serializers.DateField(required=False, allow_null=True, default=None)
+    academic_year_end = serializers.DateField(required=False, allow_null=True, default=None)
+
+    def validate(self, attrs):
+        start, end = attrs["academic_year_start"], attrs["academic_year_end"]
+        if bool(start) != bool(end) or (start and end <= start):
+            raise serializers.ValidationError({"academic_year_end": "The academic year must end after it starts."})
+        return super().validate(attrs)
+
     # The rest of what Settings > School Info shows, so the school does not have to type it again
     school_type = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
     medium_of_instruction = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")

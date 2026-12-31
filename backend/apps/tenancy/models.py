@@ -93,6 +93,9 @@ class SchoolTenant(TenantMixin, models.Model):
     principal_name = models.CharField(max_length=128, null=True, blank=True)
     principal_email = models.EmailField(max_length=128, null=True, blank=True)
     principal_phone = models.CharField(max_length=20, null=True, blank=True)
+    principal_designation = models.CharField(max_length=50, blank=True)
+    alternate_contact = models.CharField(max_length=20, blank=True)
+    owner_role = models.CharField(max_length=50, blank=True, help_text="What the person eSkoolia deals with is at the school.")
     school_phone = models.CharField(max_length=20, blank=True, help_text="General/front-office phone, distinct from the principal's direct line.")
     school_email = models.EmailField(max_length=128, blank=True, help_text="General/front-office email, distinct from the principal's inbox.")
     website = models.URLField(max_length=255, blank=True)
@@ -109,6 +112,7 @@ class SchoolTenant(TenantMixin, models.Model):
 
     # Board affiliation
     affiliation_number = models.CharField(max_length=64, null=True, blank=True)
+    affiliation_valid_till = models.DateField(null=True, blank=True)
 
     # School identity metadata
     school_type = models.CharField(max_length=64, blank=True)

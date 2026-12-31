@@ -65,6 +65,9 @@ export const INDIAN_STATE_OPTIONS: Array<{ code: string; name: string }> = [
   { code: "19", name: "West Bengal" },
 ].sort((a, b) => a.name.localeCompare(b.name));
 
+/** What the person eSkoolia deals with is at the school. */
+export const OWNER_ROLES = ["Principal", "Correspondent", "Trustee / Secretary", "Owner / Founder", "IT Admin"];
+
 export const REGION_OPTIONS = ["north", "south", "east", "west", "northeast"];
 
 // Maps each Indian state/UT code to one of REGION_OPTIONS. There's no "central"

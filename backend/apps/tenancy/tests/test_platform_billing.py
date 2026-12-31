@@ -423,3 +423,27 @@ def test_numbers_in_words_and_rupees():
     assert billing.in_words("10620.05") == "Indian Rupees Ten Thousand Six Hundred Twenty and Five Paise Only"
     assert billing.financial_year(TODAY.replace(year=2027, month=3, day=31)) == "26-27"
     assert str(billing.add_months(TODAY.replace(year=2027, month=1, day=31), 1)) == "2027-02-28"
+
+
+def test_a_school_that_is_overdue_and_suspended_needs_attention_once(world):
+    late = {"invoice_date": TODAY - timedelta(days=20), "due_date": TODAY - timedelta(days=5)}
+    assert world.invoice(**late).status_code == 201
+    flags = lambda: world.root.get(f"{SA}/schools/").json()["health_flags_counts"]
+    assert (flags()["billing_overdue"], flags()["attention"]) == (1, 1)
+    SchoolTenant.objects.update(status="suspended")
+    assert (flags()["billing_overdue"], flags()["attention"]) == (1, 2)
+
+
+def test_everything_typed_when_a_school_is_added_is_kept(world):
+    from apps.core.models import AcademicYear
+
+    typed = {"principal_designation": "Head Teacher", "alternate_contact": "9800000002", "owner_role": "Correspondent", "affiliation_valid_till": "2031-03-31"}
+    school = {"name": "Kept School", "subdomain_url": "kept", "state": "29", "board": "CBSE", "plan": "standard"}
+    assert world.root.post(f"{SA}/schools/provision/", {**school, "academic_year_start": "2026-06-01", "academic_year_end": "2026-05-31"}, format="json").status_code == 400
+    made = world.root.post(f"{SA}/schools/provision/", {**school, **typed, "academic_year_start": "2026-06-01", "academic_year_end": "2027-05-31"}, format="json").json()
+    kept = world.root.get(f"{SA}/schools/{made['tenant_id']}/").json()
+    assert {key: kept[key] for key in typed} == typed
+    year = AcademicYear.objects.get(school_id=made["school_id"])
+    assert (year.name, str(year.start_date), str(year.end_date), year.is_current) == ("2026-2027", "2026-06-01", "2027-05-31", True)
+    changed = world.root.patch(f"{SA}/schools/{made['tenant_id']}/", {"alternate_contact": "", "affiliation_valid_till": None}, format="json").json()
+    assert (changed["alternate_contact"], changed["affiliation_valid_till"], changed["owner_role"]) == ("", None, "Correspondent")

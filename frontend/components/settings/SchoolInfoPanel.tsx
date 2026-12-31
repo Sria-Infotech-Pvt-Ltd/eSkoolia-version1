@@ -25,7 +25,7 @@ const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 const LOGO_ALLOWED_TYPES = ["image/jpeg", "image/png"];
 // Nullable numeric/decimal fields must PATCH as JSON null when empty, not "" —
 // DRF's IntegerField/DecimalField reject an empty string with "A valid number is required."
-const NULLABLE_NUMERIC_FIELDS = new Set(["year_established", "latitude", "longitude", "geofence_radius_meters"]);
+const NULLABLE_NUMERIC_FIELDS = new Set(["year_established", "latitude", "longitude", "geofence_radius_meters", "affiliation_valid_till"]);
 
 interface SchoolInfo {
   school_id: number;
@@ -39,6 +39,8 @@ interface SchoolInfo {
   principal_name: string | null;
   principal_email: string | null;
   principal_phone: string | null;
+  principal_designation: string;
+  alternate_contact: string;
   school_phone: string;
   school_email: string;
   website: string;
@@ -52,6 +54,7 @@ interface SchoolInfo {
   longitude: string | null;
   geofence_radius_meters: number | null;
   affiliation_number: string | null;
+  affiliation_valid_till: string | null;
   udise_code: string;
   gstin: string;
   pan: string;
@@ -68,6 +71,8 @@ const EDITABLE_FIELDS: Array<{ key: keyof SchoolInfo; label: string }> = [
   { key: "principal_name", label: "Principal Name" },
   { key: "principal_email", label: "Principal Email" },
   { key: "principal_phone", label: "Principal Phone" },
+  { key: "principal_designation", label: "Designation" },
+  { key: "alternate_contact", label: "Alternate Phone" },
   { key: "school_phone", label: "Front-office Phone" },
   { key: "school_email", label: "Front-office Email" },
   { key: "website", label: "Website" },
@@ -81,6 +86,7 @@ const EDITABLE_FIELDS: Array<{ key: keyof SchoolInfo; label: string }> = [
   { key: "longitude", label: "Longitude" },
   { key: "geofence_radius_meters", label: "Geofence Radius (m)" },
   { key: "affiliation_number", label: "Board Affiliation Number" },
+  { key: "affiliation_valid_till", label: "Affiliation Valid Till" },
   { key: "udise_code", label: "UDISE Code" },
   { key: "gstin", label: "GSTIN" },
   { key: "pan", label: "PAN" },
@@ -101,9 +107,9 @@ const WIZARD_STEPS: Array<{ label: string; icon: typeof User }> = [
 // so Review reads as a set of labeled cards instead of one undifferentiated grid.
 const REVIEW_GROUPS: Array<{ step: number; keys: Array<keyof SchoolInfo> }> = [
   { step: 0, keys: ["board", "school_type", "medium_of_instruction", "year_established", "motto"] },
-  { step: 1, keys: ["principal_name", "principal_email", "principal_phone", "school_phone", "school_email", "website"] },
+  { step: 1, keys: ["principal_name", "principal_email", "principal_phone", "principal_designation", "alternate_contact", "school_phone", "school_email", "website"] },
   { step: 2, keys: ["campus_address", "city", "state", "region", "pin_code", "country", "latitude", "longitude", "geofence_radius_meters"] },
-  { step: 3, keys: ["affiliation_number", "udise_code", "gstin", "pan"] },
+  { step: 3, keys: ["affiliation_number", "affiliation_valid_till", "udise_code", "gstin", "pan"] },
 ];
 
 const inputStyle = { border: "1px solid var(--bd-2)", borderRadius: 10, padding: "9px 11px", fontSize: 14, background: "var(--bg-1)", color: "var(--ink-1)", width: "100%" } as const;
@@ -489,7 +495,7 @@ export function SchoolInfoPanel() {
           </div>
 
           <div style={{ marginTop: 24, border: "1px solid var(--bd)", borderRadius: 14, padding: "22px 24px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 22 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 22, overflowX: "auto" }}>
               {WIZARD_STEPS.map((s, i) => {
                 const StepIcon = s.icon;
                 const isDone = i < step;
@@ -548,6 +554,8 @@ export function SchoolInfoPanel() {
                 <Field form={form} setForm={setForm} fieldKey="principal_name" label="Principal Name" />
                 <Field form={form} setForm={setForm} fieldKey="principal_email" label="Principal Email" format="email" />
                 <Field form={form} setForm={setForm} fieldKey="principal_phone" label="Principal Phone" format="phone" />
+                <Field form={form} setForm={setForm} fieldKey="principal_designation" label="Designation" />
+                <Field form={form} setForm={setForm} fieldKey="alternate_contact" label="Alternate Phone" format="phone" />
                 <Field form={form} setForm={setForm} fieldKey="school_phone" label="Front-office Phone" format="phone" />
                 <Field form={form} setForm={setForm} fieldKey="school_email" label="Front-office Email" format="email" />
                 <Field form={form} setForm={setForm} fieldKey="website" label="Website" />
@@ -687,6 +695,7 @@ export function SchoolInfoPanel() {
             {step === 3 && (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))", gap: 18 }}>
                 <Field form={form} setForm={setForm} fieldKey="affiliation_number" label="Board Affiliation Number" />
+                <Field form={form} setForm={setForm} fieldKey="affiliation_valid_till" label="Affiliation Valid Till" type="date" />
                 <Field form={form} setForm={setForm} fieldKey="udise_code" label="UDISE Code" format="code" />
                 <Field form={form} setForm={setForm} fieldKey="gstin" label="GSTIN" format="code" />
                 <Field form={form} setForm={setForm} fieldKey="pan" label="PAN" format="code" />

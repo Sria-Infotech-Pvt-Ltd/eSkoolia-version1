@@ -38,11 +38,11 @@ class SchoolInfoSerializer(serializers.ModelSerializer):
         fields = [
             "school_id", "school_name", "school_code",
             "board", "school_type", "medium_of_instruction", "year_established", "motto",
-            "principal_name", "principal_email", "principal_phone",
+            "principal_name", "principal_email", "principal_phone", "principal_designation", "alternate_contact",
             "school_phone", "school_email", "website",
             "campus_address", "city", "state", "region", "pin_code", "country",
             "latitude", "longitude", "geofence_radius_meters",
-            "affiliation_number", "udise_code", "gstin", "pan",
+            "affiliation_number", "affiliation_valid_till", "udise_code", "gstin", "pan",
             "logo_url", "brand_color",
         ]
         read_only_fields = ["school_id", "school_name", "school_code"]

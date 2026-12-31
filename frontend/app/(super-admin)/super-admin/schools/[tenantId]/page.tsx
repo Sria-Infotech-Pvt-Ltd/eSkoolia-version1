@@ -246,7 +246,7 @@ export default function SchoolViewPage({ params }: { params: { tenantId: string 
             {!isArchived && (
               <Link
                 href={`/super-admin/schools/${tenantId}/edit`}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pu)] px-3.5 py-2 text-[13px] font-[600] text-white hover:opacity-90 transition-opacity"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pu)] px-3.5 py-2 text-[13px] font-[600] !text-white hover:opacity-90 transition-opacity"
               >
                 <Edit2 size={13} /> Edit School
               </Link>
@@ -310,12 +310,16 @@ export default function SchoolViewPage({ params }: { params: { tenantId: string 
         <InfoRow label="GSTIN" value={school.gstin} />
         <InfoRow label="PAN"   value={school.pan} />
         <InfoRow label="Board affiliation number" value={school.affiliation_number} />
+        <InfoRow label="Affiliation valid till" value={school.affiliation_valid_till} />
       </SectionCard>
 
       <SectionCard title="Contact &amp; Address">
         <InfoRow label="Principal name"    value={school.principal_name} />
         <InfoRow label="Principal email"   value={school.principal_email} />
         <InfoRow label="Principal phone"   value={school.principal_phone} />
+        <InfoRow label="Designation"       value={school.principal_designation} />
+        <InfoRow label="Alternate contact" value={school.alternate_contact} />
+        <InfoRow label="Owner role at school" value={school.owner_role} />
         <InfoRow label="Front-office phone" value={school.school_phone} />
         <InfoRow label="Front-office email" value={school.school_email} />
         <InfoRow label="Website"           value={school.website} />
@@ -368,7 +372,7 @@ export default function SchoolViewPage({ params }: { params: { tenantId: string 
         {!isArchived && (
           <Link
             href={`/super-admin/schools/${tenantId}/edit`}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pu)] px-4 py-2 text-[13px] font-[600] text-white hover:opacity-90 transition-opacity"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--pu)] px-4 py-2 text-[13px] font-[600] !text-white hover:opacity-90 transition-opacity"
           >
             <Edit2 size={13} /> Edit School
           </Link>

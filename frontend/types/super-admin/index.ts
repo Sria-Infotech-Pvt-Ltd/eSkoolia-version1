@@ -23,6 +23,8 @@ export interface HealthFlagsCounts {
   storage_80: number;
   trial_ending: number;
   gstin_missing: number;
+  /** Overdue or suspended, each school once. */
+  attention?: number;
 }
 
 export interface StatusCounts {
@@ -85,11 +87,15 @@ export interface SchoolTenant {
   principal_name?: string;
   principal_email?: string;
   principal_phone?: string;
+  principal_designation?: string;
+  alternate_contact?: string;
+  owner_role?: string;
   campus_address?: string;
   city?: string;
   pin_code?: string;
   // Board affiliation
   affiliation_number?: string;
+  affiliation_valid_till?: string | null;
   // School identity metadata (extended)
   medium_of_instruction?: string;
   year_established?: number | null;
@@ -120,6 +126,8 @@ export interface SchoolTenant {
 export type TenantBillingCycle = 'annual' | 'half_yearly' | 'quarterly' | 'monthly';
 
 export interface ProvisionSchoolRequest {
+  academic_year_start?: string;
+  academic_year_end?: string;
   name: string;
   subdomain_url: string;
   state: string;
@@ -139,10 +147,14 @@ export interface ProvisionSchoolRequest {
   principal_name?: string;
   principal_email?: string;
   principal_phone?: string;
+  principal_designation?: string;
+  alternate_contact?: string;
+  owner_role?: string;
   campus_address?: string;
   city?: string;
   pin_code?: string;
   affiliation_number?: string;
+  affiliation_valid_till?: string | null;
   school_type?: string;
   medium_of_instruction?: string;
   year_established?: number | null;

@@ -8,7 +8,7 @@ import { AuthImage } from '@/components/shared/AuthImage';
 import { getPlans } from '@/lib/api/super-admin/billing';
 import { getSchool, getSchoolFormChoices, updateSchool, uploadSchoolLogo } from '@/lib/api/super-admin/schools';
 import type { SchoolTenant, SubscriptionPlan, TenantBillingCycle } from '@/types/super-admin';
-import { INDIAN_STATE_OPTIONS, matchStateNameToCode, MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
+import { INDIAN_STATE_OPTIONS, matchStateNameToCode, MEDIUM_OF_INSTRUCTION_OPTIONS, OWNER_ROLES } from '@/lib/school-choices';
 
 /** A number, or null for "as the plan says". */
 const numberOrPlan = (value: string) => (value === '' ? null : Number(value));
@@ -86,6 +86,9 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
     principal_name:    '',
     principal_email:   '',
     principal_phone:   '',
+    principal_designation: '',
+    alternate_contact: '',
+    owner_role:        '',
     school_phone:      '',
     school_email:      '',
     website:           '',
@@ -99,6 +102,7 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
     year_established:       '',
     motto:                  '',
     affiliation_number:     '',
+    affiliation_valid_till: '',
     logo_url:                '',
     brand_color:             '',
     // Plan and limits; empty = as the plan says
@@ -141,6 +145,9 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         principal_name:         data.principal_name         ?? '',
         principal_email:        data.principal_email        ?? '',
         principal_phone:        data.principal_phone        ?? '',
+        principal_designation:  data.principal_designation  ?? '',
+        alternate_contact:      data.alternate_contact      ?? '',
+        owner_role:             data.owner_role             ?? '',
         school_phone:           data.school_phone           ?? '',
         school_email:           data.school_email           ?? '',
         website:                data.website                ?? '',
@@ -153,6 +160,7 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         year_established:       data.year_established != null ? String(data.year_established) : '',
         motto:                  data.motto                  ?? '',
         affiliation_number:     data.affiliation_number     ?? '',
+        affiliation_valid_till: data.affiliation_valid_till ?? '',
         logo_url:               data.logo_url               ?? '',
         brand_color:            data.brand_color            ?? '',
         billing_cycle:          data.billing_cycle          ?? 'annual',
@@ -200,28 +208,32 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         state:            form.state            || undefined,
         region:           (form.region          || undefined) as SchoolTenant['region'],
         gstin:            form.gst_registered === 'yes' ? form.gstin.toUpperCase() : '',
-        pan:              form.pan.toUpperCase()   || undefined,
-        udiseCode:        form.udise_code        || undefined,
+        pan:              form.pan.toUpperCase(),
+        udiseCode:        form.udise_code,
         seats:            form.seats ? Number(form.seats) : undefined,
         shard_region:     form.shard_region     || undefined,
         storage_region:   form.storage_region   || undefined,
         backup_retention: form.backup_retention ? Number(form.backup_retention) : undefined,
         sso_method:       form.sso_method       || undefined,
-        principal_name:         form.principal_name.trim()        || undefined,
-        principal_email:        form.principal_email.trim()       || undefined,
-        principal_phone:        form.principal_phone.trim()       || undefined,
+        principal_name:         form.principal_name.trim(),
+        principal_email:        form.principal_email.trim(),
+        principal_phone:        form.principal_phone.trim(),
+        principal_designation:  form.principal_designation.trim(),
+        alternate_contact:      form.alternate_contact.trim(),
+        owner_role:             form.owner_role,
         school_phone:            form.school_phone.trim(),
         school_email:            form.school_email.trim(),
         website:                 form.website.trim(),
-        campus_address:          form.campus_address.trim()       || undefined,
-        city:                    form.city.trim()                 || undefined,
-        pin_code:                form.pin_code.trim()             || undefined,
+        campus_address:          form.campus_address.trim(),
+        city:                    form.city.trim(),
+        pin_code:                form.pin_code.trim(),
         country:                 form.country.trim()              || undefined,
         school_type:             form.school_type                 || undefined,
         medium_of_instruction:   form.medium_of_instruction,
         year_established:       form.year_established ? Number(form.year_established) : null,
         motto:                   form.motto,
-        affiliation_number:      form.affiliation_number.trim()   || undefined,
+        affiliation_number:      form.affiliation_number.trim(),
+        affiliation_valid_till:  form.affiliation_valid_till       || null,
         brand_color:             form.brand_color.trim()          || undefined,
         billing_cycle:           form.billing_cycle as TenantBillingCycle,
         ...(form.trial_days === (school?.trial_days != null ? String(school.trial_days) : '') ? {} : { trial_days: numberOrPlan(form.trial_days) }),
@@ -473,6 +485,20 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
             <input className={inputCls} value={form.principal_phone}
               onChange={e => set('principal_phone', e.target.value)} placeholder="+91 98765 43210" />
           </Field>
+          <Field label="Designation">
+            <input className={inputCls} value={form.principal_designation} maxLength={50}
+              onChange={e => set('principal_designation', e.target.value)} placeholder="Principal" />
+          </Field>
+          <Field label="Alternate contact">
+            <input className={inputCls} value={form.alternate_contact} maxLength={20}
+              onChange={e => set('alternate_contact', e.target.value)} placeholder="98765 43211" />
+          </Field>
+          <Field label="Owner role at school">
+            <select title="Owner role at school" className={inputCls} value={form.owner_role} onChange={e => set('owner_role', e.target.value)}>
+              <option value="">Not set</option>
+              {OWNER_ROLES.map(role => <option key={role}>{role}</option>)}
+            </select>
+          </Field>
           <Field label="Front-office phone">
             <input className={inputCls} value={form.school_phone}
               onChange={e => set('school_phone', e.target.value)} placeholder="+91 40 1234 5678" />
@@ -528,6 +554,10 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
           <Field label="Board affiliation number">
             <input className={inputCls} value={form.affiliation_number}
               onChange={e => set('affiliation_number', e.target.value)} placeholder="e.g. 1234567" />
+          </Field>
+          <Field label="Affiliation valid till">
+            <input type="date" title="Affiliation valid till" className={inputCls} value={form.affiliation_valid_till}
+              onChange={e => set('affiliation_valid_till', e.target.value)} />
           </Field>
           <Field label="Motto / tagline" span="2">
             <input className={inputCls} value={form.motto}
