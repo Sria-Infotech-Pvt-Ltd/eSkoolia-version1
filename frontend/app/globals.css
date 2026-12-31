@@ -4,6 +4,7 @@
 @import "../styles/profile-panel.css";
 @import "../styles/sick-bay.css";
 @import "../styles/messages.css";
+@import "../styles/plan.css";
 @import "../styles/motion.css";
 
 @keyframes shimmer {

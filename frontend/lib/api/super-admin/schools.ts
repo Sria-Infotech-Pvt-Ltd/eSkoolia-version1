@@ -30,6 +30,8 @@ export async function getSchools(filters?: SchoolFilters): Promise<PaginatedResp
     if (filters?.state) params.append('state', filters.state);
     if (filters?.health_flag) params.append('health_flag', filters.health_flag);
 
+    if (filters?.brief) params.append('brief', '1');
+
     const queryString = params.toString();
     const url = `/api/super-admin/schools/${queryString ? '?' + queryString : ''}`;
 
@@ -44,6 +46,16 @@ export async function getSchools(filters?: SchoolFilters): Promise<PaginatedResp
   } catch (error) {
     console.error('Error fetching schools:', error);
     throw error;
+  }
+}
+
+/** Every school, to choose one from. */
+export async function getSchoolChoices(): Promise<SchoolTenant[]> {
+  const schools: SchoolTenant[] = [];
+  for (let page = 1; ; page += 1) {
+    const answer = await getSchools({ page, page_size: 100, brief: true });
+    schools.push(...answer.results);
+    if (!answer.results.length || schools.length >= answer.count) return schools.sort((a, b) => a.name.localeCompare(b.name));
   }
 }
 

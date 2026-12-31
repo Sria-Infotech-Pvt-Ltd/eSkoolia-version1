@@ -8,6 +8,8 @@ import { ArrowLeft, Copy, Edit2, Eye, EyeOff, KeyRound, Pause, RotateCcw, Extern
 import { getSchool, resetSchoolAdminPassword, updateSchool } from '@/lib/api/super-admin/schools';
 import type { ResetAdminPasswordResponse } from '@/lib/api/super-admin/schools';
 import type { SchoolTenant } from '@/types/super-admin';
+import { INDIAN_STATE_OPTIONS } from '@/lib/school-choices';
+import { fmtDate, fmtINR } from '../../billing/ui';
 
 const AVATAR_GRADIENT_CLS = [
   'bg-[linear-gradient(135deg,#7C5BFF,#5836E0)]',
@@ -85,11 +87,8 @@ const REGION_LABELS: Record<string, string> = {
   'us-east-1':      'US East — N. Virginia',
   'eu-west-1':      'Europe — Ireland',
 };
-const STATE_LABELS: Record<string, string> = {
-  '36': 'Telangana', '37': 'Andhra Pradesh', '29': 'Karnataka', '33': 'Tamil Nadu',
-  '27': 'Maharashtra', '07': 'Delhi', '09': 'Uttar Pradesh', '06': 'Haryana',
-  '08': 'Rajasthan', '19': 'West Bengal', '21': 'Odisha', '32': 'Kerala', '24': 'Gujarat',
-};
+const STATE_LABELS: Record<string, string> = Object.fromEntries(INDIAN_STATE_OPTIONS.map(({ code, name }) => [code, name]));
+const CYCLE_LABELS: Record<string, string> = { annual: 'Yearly', half_yearly: 'Half-yearly', quarterly: 'Quarterly', monthly: 'Monthly' };
 
 export default function SchoolViewPage({ params }: { params: { tenantId: string } }) {
   const { tenantId } = params;
@@ -274,6 +273,20 @@ export default function SchoolViewPage({ params }: { params: { tenantId: string 
         <InfoRow label="Seats"      value={school.seats ?? null} />
         <InfoRow label="API access" value={school.api_access} />
         <InfoRow label="SSO method" value={school.sso_method} />
+      </SectionCard>
+
+      <SectionCard title="Billing">
+        <InfoRow label="Billed"        value={CYCLE_LABELS[school.billing_cycle ?? '']} />
+        <InfoRow label="Trial ends on" value={school.trial_ends_at ? fmtDate(school.trial_ends_at) : null} />
+        <InfoRow label="To be paid"    value={(school.due_amount ?? 0) > 0 ? fmtINR(school.due_amount ?? 0) : 'Nothing'} />
+        {(school.overdue_amount ?? 0) > 0 && (
+          <p role="alert" className="py-2.5 text-[13px] font-semibold text-[var(--danger)]">{fmtINR(school.overdue_amount ?? 0)} is overdue.</p>
+        )}
+        <p className="flex flex-wrap gap-4 py-3 text-[12.5px] font-semibold text-[var(--pu)]">
+          <Link href={`/super-admin/billing?tenant=${encodeURIComponent(tenantId)}&school=${encodeURIComponent(school.name)}`}>Invoices and payments</Link>
+          <Link href={`/super-admin/billing?new=${encodeURIComponent(tenantId)}`}>Make invoice</Link>
+          <Link href={`/super-admin/messages?new=${encodeURIComponent(tenantId)}`}>Write to the school</Link>
+        </p>
       </SectionCard>
 
       <SectionCard title="Academic &amp; Geography">

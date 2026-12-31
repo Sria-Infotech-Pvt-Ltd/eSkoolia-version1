@@ -47,7 +47,11 @@ export function hasPermission(permission: string | string[] | undefined, me: MeD
   );
 }
 
+/** The account that speaks for the school with eSkoolia. The super user has the other side of those pages. */
+export const isSchoolAdminAccount = (me: MeData) => Boolean(me.is_school_admin) && !me.is_superuser;
+
 function hasModuleAccess(module: ModuleRoute, me: MeData): boolean {
+  if (module.schoolAdminOnly && !isSchoolAdminAccount(me)) return false;
   if (module.permission) return hasPermission(module.permission, me);
 
   const subPermissions = module.sub
@@ -60,7 +64,8 @@ function hasModuleAccess(module: ModuleRoute, me: MeData): boolean {
 
 /** Keep only the pages this person may open, and land on the first of them. */
 function withAllowedPages(module: ModuleRoute, me: MeData): ModuleRoute {
-  const allowed = (page: { permission?: string | string[] }) => !page.permission || hasPermission(page.permission, me);
+  const allowed = (page: { permission?: string | string[]; schoolAdminOnly?: boolean }) =>
+    (!page.schoolAdminOnly || isSchoolAdminAccount(me)) && (!page.permission || hasPermission(page.permission, me));
   const sub = module.sub.filter(allowed).map((page) => (page.tabs ? { ...page, tabs: page.tabs.filter(allowed) } : page));
   const landingBlocked = module.sub.some((page) => page.path === module.path) && !sub.some((page) => page.path === module.path);
   return { ...module, sub, path: landingBlocked && sub[0] ? sub[0].path : module.path };
@@ -121,6 +126,7 @@ export function getModulesForUser(
     const extra = MODULES.filter(
       (m) =>
         !m.superuserOnly &&
+        !m.schoolAdminOnly &&
         Boolean(m.permission) &&
         hasPermission(m.permission, me) &&
         !baseIds.has(m.id) &&    // deduplicate by id

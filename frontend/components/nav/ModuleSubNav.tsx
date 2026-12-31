@@ -5,6 +5,7 @@ import { useRef, useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MODULES } from '@/lib/routes';
+import { isSchoolAdminAccount } from '@/lib/portal-modules';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useLostDamagedPending } from '@/hooks/useLostDamagedPending';
 
@@ -30,7 +31,7 @@ function findOwnerModule(pathname: string) {
 export function ModuleSubNav() {
   const pathname = usePathname();
   const mod = findOwnerModule(pathname);
-  const { can, canAnyPrefix } = usePermissions();
+  const { me, can, canAnyPrefix } = usePermissions();
   // Pending lost and damaged reports, shown as a count on the Library nav item. No request outside the Library module.
   const lostPending = useLostDamagedPending(mod?.id === 'library' && can('library.lost_damaged.view'));
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -151,7 +152,9 @@ export function ModuleSubNav() {
             const SubIcon = s.icon ?? mod.icon;
 
             // Permission check: specific code wins; fall back to module prefix
-            const allowed = s.permission
+            const allowed = s.schoolAdminOnly
+              ? !!me && isSchoolAdminAccount(me)
+              : s.permission
               ? can(s.permission)
               : mod.permission
                 ? canAnyPrefix(mod.permission)

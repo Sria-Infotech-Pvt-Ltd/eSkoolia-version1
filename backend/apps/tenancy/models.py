@@ -488,6 +488,16 @@ class SuperAdminInvoice(models.Model):
     terms_conditions = models.TextField(blank=True)
     reverse_charge = models.BooleanField(default=False)
 
+    # Printed as they were on the day of the invoice, whatever changes later.
+    seller_address = models.TextField(blank=True)
+    buyer_address = models.TextField(blank=True)
+    buyer_email = models.EmailField(blank=True)
+    # What was bought: the plan and the days it pays for. Empty for a one-time charge.
+    plan_code = models.CharField(max_length=64, blank=True)
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
     paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     due_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     last_payment_on = models.DateField(null=True, blank=True)
@@ -516,12 +526,12 @@ class SuperAdminInvoice(models.Model):
 
     def recalculate(self, save=True):
         """Recompute paid_amount, due_amount, last_payment_on, and derive status
-        from the payment ledger. Manual states (draft, cancelled) are preserved.
+        from the payment ledger (a reversed payment stays listed and no longer counts). Manual states (draft, cancelled) are preserved.
         """
         from decimal import Decimal
         from django.db.models import Sum, Max
 
-        agg = self.payments.aggregate(
+        agg = self.payments.filter(reversed_at__isnull=True).aggregate(
             paid=Sum("amount"), last=Max("paid_on")
         )
         paid = Decimal(str(agg["paid"] or 0))
@@ -586,6 +596,11 @@ class SuperAdminInvoicePayment(models.Model):
         related_name="+",
     )
     notes = models.TextField(blank=True)
+    receipt_number = models.CharField(max_length=32, unique=True, null=True, blank=True)
+    # A wrong entry or a bounced cheque is reversed, never deleted.
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    reversal_reason = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -628,6 +643,11 @@ class SubscriptionPlan(models.Model):
     is_active = models.BooleanField(default=True, db_index=True)
     sort_order = models.PositiveIntegerField(default=0, db_index=True)
     sac_code = models.CharField(max_length=16, default='998313', blank=True)
+    # What a school on this plan starts with; the school's own limits come first. Empty or 0 = no limit.
+    default_student_seats = models.PositiveIntegerField(null=True, blank=True)
+    default_staff_seats = models.PositiveIntegerField(null=True, blank=True)
+    default_storage_gb = models.PositiveIntegerField(null=True, blank=True)
+    default_trial_days = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -637,6 +657,92 @@ class SubscriptionPlan(models.Model):
 
     def __str__(self):
         return f"{self.name} (₹{self.price_inr})"
+
+
+class PlatformBilling(models.Model):
+    """Who sends the invoices, and how invoices and receipts look. One row, see apps/tenancy/billing.py::seller()."""
+
+    TEMPLATES = [("modern", "Modern"), ("classic", "Classic"), ("compact", "Compact")]
+
+    company_name = models.CharField(max_length=255, blank=True)
+    address = models.TextField(blank=True)
+    state = models.CharField(max_length=2, blank=True, help_text="GST state code")
+    gst_registered = models.BooleanField(default=True)
+    gstin = models.CharField(max_length=15, blank=True)
+    pan = models.CharField(max_length=10, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=20, blank=True)
+    website = models.CharField(max_length=255, blank=True)
+    logo_url = models.CharField(max_length=512, blank=True)
+
+    template = models.CharField(max_length=16, choices=TEMPLATES, default="modern")
+    accent_color = models.CharField(max_length=7, default="#5836E0")
+    invoice_prefix = models.CharField(max_length=4, default="ESK")
+    receipt_prefix = models.CharField(max_length=4, default="RCT")
+    terms = models.TextField(blank=True)
+    footer_note = models.CharField(max_length=255, blank=True)
+    signatory_name = models.CharField(max_length=128, blank=True)
+    signatory_title = models.CharField(max_length=128, blank=True)
+
+    account_name = models.CharField(max_length=128, blank=True)
+    bank_name = models.CharField(max_length=128, blank=True)
+    account_number = models.CharField(max_length=34, blank=True)
+    ifsc = models.CharField(max_length=11, blank=True)
+    upi_id = models.CharField(max_length=128, blank=True)
+    payment_note = models.TextField(blank=True)
+    notice_days = models.PositiveSmallIntegerField(default=7, help_text="A payment is shown as due this many days before its date")
+
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "platform_billing"
+
+
+class BillingCounter(models.Model):
+    """The last number given in a series: one series per kind and financial year, without gaps."""
+
+    kind = models.CharField(max_length=16)
+    year = models.CharField(max_length=5)
+    last = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "platform_billing_counters"
+        unique_together = [("kind", "year")]
+
+
+class SupportThread(models.Model):
+    """One matter between a school's admin accounts and eSkoolia. See apps/tenancy/connect.py."""
+
+    CATEGORIES = [("billing", "Billing and payments"), ("problem", "Something is not working"), ("question", "How do I…"), ("request", "New feature"), ("other", "Something else")]
+    OPEN, CLOSED = "open", "closed"
+
+    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="support_threads")
+    subject = models.CharField(max_length=160)
+    category = models.CharField(max_length=16, choices=CATEGORIES, default="question")
+    status = models.CharField(max_length=8, choices=[(OPEN, "Open"), (CLOSED, "Closed")], default=OPEN)
+    invoice = models.ForeignKey(SuperAdminInvoice, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "platform_support_threads"
+        ordering = ["-last_at", "-pk"]
+
+
+class SupportMessage(models.Model):
+    thread = models.ForeignKey(SupportThread, on_delete=models.CASCADE, related_name="messages")
+    from_platform = models.BooleanField()
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    sender_name = models.CharField(max_length=255, help_text="Kept, so a message still has a name after the account is gone")
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True, help_text="First opened by the other side")
+
+    class Meta:
+        db_table = "platform_support_messages"
+        ordering = ["pk"]
+        indexes = [models.Index(fields=["thread", "from_platform", "read_at"], name="support_unread_idx")]
 
 
 class SuperAdminPolicy(models.Model):

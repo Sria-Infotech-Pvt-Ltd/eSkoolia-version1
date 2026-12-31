@@ -4,6 +4,7 @@ import { toLocalISODate } from "@/lib/local-date";
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Invoice, InvoicePaymentMethod } from '@/types/super-admin';
+import { fmtINR } from './ui';
 
 interface Props {
   invoice: Invoice;
@@ -18,7 +19,7 @@ interface Props {
   }) => Promise<void> | void;
 }
 
-const METHODS: { value: InvoicePaymentMethod; label: string }[] = [
+export const METHODS: { value: InvoicePaymentMethod; label: string }[] = [
   { value: 'bank_transfer', label: 'Bank Transfer' },
   { value: 'upi', label: 'UPI' },
   { value: 'cheque', label: 'Cheque' },
@@ -28,10 +29,6 @@ const METHODS: { value: InvoicePaymentMethod; label: string }[] = [
   { value: 'adjustment', label: 'Adjustment / Credit Note' },
   { value: 'other', label: 'Other' },
 ];
-
-function fmtINR(n: number) {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n);
-}
 
 export default function RecordPaymentModal({ invoice, busy, onClose, onSubmit }: Props) {
   const grandTotal = useMemo(
@@ -129,7 +126,7 @@ export default function RecordPaymentModal({ invoice, busy, onClose, onSubmit }:
               required
             />
             <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
-              {willFullySettle ? 'This will fully settle the invoice (status → Paid).' : 'Partial amount allowed (status → Partially Paid).'}
+              {willFullySettle ? 'This settles the invoice in full. A receipt is made.' : 'A part payment. A receipt is made and the rest stays due.'}
             </p>
           </label>
 
@@ -139,6 +136,7 @@ export default function RecordPaymentModal({ invoice, busy, onClose, onSubmit }:
               <input
                 type="date"
                 value={paidOn}
+                max={toLocalISODate()}
                 onChange={(e) => setPaidOn(e.target.value)}
                 className="mt-1 w-full rounded-md border border-[var(--bd)] bg-[var(--bg-1)] px-2 py-1.5 text-[13px] focus:border-[var(--pu)] focus:outline-none"
                 required

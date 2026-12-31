@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import {
   User, MapPin, BadgeCheck, ClipboardCheck, ChevronLeft, ChevronRight,
   CheckCircle2, Loader2, Building2, Landmark, Palette, UploadCloud, LocateFixed,
 } from "lucide-react";
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from "@/lib/api-auth";
 import { useUnsavedChangesGuard } from "@/contexts/UnsavedChangesContext";
+import { usePermissions } from "@/hooks/usePermissions";
+import { isSchoolAdminAccount } from "@/lib/portal-modules";
 import {
   BOARD_OPTIONS, INDIAN_STATE_OPTIONS, MEDIUM_OF_INSTRUCTION_OPTIONS, REGION_OPTIONS,
   STATE_CODE_TO_REGION, matchStateNameToCode,
@@ -219,6 +222,8 @@ function ReviewRow({ label, value, last }: { label: string; value: React.ReactNo
 }
 
 export function SchoolInfoPanel() {
+  const { me } = usePermissions();
+  const admin = !!me && isSchoolAdminAccount(me);
   const [info, setInfo] = useState<SchoolInfo | null>(null);
   const [form, setForm] = useState<Partial<SchoolInfo>>({});
   const [loading, setLoading] = useState(true);
@@ -466,8 +471,8 @@ export function SchoolInfoPanel() {
       <div className="erp-head"><div className="erp-head__text">
         <h1 className="erp-title">School{" "}<em>Info</em></h1>
         <p className="erp-sub">
-        Auto-filled from School Tenancy — edit identity, contact, address, compliance and branding details used
-        across the ERP. Jump straight to any section, or save and move on without stepping through the rest.
+        What eSkoolia saved when your school was added is already filled in. Check it and add what is missing.
+        Jump straight to any section, or save and move on without stepping through the rest.
       </p>
       </div></div>
 
@@ -522,6 +527,11 @@ export function SchoolInfoPanel() {
 
             {step === 0 && (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))", gap: 18 }}>
+                <label style={{ ...labelStyle, gridColumn: "1 / -1" }}>
+                  School Name
+                  <input value={info.school_name} readOnly title="School Name" style={{ ...inputStyle, background: "var(--bg-2)", color: "var(--ink-2)" }} />
+                  <span style={{ fontWeight: 400 }}>This name is on your invoices, so only eSkoolia changes it. {admin && <Link href="/connect" style={{ color: "var(--pu)", fontWeight: 600 }}>Ask for a change</Link>}</span>
+                </label>
                 <SelectField form={form} setForm={setForm} fieldKey="board" label="Board" options={BOARD_OPTIONS} />
                 <Field form={form} setForm={setForm} fieldKey="school_type" label="School Type" />
                 <SelectField

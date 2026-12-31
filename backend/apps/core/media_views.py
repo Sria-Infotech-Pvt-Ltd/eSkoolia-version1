@@ -37,8 +37,8 @@ def _school_owns_path(user, rel_path: str) -> bool:
 
     Every user, including superusers, must belong to the school that owns the file.
     """
-    if user.is_superuser and rel_path.startswith(("school_logos/", "logos/")):
-        return True  # the platform owner's list of schools shows every logo
+    if user.is_superuser and rel_path.startswith(("school_logos/", "logos/", "platform/")):
+        return True  # every school's logo in the list of schools, and the logo on eSkoolia's own invoices
 
     school_id = getattr(user, "school_id", None)
     if not school_id:

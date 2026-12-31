@@ -4,7 +4,10 @@
  * Handles billing, invoicing, and financial metrics.
  */
 
-import { Invoice, InvoicePayment, InvoicePaymentMethod, MrrData, InvoiceFilters, PaginatedResponse, PlansCatalog, SubscriptionPlan } from '@/types/super-admin';
+import {
+  BillingFormat, DeliveredInvoice, Invoice, InvoiceFilters, InvoicePayment, InvoicePaymentMethod, InvoiceSuggestion, MrrData, PaginatedResponse, PaymentsDueData, PlansCatalog, SubscriptionPlan,
+} from '@/types/super-admin';
+import { fetchFile } from '@/lib/pdf';
 import { apiRequestWithRefresh, apiRequestWithRefreshResponse } from '@/lib/api-auth';
 
 /**
@@ -17,6 +20,7 @@ export async function getInvoices(filters?: InvoiceFilters): Promise<PaginatedRe
     if (filters?.page) params.append('page', filters.page.toString());
     if (filters?.page_size) params.append('page_size', filters.page_size.toString());
     if (filters?.status) params.append('status', filters.status);
+    if (filters?.search) params.append('search', filters.search);
     if (filters?.school_name) params.append('school_name', filters.school_name);
     if (filters?.tenant_id) params.append('tenant_id', filters.tenant_id);
     if (filters?.date_from) params.append('date_from', filters.date_from);
@@ -31,12 +35,30 @@ export async function getInvoices(filters?: InvoiceFilters): Promise<PaginatedRe
   }
 }
 
+export const getInvoice = (invoiceId: string) => apiRequestWithRefresh<Invoice>(`/api/super-admin/billing/invoices/${invoiceId}/`);
+
+/** What to invoice. The server fills in the names, the number, the tax and the totals. */
+export interface CreateInvoicePayload {
+  tenant_id: string;
+  invoice_date: string;
+  due_date: string;
+  status: 'draft' | 'sent';
+  line_items: { description: string; sac_code: string; quantity: number; unit_price: number }[];
+  plan_code?: string;
+  period_start?: string | null;
+  period_end?: string | null;
+  notes?: string;
+  terms_conditions?: string;
+  reverse_charge?: boolean;
+  force?: boolean;
+}
+
 /**
  * Create a new invoice
  */
-export async function createInvoice(data: Partial<Invoice>): Promise<Invoice> {
+export async function createInvoice(data: CreateInvoicePayload): Promise<DeliveredInvoice> {
   try {
-    return await apiRequestWithRefresh<Invoice>('/api/super-admin/billing/invoices/', {
+    return await apiRequestWithRefresh<DeliveredInvoice>('/api/super-admin/billing/invoices/', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -61,12 +83,10 @@ export async function getMrr(): Promise<MrrData> {
 /**
  * Export GSTR-1 report as CSV/Excel
  */
-export async function exportGstr1(): Promise<Blob> {
+export async function exportGstr1(dates?: { date_from?: string; date_to?: string }): Promise<Blob> {
   try {
-    const res = await apiRequestWithRefreshResponse('/api/super-admin/billing/export/gstr1/', {
-      method: 'GET',
-    });
-    return await res.blob();
+    const chosen = Object.entries(dates ?? {}).filter((entry): entry is [string, string] => !!entry[1]);
+    return await fetchFile(`/api/super-admin/billing/export/gstr1/?${new URLSearchParams(chosen)}`);
   } catch (error) {
     console.error('Error exporting GSTR-1:', error);
     throw error;
@@ -85,16 +105,6 @@ export function downloadFile(blob: Blob, filename: string) {
   a.click();
   window.URL.revokeObjectURL(url);
   document.body.removeChild(a);
-}
-
-/**
- * Mark an invoice as paid.
- */
-export async function markInvoicePaid(invoiceId: string): Promise<Invoice> {
-  return apiRequestWithRefresh<Invoice>(
-    `/api/super-admin/billing/invoices/${invoiceId}/mark-paid/`,
-    { method: 'POST' }
-  );
 }
 
 /**
@@ -120,27 +130,22 @@ export async function recordInvoicePayment(
   );
 }
 
-export async function listInvoicePayments(invoiceId: string): Promise<InvoicePayment[]> {
-  return apiRequestWithRefresh<InvoicePayment[]>(
-    `/api/super-admin/billing/invoices/${invoiceId}/payments/`
-  );
-}
-
-export async function deleteInvoicePayment(
+/** A wrong entry or a bounced cheque. It stays listed as reversed and the money is due again. */
+export async function reverseInvoicePayment(
   invoiceId: string,
-  paymentId: string
+  paymentId: string,
+  reason: string
 ): Promise<Invoice> {
   return apiRequestWithRefresh<Invoice>(
     `/api/super-admin/billing/invoices/${invoiceId}/payments/${paymentId}/`,
-    { method: 'DELETE' }
+    { method: 'DELETE', body: JSON.stringify({ reason }) }
   );
 }
 
 /**
- * Update editable fields of an invoice (status, due_date, notes, terms_conditions).
+ * Update editable fields of an invoice. Paid and overdue follow from the payments and the date.
  */
-export interface UpdateInvoicePayload {
-  status?: Invoice['status'];
+export interface UpdateInvoicePayload extends Partial<Pick<CreateInvoicePayload, 'line_items' | 'reverse_charge' | 'period_start' | 'period_end'>> {
   due_date?: string;
   notes?: string;
   terms_conditions?: string;
@@ -159,23 +164,40 @@ export async function updateInvoice(
 /**
  * Cancel (soft-delete) an invoice.
  */
-export async function cancelInvoice(invoiceId: string): Promise<Invoice> {
+export async function cancelInvoice(invoiceId: string, reason: string): Promise<Invoice> {
   return apiRequestWithRefresh<Invoice>(
     `/api/super-admin/billing/invoices/${invoiceId}/`,
-    { method: 'DELETE' }
+    { method: 'DELETE', body: JSON.stringify({ reason }) }
   );
 }
 
-/**
- * Send (record) a payment reminder for an invoice.
- */
-export async function sendInvoiceReminder(
-  invoiceId: string
-): Promise<{ invoice_number: string; status: string; reminder_recorded: boolean }> {
-  return apiRequestWithRefresh(
-    `/api/super-admin/billing/invoices/${invoiceId}/reminder/`,
-    { method: 'POST' }
-  );
+/** Send a draft or a sent invoice again, or remind the school. Both ring its admins and email the PDF. */
+export async function sendInvoice(invoiceId: string, reminder = false): Promise<DeliveredInvoice> {
+  return apiRequestWithRefresh<DeliveredInvoice>(`/api/super-admin/billing/invoices/${invoiceId}/${reminder ? 'reminder' : 'send'}/`, { method: 'POST' });
+}
+
+export const invoicePdfPath = (invoiceId: string) => `/api/super-admin/billing/invoices/${invoiceId}/pdf/`;
+export const receiptPdfPath = (invoiceId: string, paymentId: string) => `/api/super-admin/billing/invoices/${invoiceId}/payments/${paymentId}/pdf/`;
+
+export async function getInvoiceSuggestion(tenantId: string, plan?: string): Promise<InvoiceSuggestion> {
+  return apiRequestWithRefresh<InvoiceSuggestion>(`/api/super-admin/billing/invoices/suggestion/?${new URLSearchParams({ tenant_id: tenantId, ...(plan ? { plan } : {}) })}`);
+}
+
+export async function getPaymentsDue(): Promise<PaymentsDueData> {
+  return apiRequestWithRefresh<PaymentsDueData>('/api/super-admin/billing/due/');
+}
+
+const FORMAT = '/api/super-admin/billing/format/';
+export const getBillingFormat = () => apiRequestWithRefresh<BillingFormat>(FORMAT);
+export const saveBillingFormat = (data: Partial<BillingFormat>) => apiRequestWithRefresh<BillingFormat>(FORMAT, { method: 'PATCH', body: JSON.stringify(data) });
+export const previewBillingFormat = (kind: 'invoice' | 'receipt', data: Partial<BillingFormat>) =>
+  fetchFile(`${FORMAT}preview/?kind=${kind}`, { method: 'POST', body: JSON.stringify(data) });
+
+export async function saveBillingLogo(file: File | null): Promise<BillingFormat> {
+  if (!file) return apiRequestWithRefresh<BillingFormat>(`${FORMAT}logo/`, { method: 'DELETE' });
+  const body = new FormData();
+  body.append('logo', file);
+  return apiRequestWithRefresh<BillingFormat>(`${FORMAT}logo/`, { method: 'POST', body });
 }
 
 /**
@@ -199,6 +221,10 @@ export interface CreatePlanPayload {
   sort_order?: number;
   sac_code?: string;
   is_active?: boolean;
+  default_student_seats?: number | null;
+  default_staff_seats?: number | null;
+  default_storage_gb?: number | null;
+  default_trial_days?: number | null;
 }
 
 export async function createPlan(data: CreatePlanPayload): Promise<SubscriptionPlan> {

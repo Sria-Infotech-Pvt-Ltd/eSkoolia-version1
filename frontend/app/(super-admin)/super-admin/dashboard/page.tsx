@@ -8,7 +8,9 @@ import {
   AlertTriangle, CheckCircle2, Mail, XCircle, Download, Plus, RefreshCw,
 } from 'lucide-react';
 import { getDashboard } from '@/lib/api/super-admin/dashboard';
-import type { DashboardData } from '@/types/super-admin';
+import { getPaymentsDue } from '@/lib/api/super-admin/billing';
+import type { DashboardData, PaymentsDueData } from '@/types/super-admin';
+import PaymentsDue from '../billing/PaymentsDue';
 
 // ── Activity icon ──────────────────────────────────────────────────────────
 function ActivityIcon({ action, severity }: { action: string; severity: string }) {
@@ -165,6 +167,7 @@ function DashboardSkeleton() {
 export default function SuperAdminDashboardPage() {
   const router = useRouter(); // Fix #2
   const [data, setData] = useState<DashboardData | null>(null);
+  const [due, setDue] = useState<PaymentsDueData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null); // Fix #18
@@ -173,6 +176,7 @@ export default function SuperAdminDashboardPage() {
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
+    getPaymentsDue().then(setDue).catch(() => setDue(null)); // the figures below are shown without it
     try {
       const res = await getDashboard();
       setData(res);
@@ -237,7 +241,7 @@ export default function SuperAdminDashboardPage() {
   const revenueRows = planRows.filter(p => p.mrr > 0); // Fix #14 – exclude ₹0 Trial plans from the MRR chart
   const maxPlan     = Math.max(...revenueRows.map(p => p.mrr), 1); // Fix #14
   const mrrTrend  = d.mrr.trend != null ? `${d.mrr.trend > 0 ? '+' : ''}${d.mrr.trend.toFixed(1)}%` : '\u2014'; // Fix #11 – show 0.0% when trend is exactly 0, not —
-  const gstAmt    = Math.round(effectiveMrr * 0.18);
+  const gstAmt    = Math.round(d.gstCollected ?? 0);
 
   // shared card style
   const card: React.CSSProperties = {
@@ -364,6 +368,17 @@ export default function SuperAdminDashboardPage() {
         </Link>
 
       </div>
+
+      {/* ── Who owes money, and who should get the next invoice */}
+      {due && (due.owing.length > 0 || due.renewals.length > 0) && (
+        <div style={{ marginBottom: 20 }}>
+          <PaymentsDue
+            data={due}
+            onOpenSchool={(one) => router.push(`/super-admin/billing?status=due&tenant=${encodeURIComponent(one.tenant_id)}&school=${encodeURIComponent(one.school_name)}`)}
+            onMakeInvoice={(tenantId) => router.push(`/super-admin/billing?new=${encodeURIComponent(tenantId)}`)}
+          />
+        </div>
+      )}
 
       {/* ── ROW 2: Schools by board + Geographic distribution ──────────── */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 20 }}>

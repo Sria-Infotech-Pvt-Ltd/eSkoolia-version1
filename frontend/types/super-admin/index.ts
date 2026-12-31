@@ -107,6 +107,9 @@ export interface SchoolTenant {
   go_live_date?: string | null; // ISO date (YYYY-MM-DD)
   trial_ends_at?: string | null;
   billing_cycle?: TenantBillingCycle | null;
+  /** Still to be paid on sent invoices, and how much of it is late. */
+  due_amount?: number;
+  overdue_amount?: number;
   // LLM access
   id?: number;
   llm_enabled?: boolean;
@@ -140,6 +143,9 @@ export interface ProvisionSchoolRequest {
   city?: string;
   pin_code?: string;
   affiliation_number?: string;
+  school_type?: string;
+  medium_of_instruction?: string;
+  year_established?: number | null;
   // Plan & capacity overrides
   student_seat_limit?: number | null;
   staff_seat_limit?: number | null;
@@ -221,6 +227,7 @@ export interface DashboardData {
   // Raw API fields (snake_case from backend)
   suspended_schools_count?: number;  // Fix #17 – removed active_schools_count, new_schools_today, api_uptime_percent (dead fields)
   outstanding_amount?: number;
+  gstCollected?: number;
 }
 
 // ============================================================================
@@ -248,6 +255,11 @@ export interface InvoicePayment {
   notes?: string;
   received_by_username?: string;
   created_at?: string;
+  receipt_number?: string | null;
+  /** Set when the entry was wrong or the money went back. It stays in the list and no longer counts. */
+  reversed_at?: string | null;
+  reversed_by_username?: string;
+  reversal_reason?: string;
 }
 
 export interface InvoiceLineItem {
@@ -267,6 +279,7 @@ export interface TaxBreakdown {
   sgst?: number;
   total_tax: number;
   grand_total: number;
+  gst_percent?: number;
   amount_in_words: string;
 }
 
@@ -283,6 +296,7 @@ export interface Invoice {
   seller_name: string;
   seller_gstin: string;
   seller_state: string;
+  seller_address?: string;
   
   // Buyer info
   buyer_name: string;
@@ -290,6 +304,13 @@ export interface Invoice {
   buyer_email?: string;
   buyer_gstin: string;
   buyer_state: string;
+  buyer_address?: string;
+  plan_code?: string;
+  /** The days this invoice pays for. */
+  period_start?: string | null;
+  period_end?: string | null;
+  cancel_reason?: string;
+  days_overdue?: number;
   
   // Line items
   line_items: InvoiceLineItem[];
@@ -307,6 +328,53 @@ export interface Invoice {
   due_amount?: number;
   last_payment_on?: string | null;
   payments?: InvoicePayment[];
+}
+
+/** Who was really told about an invoice or a reminder. */
+export interface Delivery { told: number; emailed: string[]; email_error: string }
+export type DeliveredInvoice = Invoice & { delivery?: Delivery | null };
+
+/** The next invoice of a school, worked out from its plan and what it has already been invoiced for. */
+export interface InvoiceSuggestion {
+  plan_code: string;
+  cycle_label: string;
+  line: { description: string; sac_code: string; quantity: number; unit_price: number; months: number } | null;
+  period_start: string | null;
+  period_end: string | null;
+  buyer: { name: string; gstin: string; state: string; state_code: string; email: string; address: string };
+  gst_percent: number;
+  same_state: boolean;
+  seller_state: string;
+  seller_state_code: string;
+  due_date: string;
+  terms: string;
+  gst_registered: boolean;
+  missing_details: string[];
+  unpaid: number;
+}
+
+export interface SchoolDue {
+  tenant_id: string;
+  school_name: string;
+  status: string;
+  due_amount: number;
+  overdue_amount: number;
+  invoices: number;
+  overdue_invoices: number;
+  due_date: string;
+  days_overdue: number;
+  level: 'overdue' | 'soon' | 'later';
+}
+export interface SchoolRenewal { tenant_id: string; school_name: string; plan: string; next_bill_on: string; amount: number; first: boolean }
+export interface PaymentsDueData { owing: SchoolDue[]; renewals: SchoolRenewal[] }
+
+/** eSkoolia's own details and the look of its invoices and receipts. */
+export interface BillingFormat {
+  company_name: string; address: string; state: string; gst_registered: boolean; gstin: string; pan: string; email: string; phone: string; website: string;
+  logo_url: string; template: 'modern' | 'classic' | 'compact'; accent_color: string; invoice_prefix: string; receipt_prefix: string;
+  terms: string; footer_note: string; signatory_name: string; signatory_title: string;
+  account_name: string; bank_name: string; account_number: string; ifsc: string; upi_id: string; payment_note: string; notice_days: number;
+  missing_details: string[];
 }
 
 export interface MrrData {
@@ -333,7 +401,11 @@ export interface MrrData {
   seller_gstin?: string;
   seller_state?: string;
   seller_address?: string;
+  seller_name?: string;
   payment_details?: string;
+  /** What must be filled in under "Invoice & receipt format" before an invoice can be sent. */
+  missing_details?: string[];
+  overdue_count?: number;
 }
 
 export interface SubscriptionPlan {
@@ -475,6 +547,8 @@ export interface SchoolFilters {
   page?: number;
   page_size?: number;
   health_flag?: string;
+  /** Names and details only, without counting the students and staff of every school. */
+  brief?: boolean;
 }
 
 export interface AuditFilters {
@@ -490,7 +564,10 @@ export interface AuditFilters {
 }
 
 export interface InvoiceFilters {
-  status?: InvoiceStatus;
+  /** "due" is everything still to be paid, overdue or not. */
+  status?: InvoiceStatus | 'due';
+  /** An invoice, receipt or reference number, or a school. */
+  search?: string;
   school_name?: string;
   tenant_id?: string;
   date_from?: string;

@@ -5,51 +5,14 @@ import { toast } from 'react-toastify';
 import { Plus, Trash2, X, Tag, Loader2, Star, Check } from 'lucide-react';
 import { createPlan, updatePlan } from '@/lib/api/super-admin/billing';
 import type { SubscriptionPlan } from '@/types/super-admin';
+import { cycleShort, Field, fmtINR, inputCls, monoInputCls, SectionHead } from './ui';
 
-// ── UI primitives (match NewInvoiceDrawer styling) ───────────────────────────
-const inputCls =
-  'h-[38px] w-full rounded-lg border border-[var(--bd-2)] bg-[var(--bg-1)] px-3 text-[13px] text-[var(--ink-1)] outline-none transition focus:border-[var(--pu)] focus:shadow-[0_0_0_3px_rgba(109,74,255,.12)]';
 const selectCls = inputCls;
-const monoInputCls = `${inputCls} font-mono text-[12px]`;
-const textareaCls =
-  'min-h-[80px] w-full rounded-lg border border-[var(--bd-2)] bg-[var(--bg-1)] px-3 py-2 text-[13px] text-[var(--ink-1)] outline-none transition focus:border-[var(--pu)] focus:shadow-[0_0_0_3px_rgba(109,74,255,.12)]';
-
-function Field({
-  label,
-  required,
-  hint,
-  error,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  hint?: string;
-  error?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink-2)]">
-        {label} {required && <span className="text-[var(--danger)]">*</span>}
-      </span>
-      {children}
-      {error
-        ? <span className="text-[11px] font-medium text-[var(--danger)]">{error}</span>
-        : hint && <span className="text-[11px] text-[var(--ink-3)]">{hint}</span>}
-    </label>
-  );
-}
-
-function SectionHead({ num, title }: { num: string; title: string }) {
-  return (
-    <div className="mb-3 flex items-center gap-2">
-      <span className="grid h-6 w-6 place-items-center rounded-md bg-[var(--pu-soft)] text-[11px] font-bold text-[var(--pu-deep)]">
-        {num}
-      </span>
-      <h3 className="text-[14px] font-semibold text-[var(--ink-1)]">{title}</h3>
-    </div>
-  );
-}
+/** What a school on this plan starts with. Each school can have its own. */
+const LIMITS = [
+  ['default_student_seats', 'Students', 'Empty = no limit.'], ['default_staff_seats', 'Staff', 'Empty = no limit.'],
+  ['default_storage_gb', 'Storage (GB)', 'Empty = no limit.'], ['default_trial_days', 'Free trial (days)', 'Empty = no trial.'],
+] as const;
 
 // Slugify name → code suggestion (lowercase snake_case, matches
 // Stripe/Razorpay-style plan identifiers used as immutable billing keys).
@@ -62,22 +25,16 @@ function slugify(input: string): string {
     .slice(0, 64);
 }
 
-function fmtINR(n: number) {
-  return `₹ ${(Number.isFinite(n) ? n : 0).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 export interface NewPlanDrawerProps {
   open: boolean;
   onClose: () => void;
   onCreated: (plan: SubscriptionPlan) => void;
   /** When provided, the drawer is in EDIT mode; code becomes immutable. */
   existing?: SubscriptionPlan | null;
+  gstPercent?: number;
 }
 
-export default function NewPlanDrawer({ open, onClose, onCreated, existing }: NewPlanDrawerProps) {
+export default function NewPlanDrawer({ open, onClose, onCreated, existing, gstPercent = 18 }: NewPlanDrawerProps) {
   const isEdit = !!existing;
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -89,12 +46,15 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
   const [sortOrder, setSortOrder] = useState<number>(50);
   const [features, setFeatures] = useState<string[]>(['']);
   const [sacCode, setSacCode] = useState('998313');
+  const [limits, setLimits] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [planErrors, setPlanErrors] = useState<Record<string, string>>({});
 
   // Reset on open (or prefill when editing)
   useEffect(() => {
     if (!open) return;
+    setPlanErrors({});
+    setLimits(Object.fromEntries(LIMITS.map(([key]) => [key, String(existing?.[key] || '')])));
     if (existing) {
       setName(existing.name);
       setCode(existing.code);
@@ -140,7 +100,7 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
     [features],
   );
 
-  const gstAmount = useMemo(() => +(priceInr * 0.18).toFixed(2), [priceInr]);
+  const gstAmount = useMemo(() => +(priceInr * gstPercent / 100).toFixed(2), [priceInr, gstPercent]);
   const grandTotal = useMemo(() => +(priceInr + gstAmount).toFixed(2), [priceInr, gstAmount]);
 
   const canSubmit =
@@ -174,6 +134,7 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
         features: cleanFeatures,
         sac_code: sacCode || '998313',
         is_active: true,
+        ...Object.fromEntries(LIMITS.map(([key]) => [key, Number(limits[key]) || null])),
       };
       const saved = isEdit
         ? await updatePlan(existing!.code, basePayload)
@@ -186,7 +147,7 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
     } finally {
       setSubmitting(false);
     }
-  }, [canSubmit, isEdit, existing, name, code, description, priceInr, billingCycle, popular, sortOrder, cleanFeatures, onCreated, onClose]);
+  }, [canSubmit, isEdit, existing, name, code, description, priceInr, billingCycle, popular, sortOrder, cleanFeatures, sacCode, limits, onCreated, onClose]);
 
   if (!open) return null;
 
@@ -218,7 +179,7 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
                 <span className="font-serif italic text-[var(--pu)]">Subscription plan</span>
               </h2>
               <p className="mt-0.5 text-[12px] text-[var(--ink-2)]">
-                India-priced · GST 18% under SAC <span className="font-mono">998313</span> (Education software)
+                India-priced · GST {gstPercent}% under SAC <span className="font-mono">{sacCode || '998313'}</span> (Education software)
               </p>
             </div>
           </div>
@@ -344,14 +305,27 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
                 </Field>
               </div>
               <p className="mt-2 text-[11.5px] text-[var(--ink-3)]">
-                GST 18% under SAC {sacCode || '998313'} will be applied automatically on invoices that use this plan.
+                GST {gstPercent}% under SAC {sacCode || '998313'} will be applied automatically on invoices that use this plan.
               </p>
             </section>
 
-            {/* 3. Features */}
+            {/* 3. What is included */}
+            <section className="mb-6">
+              <SectionHead num="3" title="What is included" />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {LIMITS.map(([key, label, hint]) => (
+                  <Field key={key} label={label} hint={hint}>
+                    <input title={label} inputMode="numeric" className={inputCls} value={limits[key] ?? ''}
+                      onChange={(e) => setLimits((now) => ({ ...now, [key]: e.target.value.replace(/\D/g, '').slice(0, 7) }))} />
+                  </Field>
+                ))}
+              </div>
+            </section>
+
+            {/* 4. Features */}
             <section className="mb-6">
               <div className="mb-3 flex items-center justify-between">
-                <SectionHead num="3" title="Features" />
+                <SectionHead num="4" title="Features" />
                 <button
                   type="button"
                   onClick={addFeature}
@@ -412,11 +386,11 @@ export default function NewPlanDrawer({ open, onClose, onCreated, existing }: Ne
               <p className="mt-3 font-serif text-[24px] font-semibold text-[var(--ink-1)]">
                 {fmtINR(priceInr)}
                 <span className="ml-1 text-[12px] font-sans font-normal text-[var(--ink-3)]">
-                  / {billingCycle === 'monthly' ? 'mo' : 'yr'}
+                  / {cycleShort(billingCycle)}
                 </span>
               </p>
               <p className="text-[11px] text-[var(--ink-3)]">
-                + GST 18% = {fmtINR(gstAmount)} · Total {fmtINR(grandTotal)}
+                + GST {gstPercent}% = {fmtINR(gstAmount)} · Total {fmtINR(grandTotal)}
               </p>
               {cleanFeatures.length > 0 && (
                 <ul className="mt-3 space-y-1.5 border-t border-[var(--bd)] pt-3">

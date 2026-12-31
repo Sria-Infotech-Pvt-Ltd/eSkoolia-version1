@@ -70,6 +70,8 @@ export interface SubRoute {
   icon?: LucideIcon;
   /** One code or module prefix, or several of which any one is enough. */
   permission?: string | string[];
+  /** Between the school's admin account and eSkoolia: no other role sees it, whatever its permissions. */
+  schoolAdminOnly?: boolean;
   /** Screens shown as tabs of this page. They have no menu item, but search and the assistant find them. Each path redirects to its tab. */
   tabs?: { label: string; path: string; permission?: string | string[] }[];
 }
@@ -86,6 +88,8 @@ export interface ModuleRoute {
   permission?: string | string[];
   /** If true, only shown to users with is_superuser=true */
   superuserOnly?: boolean;
+  /** Between the school's admin account and eSkoolia: no other role sees it, whatever its permissions. */
+  schoolAdminOnly?: boolean;
   /** If true, hides the module label and tab icons in ModuleSubNav for a clean tab-only look */
   cleanTabs?: boolean;
 }
@@ -425,6 +429,7 @@ export const MODULES: ModuleRoute[] = [
     sub: [
       { label: 'School Setup',      path: '/settings/setup',             icon: ClipboardList, permission: 'settings.school_info' },
       { label: 'School Info',       path: '/settings/school-info',       icon: Building2,     permission: 'settings.school_info' },
+      { label: 'Plan & Billing',    path: '/settings/plan',              icon: CreditCard,    schoolAdminOnly: true },
       { label: 'Leave Policy',      path: '/settings/leave-policy',      icon: ClipboardList, permission: 'settings.leave_policy' },
       { label: 'Holiday Calendar',  path: '/settings/holidays',          icon: Calendar,      permission: 'settings.holidays' },
       { label: 'Email & SMS',       path: '/settings/smtp',              icon: Mail,          permission: 'settings.smtp' },
@@ -433,6 +438,16 @@ export const MODULES: ModuleRoute[] = [
       { label: 'Documents',         path: '/settings/documents',         icon: FileText,      permission: 'settings.documents' },
       { label: 'Document Branding', path: '/settings/document-branding', icon: Palette,       permission: 'settings.document_branding' },
     ],
+  },
+  {
+    id: 'connect',
+    name: 'Connect with eSkoolia',
+    path: '/connect',
+    icon: MessageCircle,
+    bg: '#EEF2FF',
+    ic: '#4F46E5',
+    schoolAdminOnly: true,
+    sub: [],
   },
 ];
 

@@ -14,6 +14,7 @@ import {
 import { getSchools, impersonateSchool, provisionSchool, updateSchool, deleteSchool, uploadSchoolLogo, getLLMStates, toggleSchoolLLM, getSchoolFormChoices } from '@/lib/api/super-admin/schools';
 import type { LLMSchoolState } from '@/lib/api/super-admin/schools';
 import { getPlans } from '@/lib/api/super-admin/billing';
+import { MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
 import { apiRequestWithRefreshResponse } from '@/lib/api-auth';
 import { API_BASE_URL } from '@/lib/api';
 import type {
@@ -50,8 +51,11 @@ const EMPTY_EDIT_FIELDS = {
   campus_address: '', city: '', campus_state: '', pin_code: '', affiliation_number: '',
   student_seat_limit: '', staff_seat_limit: '', storage_cap_gb: '',
   trial_days: '30', go_live_date: '', billing_cycle: 'annual',
-  school_type: '',
+  school_type: '', year_established: '', medium_of_instruction: '',
 };
+
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const LOGO_NOTE = 'Choose a PNG, JPG or WEBP picture.';
 
 const AVATAR_GRADIENT_CLS = [
   'bg-[linear-gradient(135deg,#7C5BFF,#5836E0)]',
@@ -892,7 +896,7 @@ export default function SuperAdminSchoolsPage() {
 
   // Fetch global stats — extracted so it can be re-called after any status change
   const loadGlobalStats = useCallback(() => {
-    getSchools({ page_size: 200 }).then(res => {
+    getSchools({ page_size: 200, brief: true }).then(res => {
       const all = res.results;
       setGlobalStats({
         total: res.count,
@@ -977,7 +981,7 @@ export default function SuperAdminSchoolsPage() {
           backup_retention: provisionForm.backup_retention,
           sso_method: provisionForm.sso_method,
           short_code: editFields.short_code || undefined,
-          gstin: editFields.gstin || undefined,
+          gstin: editFields.gst_registered === 'yes' ? editFields.gstin : '',
           pan: editFields.pan || undefined,
           udise_code: editFields.udise_code || undefined,
           seats: editFields.seats ? Number(editFields.seats) : undefined,
@@ -992,6 +996,8 @@ export default function SuperAdminSchoolsPage() {
           pin_code: editFields.pin_code || undefined,
           affiliation_number: editFields.affiliation_number || undefined,
           school_type: editFields.school_type || undefined,
+          year_established: Number(editFields.year_established) || null,
+          medium_of_instruction: editFields.medium_of_instruction,
           student_seat_limit: editFields.student_seat_limit !== '' ? Number(editFields.student_seat_limit) : null,
           staff_seat_limit: editFields.staff_seat_limit !== '' ? Number(editFields.staff_seat_limit) : null,
           storage_cap_gb: editFields.storage_cap_gb !== '' ? Number(editFields.storage_cap_gb) : null,
@@ -1043,7 +1049,7 @@ export default function SuperAdminSchoolsPage() {
         ...provisionForm,
         subdomain_url: sub,
         short_code: editFields.short_code || undefined,
-        gstin: editFields.gstin || undefined,
+        gstin: (editFields.gst_registered !== 'no' && editFields.gstin) || undefined,
         pan: editFields.pan || undefined,
         udise_code: editFields.udise_code || undefined,
         seats: editFields.seats ? Number(editFields.seats) : undefined,
@@ -1055,6 +1061,9 @@ export default function SuperAdminSchoolsPage() {
         city: editFields.city || undefined,
         pin_code: editFields.pin_code || undefined,
         affiliation_number: editFields.affiliation_number || undefined,
+        school_type: editFields.school_type || undefined,
+        year_established: Number(editFields.year_established) || undefined,
+        medium_of_instruction: editFields.medium_of_instruction || undefined,
         student_seat_limit: editFields.student_seat_limit !== '' ? Number(editFields.student_seat_limit) : undefined,
         staff_seat_limit: editFields.staff_seat_limit !== '' ? Number(editFields.staff_seat_limit) : undefined,
         storage_cap_gb: editFields.storage_cap_gb !== '' ? Number(editFields.storage_cap_gb) : undefined,
@@ -1242,10 +1251,12 @@ export default function SuperAdminSchoolsPage() {
       student_seat_limit: school.student_seat_limit != null ? String(school.student_seat_limit) : '',
       staff_seat_limit: school.staff_seat_limit != null ? String(school.staff_seat_limit) : '',
       storage_cap_gb: school.storage_cap_gb != null ? String(school.storage_cap_gb) : '',
-      trial_days: school.trial_days != null ? String(school.trial_days) : '30',
+      trial_days: school.trial_days != null ? String(school.trial_days) : '',
       go_live_date: school.go_live_date ?? '',
       billing_cycle: school.billing_cycle ?? 'annual',
       school_type: school.school_type ?? '',
+      year_established: school.year_established ? String(school.year_established) : '',
+      medium_of_instruction: school.medium_of_instruction ?? '',
     });
     setSelectedColor(school.brand_color || PALETTE_COLORS[0]!.hex);
     setLogoPreview(school.logo_url || null);
@@ -1480,17 +1491,20 @@ export default function SuperAdminSchoolsPage() {
                   }}
                 >
                   <option value="">Select school type…</option>
-                  {schoolTypes.map(t => <option key={t} value={t}>{t}</option>)}
+                  {[...new Set([...schoolTypes, editFields.school_type])].filter(Boolean).map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </Fld>
               <Fld label="Established year">
-                <input type="number" className={inputCls} placeholder="1998"
-                  min={1800} max={new Date().getFullYear()} />
+                <input type="number" className={inputCls} placeholder="1998" title="Established year"
+                  min={1800} max={new Date().getFullYear()}
+                  value={editFields.year_established}
+                  onChange={e => setEditFields(f => ({ ...f, year_established: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
               </Fld>
               <Fld label="Medium of instruction">
-                <select className={selectCls} title="Medium of instruction">
-                  <option>English</option><option>English &amp; Hindi</option>
-                  <option>English &amp; Telugu</option><option>Telugu</option>
+                <select className={selectCls} title="Medium of instruction" value={editFields.medium_of_instruction}
+                  onChange={e => setEditFields(f => ({ ...f, medium_of_instruction: e.target.value }))}>
+                  <option value="">Select medium…</option>
+                  {MEDIUM_OF_INSTRUCTION_OPTIONS.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
               </Fld>
               <Fld label="Academic year start">
@@ -1618,33 +1632,33 @@ export default function SuperAdminSchoolsPage() {
                     setLogoDragging(false);
                     const file = e.dataTransfer.files?.[0];
                     if (file) {
-                      if (!file.type.startsWith('image/')) { toast.error('Only image files are accepted (PNG, JPG, SVG). PDF files are not supported.'); return; }
+                      if (!LOGO_TYPES.includes(file.type)) { toast.error(LOGO_NOTE); return; }
                       setLogoFile(file); setLogoPreview(URL.createObjectURL(file));
                     }
                   }}
                   className={`flex cursor-pointer items-center gap-3 rounded-[9px] border border-dashed bg-[var(--bg-2)] p-[10px_12px] transition-colors ${logoDragging ? 'border-[var(--pu)] bg-[rgba(109,74,255,0.06)]' : 'border-[var(--bd-3)]'}`}
                 >
                   {logoPreview
-                    ? <img src={logoPreview} alt="Logo preview" className="h-11 w-11 flex-shrink-0 rounded-[9px] object-contain" />
+                    ? <AuthImage src={logoPreview} alt="Logo preview" className="h-11 w-11 flex-shrink-0 rounded-[9px] object-contain" />
                     : <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[9px] bg-gradient-to-br from-[#7C5BFF] to-[#5836E0] text-[13px] font-semibold text-white">
                         {provisionForm.name ? schoolInitials(provisionForm.name) : 'VV'}
                       </span>
                   }
                   <span className="text-[11.5px] leading-[1.45] text-[var(--ink-2)]">
                     <b className="mb-0.5 block text-[12.5px] font-semibold text-[var(--ink-1)]">
-                      {logoFile ? logoFile.name : 'Drop a PNG or SVG here'}
+                      {logoFile ? logoFile.name : 'Drop a PNG or JPG here'}
                     </b>
-                    or <span className="font-semibold text-[var(--pu-deep)]">browse files</span> &middot; 1:1 ratio &middot; max 1 MB
+                    or <span className="font-semibold text-[var(--pu-deep)]">browse files</span> &middot; square looks best &middot; max 5 MB
                   </span>
                   <input
                     id="logo-upload"
                     type="file"
-                    accept="image/png,image/svg+xml,image/jpeg,image/webp"
+                    accept={LOGO_TYPES.join(',')}
                     className="hidden"
                     onChange={e => {
                       const file = e.target.files?.[0];
                       if (file) {
-                        if (!file.type.startsWith('image/')) { toast.error('Only image files are accepted (PNG, JPG, SVG). PDF files are not supported.'); e.target.value = ''; return; }
+                        if (!LOGO_TYPES.includes(file.type)) { toast.error(LOGO_NOTE); e.target.value = ''; return; }
                         setLogoFile(file); setLogoPreview(URL.createObjectURL(file));
                       }
                     }}
@@ -1871,11 +1885,8 @@ export default function SuperAdminSchoolsPage() {
                     if (plan) {
                       setEditFields(f => ({
                         ...f,
-                        // Only fill defaults where the user has not entered an override
-                        student_seat_limit: f.student_seat_limit || (plan.default_student_seats != null ? String(plan.default_student_seats) : f.student_seat_limit),
-                        staff_seat_limit: f.staff_seat_limit || (plan.default_staff_seats != null ? String(plan.default_staff_seats) : f.staff_seat_limit),
-                        storage_cap_gb: f.storage_cap_gb || (plan.default_storage_gb != null ? String(plan.default_storage_gb) : f.storage_cap_gb),
-                        trial_days: f.trial_days || (plan.default_trial_days != null ? String(plan.default_trial_days) : f.trial_days),
+                        // The limits stay empty: an empty limit follows the plan, also when the plan changes later
+                        trial_days: !editSchool && plan.default_trial_days != null ? String(plan.default_trial_days) : f.trial_days,
                         billing_cycle: plan.allowed_billing_cycles?.includes(f.billing_cycle as TenantBillingCycle)
                           ? f.billing_cycle
                           : (plan.default_billing_cycle ?? f.billing_cycle),
@@ -1899,7 +1910,9 @@ export default function SuperAdminSchoolsPage() {
                 <select className={`${selectCls}${fieldErrors.trial_days ? ' !border-[var(--danger)]' : ''}`} title="Trial period" value={editFields.trial_days}
                   data-field-error={fieldErrors.trial_days ? 'true' : undefined}
                   onChange={e => { setEditFields(f => ({ ...f, trial_days: e.target.value })); if (fieldErrors.trial_days) setFieldErrors(p => ({ ...p, trial_days: '' })); }}>
+                  <option value="">As in the plan</option>
                   <option value="0">No trial</option>
+                  {!['', '0', '7', '14', '30', '60', '90'].includes(editFields.trial_days) && <option value={editFields.trial_days}>{editFields.trial_days} days</option>}
                   <option value="7">7 days</option>
                   <option value="14">14 days</option>
                   <option value="30">30 days</option>
@@ -1915,10 +1928,10 @@ export default function SuperAdminSchoolsPage() {
                   data-field-error={fieldErrors.go_live_date ? 'true' : undefined}
                   onChange={e => { setEditFields(f => ({ ...f, go_live_date: e.target.value })); if (fieldErrors.go_live_date) setFieldErrors(p => ({ ...p, go_live_date: '' })); }} />
               </Fld>
-              <Fld label="Student seat limit" hint="0 = unlimited" error={fieldErrors.student_seat_limit}>
+              <Fld label="Student seat limit" hint="Empty = as in the plan" error={fieldErrors.student_seat_limit}>
                 <input type="number" className={`${inputCls}${fieldErrors.student_seat_limit ? ' !border-[var(--danger)]' : ''}`}
                   title="Student seat limit" min={0} max={1000000}
-                  placeholder={String(subscriptionPlans.find(p => p.code === provisionForm.plan)?.default_student_seats ?? 2000)}
+                  placeholder={String(subscriptionPlans.find(p => p.code === provisionForm.plan)?.default_student_seats || 'No limit')}
                   value={editFields.student_seat_limit}
                   data-field-error={fieldErrors.student_seat_limit ? 'true' : undefined}
                   onChange={e => {
@@ -1927,10 +1940,10 @@ export default function SuperAdminSchoolsPage() {
                     if (fieldErrors.student_seat_limit) setFieldErrors(p => ({ ...p, student_seat_limit: '' }));
                   }} />
               </Fld>
-              <Fld label="Staff seat limit" hint="0 = unlimited" error={fieldErrors.staff_seat_limit}>
+              <Fld label="Staff seat limit" hint="Empty = as in the plan" error={fieldErrors.staff_seat_limit}>
                 <input type="number" className={`${inputCls}${fieldErrors.staff_seat_limit ? ' !border-[var(--danger)]' : ''}`}
                   title="Staff seat limit" min={0} max={100000}
-                  placeholder={String(subscriptionPlans.find(p => p.code === provisionForm.plan)?.default_staff_seats ?? 200)}
+                  placeholder={String(subscriptionPlans.find(p => p.code === provisionForm.plan)?.default_staff_seats || 'No limit')}
                   value={editFields.staff_seat_limit}
                   data-field-error={fieldErrors.staff_seat_limit ? 'true' : undefined}
                   onChange={e => {
@@ -2531,6 +2544,11 @@ export default function SuperAdminSchoolsPage() {
                         </td>
                         <td className="border-b border-[var(--bd)] px-3.5 py-3.5 align-middle">
                           <StatusDot status={school.status} />
+                          {(school.due_amount ?? 0) > 0 && (
+                            <Link href={`/super-admin/billing?status=due&tenant=${encodeURIComponent(school.tenant_id)}&school=${encodeURIComponent(school.name)}`} title="Open the unpaid invoices" className="mt-1 block w-fit">
+                              <Chip label={`${(school.overdue_amount ?? 0) > 0 ? 'Overdue' : 'Due'} \u20b9${Math.round(school.overdue_amount || school.due_amount || 0).toLocaleString('en-IN')}`} variant={(school.overdue_amount ?? 0) > 0 ? 'danger' : 'warn'} />
+                            </Link>
+                          )}
                           {school.lastActivity ? (
                             <span className="mt-0.5 block text-[11.5px] text-[var(--ink-3)]">{school.lastActivity}</span>
                           ) : null}

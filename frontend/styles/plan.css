@@ -1,0 +1,20 @@
+/* Settings > Plan & Billing, and the new-message form of Connect with eSkoolia */
+.plan-part { margin-top: 18px; }
+.plan-part > h2, .plan-pay h2 { margin: 0 0 8px; font-size: 15px; font-weight: 700; color: var(--ink-1); }
+.plan-part small, .plan-pay small { font-size: 12px; color: var(--ink-2); }
+.plan-part p, .plan-pay p { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+.plan-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 20px; margin: 0; }
+.plan-facts dt { font-size: 12px; color: var(--ink-2); }
+.plan-facts dd { margin: 1px 0 0; font-size: 13.5px; font-weight: 500; color: var(--ink-1); overflow-wrap: anywhere; }
+.plan-files { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.plan-pay { display: flex; flex-wrap: wrap; gap: 16px 28px; border-color: var(--warn); }
+.plan-pay[data-late] { border-color: var(--danger); }
+.plan-pay > :first-child { flex: 1 1 380px; min-width: 0; }
+.plan-pay__do { display: grid; align-content: start; justify-items: start; gap: 8px; }
+.plan-pay__do a { text-decoration: none; }
+.plan-pay__upi { display: none; }
+@media (pointer: coarse) { .plan-pay__upi { display: inline-flex; } }
+.connect-new { display: grid; align-content: start; gap: 14px; overflow-y: auto; padding: 16px; }
+.connect-new > * { max-width: 620px; }
+.msg-head :is(h2, p) a { color: inherit; }
+.msg-head p a { color: var(--pu-deep); }

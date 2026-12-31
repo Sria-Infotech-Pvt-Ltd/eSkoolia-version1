@@ -9,6 +9,7 @@ from apps.core.field_rules import FieldRulesMixin
 from apps.core.models import Holiday
 from apps.hr.models import LeaveType
 from apps.tenancy.models import SchoolTenant
+from apps.tenancy.states import REGIONS, region_of, state_code
 
 from .fields import _get_fernet
 from .models import (
@@ -45,6 +46,15 @@ class SchoolInfoSerializer(serializers.ModelSerializer):
             "logo_url", "brand_color",
         ]
         read_only_fields = ["school_id", "school_name", "school_code"]
+
+    def to_representation(self, instance):
+        """What was typed when the school was added, in the words of this form's lists, so nothing shows up empty."""
+        data = super().to_representation(instance)
+        data["state"] = state_code(data["state"]) or data["state"]
+        if data["region"] not in REGIONS:
+            data["region"] = region_of(data["state"])
+        data["board"] = (data["board"] or "").strip().upper().replace(" ", "_")
+        return data
 
 
 class LeavePolicySerializer(serializers.ModelSerializer):

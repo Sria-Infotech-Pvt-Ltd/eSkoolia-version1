@@ -8,7 +8,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ToastContainer } from 'react-toastify';
 import AuthGate from '@/components/layout/AuthGate';
 import { apiRequestWithRefresh } from '@/lib/api-auth';
-import { LayoutDashboard, Building2, CreditCard, FileText, Settings, LogOut, ChevronDown } from 'lucide-react';
+import { CONNECT_READ, fetchUnread } from '@/lib/connect-api';
+import { LayoutDashboard, Building2, CreditCard, FileText, Settings, LogOut, ChevronDown, MessageCircle } from 'lucide-react';
 import '@/styles/super-admin.css';
 import 'react-toastify/dist/ReactToastify.css';
 
@@ -25,6 +26,7 @@ const NAV_TABS = [
   { label: 'Dashboard',  href: '/super-admin/dashboard', icon: LayoutDashboard },
   { label: 'Schools',    href: '/super-admin/schools',   icon: Building2       },
   { label: 'Billing',    href: '/super-admin/billing',   icon: CreditCard      },
+  { label: 'Messages',   href: '/super-admin/messages',  icon: MessageCircle   },
   { label: 'Audit Log',  href: '/super-admin/audit',     icon: FileText        },
   { label: 'Policies',   href: '/super-admin/policies',  icon: Settings        },
 ];
@@ -39,6 +41,7 @@ export default function SuperAdminLayout({ children }: { children: ReactNode }) 
   const [me, setMe] = useState<MePayload | null>(null);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [unread, setUnread] = useState(0);
 
   const displayName = `${me?.first_name ?? ''} ${me?.last_name ?? ''}`.trim() || me?.username || 'Super Admin';
   const initials = displayName.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'SA';
@@ -63,6 +66,16 @@ export default function SuperAdminLayout({ children }: { children: ReactNode }) 
     void loadProfile();
     return () => { mounted = false; };
   }, [router, isLoginPage]);
+
+  useEffect(() => {
+    if (!isAuthorized) return;
+    const look = () => { if (document.visibilityState === 'visible') fetchUnread('platform').then(setUnread).catch(() => {}); }; // the menu works without the number
+    look();
+    const timer = setInterval(look, 30_000);
+    window.addEventListener('focus', look);
+    window.addEventListener(CONNECT_READ, look);
+    return () => { clearInterval(timer); window.removeEventListener('focus', look); window.removeEventListener(CONNECT_READ, look); };
+  }, [isAuthorized]);
 
   // The login page renders itself, full-page - skip the authorized-shell chrome entirely.
   if (isLoginPage) {
@@ -131,6 +144,9 @@ export default function SuperAdminLayout({ children }: { children: ReactNode }) 
                 >
                   <Icon size={15} strokeWidth={1.8} />
                   {label}
+                  {href === '/super-admin/messages' && unread > 0 && (
+                    <span aria-label={`${unread} unread`} style={{ minWidth: 18, padding: '1px 5px', borderRadius: 9, background: 'var(--danger)', color: '#fff', fontSize: 11, fontWeight: 700, textAlign: 'center' }}>{unread}</span>
+                  )}
                 </Link>
               );
             })}

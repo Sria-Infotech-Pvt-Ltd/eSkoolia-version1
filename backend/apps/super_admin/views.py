@@ -9,19 +9,16 @@ from __future__ import annotations
 import csv
 import io
 import json
-import os
 import secrets
 import string
 from datetime import timedelta
-from decimal import Decimal
 from uuid import uuid4
 
 import yaml
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Count, Q, Sum
-from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -31,11 +28,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from django_tenants.utils import schema_context
-
 from apps.core.client_ip import client_ip
+from apps.core.uploads import save_picture
 from apps.access_control.permission_classes import IsSuperAdmin
 from apps.hr.models import Staff
+from apps.reports.export_utils import _cell
 from apps.students.models import Student
 from apps.tenancy.audit import log_audit
 from apps.users.handoff import SECONDS, make_code
@@ -43,23 +40,20 @@ from apps.tenancy.models import (
     Domain,
     School,
     SchoolTenant,
-    SubscriptionPlan,
     SuperAdminInvoice,
-    SuperAdminInvoicePayment,
     SuperAdminPolicy,
     TenantAuditLog,
 )
-from apps.tenancy.super_admin.utils import build_invoice_number, current_month_range, previous_month_range, to_money
+from apps.tenancy import billing
+from apps.tenancy.notices import in_school
+from apps.tenancy.states import STATES, region_of, state_code, state_name
+from apps.tenancy.super_admin.utils import current_month_range, previous_month_range
 
 from .serializers import (
     AuditEventSerializer,
-    BillingMrrSerializer,
+    MEDIUMS,
+    SCHOOL_TYPES,
     DashboardDataSerializer,
-    InvoiceCreateSerializer,
-    InvoicePaymentCreateSerializer,
-    InvoicePaymentSerializer,
-    InvoiceSerializer,
-    InvoiceUpdateSerializer,
     POLICY_GROUP_METADATA,
     PolicyGroupSerializer,
     PolicySettingsSerializer,
@@ -68,9 +62,6 @@ from .serializers import (
     SchoolTenantDetailSerializer,
     SchoolTenantListSerializer,
     SchoolTenantUpdateSerializer,
-    SubscriptionPlanCreateSerializer,
-    SubscriptionPlanSerializer,
-    SubscriptionPlanUpdateSerializer,
 )
 
 
@@ -198,6 +189,25 @@ class SuperAdminBaseAPIView(APIView):
         serializer = serializer_class(page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
+    def _attach_live_counts(self, tenants):
+        """Today's students, staff and money due of these schools. Students and staff live in each school's own schema, so every school is asked."""
+        tenants = list(tenants)
+        due = {row["tenant_id"]: row for row in billing.owed(SuperAdminInvoice.objects.filter(tenant__in=tenants)).order_by().values("tenant_id").annotate(
+            due=Sum("due_amount"), late=Sum("due_amount", filter=Q(due_date__lt=timezone.localdate())))}
+        for tenant in tenants:
+            tenant.due_amount, tenant.overdue_amount = (due.get(tenant.pk, {}).get(key) or 0 for key in ("due", "late"))
+            tenant.live_student_count, tenant.live_active_student_count, tenant.live_staff_count = tenant.student_count or 0, 0, tenant.staff_count or 0
+            if not tenant.school_id or not tenant.schema_name:
+                continue
+            try:
+                with in_school(tenant):
+                    students = Student.objects.filter(school_id=tenant.school_id)
+                    tenant.live_student_count, tenant.live_active_student_count = students.count(), students.filter(status="active").count()
+                    tenant.live_staff_count = Staff.objects.filter(school_id=tenant.school_id).count()
+            except DatabaseError:  # a school whose schema is not ready must not empty the whole list
+                continue
+        return tenants
+
     def _normalize_school_payload(self, payload):
         if not isinstance(payload, dict):
             return payload
@@ -216,36 +226,6 @@ class SuperAdminBaseAPIView(APIView):
             if alias in normalized and canonical not in normalized:
                 normalized[canonical] = normalized[alias]
         return normalized
-
-
-def _safe_float(value) -> float:
-    if value is None:
-        return 0.0
-    return float(Decimal(str(value)))
-
-
-def _invoice_grand_total(invoice: SuperAdminInvoice) -> float:
-    tax_breakdown = invoice.tax_breakdown or {}
-    if isinstance(tax_breakdown, dict) and tax_breakdown.get("grand_total") is not None:
-        return _safe_float(tax_breakdown.get("grand_total"))
-
-    subtotal = _safe_float(tax_breakdown.get("subtotal"))
-    total_tax = _safe_float(tax_breakdown.get("total_tax"))
-    return subtotal + total_tax
-
-
-def _invoice_tax_total(invoice: SuperAdminInvoice) -> float:
-    tax_breakdown = invoice.tax_breakdown or {}
-    if isinstance(tax_breakdown, dict) and tax_breakdown.get("total_tax") is not None:
-        return _safe_float(tax_breakdown.get("total_tax"))
-
-    subtotal = _safe_float(tax_breakdown.get("subtotal"))
-    grand_total = _invoice_grand_total(invoice)
-    return max(grand_total - subtotal, 0.0)
-
-
-def _money_words(value: float) -> str:
-    return f"{value:.2f} INR"
 
 
 def _schema_name_for(subdomain_url: str) -> str:
@@ -275,11 +255,9 @@ def _safe_school_code(subdomain: str, length: int = 32) -> str:
 
 
 def _ensure_default_policies():
+    """Adds what is missing. A value the super user saved is never put back to the default."""
     for row in DEFAULT_POLICY_ROWS:
-        SuperAdminPolicy.objects.using("default").update_or_create(
-            key=row["key"],
-            defaults=row,
-        )
+        SuperAdminPolicy.objects.using("default").get_or_create(key=row["key"], defaults=row)
 
 
 def _policy_groups():
@@ -311,8 +289,6 @@ def normalize_board(value: str) -> str:
 class DashboardKPIView(SuperAdminBaseAPIView):
     def get(self, request):
         tenants = self._public_queryset(SchoolTenant)
-        invoices = self._public_queryset(SuperAdminInvoice).exclude(status="cancelled")
-
         total_schools = tenants.count()
         active_schools = tenants.exclude(status__in=["suspended", "archived", "pending"]).count()
 
@@ -334,12 +310,6 @@ class DashboardKPIView(SuperAdminBaseAPIView):
         # schemas would be both pointless and impossible (schema_context()
         # needs the django-tenants DB backend, which isn't installed in
         # monolithic mode) - skip it via nullcontext() instead.
-        from contextlib import nullcontext
-
-        from django_tenants.utils import schema_context
-
-        from apps.tenancy.context import is_multi_tenancy_enabled
-
         active_students = 0
         inactive_students = 0
         total_staff = 0
@@ -352,8 +322,7 @@ class DashboardKPIView(SuperAdminBaseAPIView):
             t_active = t_inactive = t_staff = t_current_new = t_previous_new = 0
             if tenant.school_id and tenant.schema_name:
                 try:
-                    schema_ctx = schema_context(tenant.schema_name) if is_multi_tenancy_enabled() else nullcontext()
-                    with schema_ctx:
+                    with in_school(tenant):
                         t_active = Student.objects.filter(school_id=tenant.school_id, status="active").count()
                         t_inactive = Student.objects.filter(school_id=tenant.school_id, status="inactive").count()
                         t_staff = Staff.objects.filter(school_id=tenant.school_id).count()
@@ -392,14 +361,7 @@ class DashboardKPIView(SuperAdminBaseAPIView):
         else:
             students_trend = 0.0
 
-        current_month_invoices = invoices.filter(invoice_date__gte=current_start, invoice_date__lt=current_end)
-        previous_month_invoices = invoices.filter(invoice_date__gte=previous_start, invoice_date__lt=previous_end)
-
-        current_mrr = sum(_invoice_grand_total(invoice) for invoice in current_month_invoices)
-        previous_mrr = sum(_invoice_grand_total(invoice) for invoice in previous_month_invoices)
-        mrr_trend = 0.0
-        if previous_mrr:
-            mrr_trend = round(((current_mrr - previous_mrr) / previous_mrr) * 100, 2)
+        figures = billing.figures()
 
         # Fix #12 – normalise board names and merge variants (e.g. "SSC AP" / "SSC_AP")
         _raw_board_rows = list(tenants.values("board").annotate(count=Count("id")))
@@ -417,7 +379,7 @@ class DashboardKPIView(SuperAdminBaseAPIView):
                 }
             )
 
-        overdue_invoices = invoices.filter(status="overdue").count()
+        overdue_invoices = figures["overdue_count"]
         blocked_tenants = tenants.filter(status__in=["suspended", "archived"]).count()
 
         # Fix #5 – prefetch all school names in a single query to eliminate N+1
@@ -444,49 +406,17 @@ class DashboardKPIView(SuperAdminBaseAPIView):
                 }
             )
 
-        _STATE_NAMES = {
-            '35': 'Andaman and Nicobar Islands', '37': 'Andhra Pradesh', '12': 'Arunachal Pradesh',
-            '18': 'Assam', '10': 'Bihar', '04': 'Chandigarh', '22': 'Chhattisgarh',
-            '26': 'Dadra and Nagar Haveli and Daman and Diu', '07': 'Delhi', '30': 'Goa',
-            '24': 'Gujarat', '06': 'Haryana', '02': 'Himachal Pradesh', '01': 'Jammu and Kashmir',
-            '20': 'Jharkhand', '29': 'Karnataka', '32': 'Kerala', '38': 'Ladakh',
-            '31': 'Lakshadweep', '23': 'Madhya Pradesh', '27': 'Maharashtra', '14': 'Manipur',
-            '17': 'Meghalaya', '15': 'Mizoram', '13': 'Nagaland', '21': 'Odisha',
-            '34': 'Puducherry', '03': 'Punjab', '08': 'Rajasthan', '11': 'Sikkim',
-            '33': 'Tamil Nadu', '36': 'Telangana', '16': 'Tripura', '09': 'Uttar Pradesh',
-            '05': 'Uttarakhand', '19': 'West Bengal',
-        }
-        _PLAN_PRICING = {
-            'starter': 4500, 'standard': 9000, 'premium': 19500,
-            'enterprise': 34500, 'trial': 0, 'custom': 0,
-        }
-
-        def normalize_state(value: str) -> str:
-            """Fix #10 – accept both GST numeric codes and full state names stored in SchoolTenant.state."""
-            if not value:
-                return "Unknown"
-            # If already a known state name, use it directly
-            if value in _STATE_NAMES.values():
-                return value
-            # Otherwise treat as a GST state code and look it up
-            return _STATE_NAMES.get(value.strip(), value)
-
         # current_month_students/previous_month_students/students_trend and the
         # per-state/per-plan student breakdowns were already computed in the
         # per-tenant-schema loop above (_state_groups/_plan_groups) - see the
         # comment there for why this can no longer be one SQL query/subquery.
 
-        # Fix #6 – compute actual MRR per plan from current-month invoices
-        # Fall back to _PLAN_PRICING estimate only for plans that have no invoices yet
-        actual_mrr_by_plan: dict = {}
-        for inv in current_month_invoices.select_related("tenant"):
-            plan_key = (inv.tenant.plan if inv.tenant else "trial").lower()
-            actual_mrr_by_plan[plan_key] = actual_mrr_by_plan.get(plan_key, 0.0) + _invoice_grand_total(inv)
+        income_by_plan = billing.recurring_by_plan()
 
         state_breakdown = []
         for code, agg in sorted(_state_groups.items(), key=lambda kv: -kv[1]["count"]):
             state_breakdown.append({
-                "state": normalize_state(code),  # Fix #10
+                "state": state_name(code) or "Unknown",
                 "code": code,
                 "count": agg["count"],
                 "students": agg["students"],
@@ -495,15 +425,10 @@ class DashboardKPIView(SuperAdminBaseAPIView):
         plan_breakdown = []
         for plan_key, agg in sorted(_plan_groups.items(), key=lambda kv: -kv[1]["count"]):
             plan_count = agg["count"]
-            # Fix #6 – prefer actual invoice revenue; fall back to plan pricing for new installs with no invoices
-            if plan_key in actual_mrr_by_plan:
-                mrr_val = actual_mrr_by_plan[plan_key]
-            else:
-                mrr_val = float(plan_count * _PLAN_PRICING.get(plan_key, 0))
             plan_breakdown.append({
                 "plan": plan_key.capitalize(),
                 "count": plan_count,
-                "mrr": mrr_val,
+                "mrr": billing.money(income_by_plan.get(plan_key)),
                 "students": agg["students"],
             })
 
@@ -515,17 +440,18 @@ class DashboardKPIView(SuperAdminBaseAPIView):
             "inactiveStudents": inactive_students,
             "totalStaff": total_staff,
             "mrr": {
-                "current": to_money(current_mrr),
-                "previous": to_money(previous_mrr),
-                "trend": mrr_trend,
+                "current": figures["current_mrr"],
+                "previous": figures["previous_mrr"],
+                "trend": figures["trend_percent"],
             },
             "alertCount": overdue_invoices + blocked_tenants,
             "overdueCount": overdue_invoices,
             "blockedCount": blocked_tenants,
+            "gstCollected": figures["gst_collected"],
             "boardBreakdown": board_breakdown,
             "trends": {
                 "students": students_trend,  # Fix #7 – real MoM enrollment change
-                "mrr": mrr_trend,
+                "mrr": figures["trend_percent"],
             },
             "recentEvents": recent_events,
             "stateBreakdown": state_breakdown,
@@ -595,10 +521,12 @@ class SchoolTenantListView(SuperAdminBaseAPIView):
             elif status_value == "archived":
                 queryset = queryset.filter(status="archived")
 
-        for field in ["plan", "board", "region", "state"]:
+        for field in ["plan", "board", "region"]:
             value = self.request.query_params.get(field)
             if value:
                 queryset = queryset.filter(**{field: value})
+        if state := self.request.query_params.get("state"):  # saved as a code or as a name
+            queryset = queryset.filter(Q(state__iexact=state) | Q(state__iexact=state_name(state)) | Q(state=state_code(state) or state))
 
         ordering = self.request.query_params.get("ordering")
         if ordering:
@@ -612,26 +540,10 @@ class SchoolTenantListView(SuperAdminBaseAPIView):
         # ── Health-flag filter ────────────────────────────────────────────────
         health_flag = self.request.query_params.get("health_flag")
         if health_flag:
-            today = timezone.now().date()
             if health_flag == "billing_overdue":
-                overdue_ids = (
-                    SuperAdminInvoice.objects.using("default")
-                    .filter(
-                        Q(status="overdue")
-                        | Q(due_date__lt=today, status__in=["draft", "sent"])
-                    )
-                    .exclude(tenant__isnull=True)
-                    .values_list("tenant_id", flat=True)
-                )
-                queryset = queryset.filter(pk__in=list(overdue_ids))
+                queryset = queryset.filter(pk__in=billing.overdue().values("tenant_id"))
             elif health_flag == "trial_ending":
-                cutoff_start = today - timedelta(days=37)
-                cutoff_end = today - timedelta(days=23)
-                queryset = queryset.filter(
-                    plan="trial",
-                    provisioned_at__date__gte=cutoff_start,
-                    provisioned_at__date__lte=cutoff_end,
-                )
+                queryset = queryset.filter(self._trial_ending())
             elif health_flag == "gstin_missing":
                 queryset = queryset.filter(Q(gstin="") | Q(gstin__isnull=True))
             elif health_flag == "storage_80":
@@ -640,29 +552,18 @@ class SchoolTenantListView(SuperAdminBaseAPIView):
 
         return queryset
 
+    @staticmethod
+    def _trial_ending():
+        """The trial ends within two weeks. Schools added before the end date was kept are taken as on a 30-day trial."""
+        today = timezone.localdate()
+        return Q(trial_ends_at__range=(today, today + timedelta(days=14))) | Q(
+            trial_ends_at__isnull=True, plan="trial", provisioned_at__date__gte=today - timedelta(days=30), provisioned_at__date__lte=today - timedelta(days=16))
+
     def _health_flags_counts(self):
         """Return health-flag counts over ALL non-archived tenants."""
-        today = timezone.now().date()
         base = self._public_queryset(SchoolTenant).exclude(status="archived")
-
-        overdue_ids = (
-            SuperAdminInvoice.objects.using("default")
-            .filter(
-                Q(status="overdue")
-                | Q(due_date__lt=today, status__in=["draft", "sent"])
-            )
-            .exclude(tenant__isnull=True)
-            .values_list("tenant_id", flat=True)
-        )
-        billing_overdue = base.filter(pk__in=list(overdue_ids)).count()
-
-        cutoff_start = today - timedelta(days=37)
-        cutoff_end = today - timedelta(days=23)
-        trial_ending = base.filter(
-            plan="trial",
-            provisioned_at__date__gte=cutoff_start,
-            provisioned_at__date__lte=cutoff_end,
-        ).count()
+        billing_overdue = base.filter(pk__in=billing.overdue().values("tenant_id")).count()
+        trial_ending = base.filter(self._trial_ending()).count()
 
         gstin_missing = base.filter(Q(gstin="") | Q(gstin__isnull=True)).count()
 
@@ -685,46 +586,11 @@ class SchoolTenantListView(SuperAdminBaseAPIView):
             "archived":  base.filter(status="archived").count(),
         }
 
-    def _attach_live_counts(self, tenants):
-        """Count students/staff by visiting each tenant's own schema directly -
-        Student/Staff live inside each school's own Postgres schema when
-        multi-tenancy is enabled, so there's no single shared table a SQL
-        query could aggregate across all of them at once. Only called on the
-        current page's items (not every tenant), to keep this to a handful of
-        schema switches per request. When MULTI_TENANCY_ENABLED is off, every
-        school already shares the one schema, so schema_context() is skipped
-        via nullcontext() - see the matching comment in DashboardKPIView.get()."""
-        from contextlib import nullcontext
-
-        from django_tenants.utils import schema_context
-
-        from apps.tenancy.context import is_multi_tenancy_enabled
-
-        tenants = list(tenants)
-        for tenant in tenants:
-            if not tenant.school_id or not tenant.schema_name:
-                tenant.live_student_count = tenant.student_count or 0
-                tenant.live_active_student_count = 0
-                tenant.live_staff_count = tenant.staff_count or 0
-                continue
-            try:
-                schema_ctx = schema_context(tenant.schema_name) if is_multi_tenancy_enabled() else nullcontext()
-                with schema_ctx:
-                    tenant.live_student_count = Student.objects.filter(school_id=tenant.school_id).count()
-                    tenant.live_active_student_count = Student.objects.filter(
-                        school_id=tenant.school_id, status="active"
-                    ).count()
-                    tenant.live_staff_count = Staff.objects.filter(school_id=tenant.school_id).count()
-            except Exception:
-                tenant.live_student_count = tenant.student_count or 0
-                tenant.live_active_student_count = 0
-                tenant.live_staff_count = tenant.staff_count or 0
-        return tenants
-
     def get(self, request):
         paginator = SuperAdminPagination()
         page = paginator.paginate_queryset(self.get_queryset(), request, view=self)
-        self._attach_live_counts(page)
+        if request.query_params.get("brief") != "1":  # a list to choose a school from needs no counts
+            self._attach_live_counts(page)
         serializer = SchoolTenantListSerializer(page, many=True)
         resp = paginator.get_paginated_response(serializer.data)
         resp.data["health_flags_counts"] = self._health_flags_counts()
@@ -769,15 +635,15 @@ class SchoolTenantExportXlsxView(SchoolTenantListView):
             ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = width
 
         row_align = Alignment(vertical="center")
-        for row_idx, school in enumerate(qs.iterator(chunk_size=500), start=2):
+        for row_idx, school in enumerate(self._attach_live_counts(qs), start=2):
             provisioned = (
-                school.provisioned_at.strftime("%d/%m/%Y %H:%M")
+                timezone.localtime(school.provisioned_at).strftime("%d/%m/%Y %H:%M")
                 if school.provisioned_at else "-"
             )
             row_data = [
                 school.name or "-",
                 school.tenant_id or "-",
-                school.state or "-",
+                state_name(school.state) or "-",
                 school.board or "-",
                 school.plan or "-",
                 school.status or "-",
@@ -787,7 +653,7 @@ class SchoolTenantExportXlsxView(SchoolTenantListView):
                 provisioned,
             ]
             for col_idx, value in enumerate(row_data, start=1):
-                cell = ws.cell(row=row_idx, column=col_idx, value=value)
+                cell = ws.cell(row=row_idx, column=col_idx, value=_cell(value))
                 cell.alignment = row_align
 
         ws.freeze_panes = "A2"
@@ -813,6 +679,14 @@ def _generate_unique_tenant_id(queryset, max_attempts: int = 5) -> str:
         if not queryset.filter(tenant_id=candidate).exists():
             return candidate
     raise ValueError("Could not generate a unique tenant_id after multiple attempts.")
+
+
+def _trial_end(tenant):
+    """The last free day, counted from the go-live date or the day the school was added."""
+    if not tenant.trial_days:
+        return None
+    start = tenant.go_live_date or (timezone.localdate(tenant.provisioned_at) if tenant.provisioned_at else timezone.localdate())
+    return start + timedelta(days=tenant.trial_days - 1)
 
 
 class SchoolTenantProvisionView(SuperAdminBaseAPIView):
@@ -853,7 +727,7 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                     provisioned_at=timezone.now(),
                     board=data["board"],
                     state=data["state"],
-                    region=data.get("shard_region") or "default",
+                    region=region_of(data["state"]) or "default",
                     seats=data.get("seats") or 0,
                     student_count=0,
                     staff_count=0,
@@ -868,7 +742,15 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                     city=data.get("city") or "",
                     pin_code=data.get("pin_code") or "",
                     affiliation_number=data.get("affiliation_number") or "",
+                    **{field: data[field] for field in (
+                        "school_type", "medium_of_instruction", "year_established", "motto", "school_phone", "school_email", "website",
+                        "student_seat_limit", "staff_seat_limit", "storage_cap_gb", "trial_days", "go_live_date", "billing_cycle")},
                 )
+                if tenant.trial_days is None:
+                    plan = billing.plan_of(tenant)
+                    tenant.trial_days = plan.default_trial_days if plan else None
+                tenant.trial_ends_at = _trial_end(tenant)
+                tenant.save(update_fields=["trial_days", "trial_ends_at"])
 
                 # 2. Create ERP School record (used for login + data isolation)
                 school_code = _safe_school_code(subdomain)
@@ -979,64 +861,60 @@ class SchoolTenantProvisionView(SuperAdminBaseAPIView):
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
-            # 6. Seed a current academic year (Apr–Mar cycle). Without this, every
-            #    academic-year-scoped feature (attendance, fees, homework, timetable,
-            #    lesson planning, etc.) has nothing to attach to until a school admin
-            #    manually creates one in Settings — which is easy to miss right after
-            #    signup. 7. Optional SMTP configuration, same idea - a school works
-            #    fine without it. Both run inside the tenant's own schema now that it
-            #    exists, and both are best-effort: a failure here is logged, not
-            #    fatal, since the school itself was already provisioned successfully.
-            from django_tenants.utils import schema_context
-            import logging
+        # 6. Seed a current academic year (Apr–Mar cycle). Without this, every
+        #    academic-year-scoped feature (attendance, fees, homework, timetable,
+        #    lesson planning, etc.) has nothing to attach to until a school admin
+        #    manually creates one in Settings — which is easy to miss right after
+        #    signup. 7. Optional SMTP configuration, same idea - a school works
+        #    fine without it. Both run inside the tenant's own schema now that it
+        #    exists, and both are best-effort: a failure here is logged, not
+        #    fatal, since the school itself was already provisioned successfully.
+        import logging
 
-            with schema_context(tenant.schema_name):
-                seed_new_school(erp_school)
-
-                try:
-                    from apps.core.models import AcademicYear
-                    today = timezone.localdate()
-                    year_start = today.year if today.month >= 4 else today.year - 1
-                    AcademicYear.objects.get_or_create(
-                        school=erp_school,
-                        name=f"{year_start}-{year_start + 1}",
-                        defaults={
-                            "board": data["board"] if data.get("board") in dict(AcademicYear.BOARD_CHOICES) else None,
-                            "start_date": f"{year_start}-04-01",
-                            "end_date": f"{year_start + 1}-03-31",
-                            "is_current": True,
-                            "is_active": True,
-                        },
-                    )
-                except Exception as exc:
-                    logging.getLogger(__name__).warning(
-                        f"Failed to seed academic year for {tenant.tenant_id}: {exc}"
-                    )
-
-                smtp_host = (data.get("smtp_host") or "").strip()
-                smtp_from_email = (data.get("smtp_from_email") or "").strip()
-                if smtp_host and smtp_from_email:
-                    try:
-                        from apps.settings.models import SchoolSMTPSettings
-                        smtp_settings = SchoolSMTPSettings.objects.create(
-                            school=erp_school,
-                            name="Primary",
-                            host=smtp_host,
-                            port=data.get("smtp_port") or 587,
-                            username=data.get("smtp_username") or "",
-                            password=data.get("smtp_password") or "",
-                            use_tls=data.get("smtp_use_tls", True),
-                            from_email=smtp_from_email,
-                            sender_name=data.get("smtp_sender_name") or "",
-                        )
-                        smtp_settings.activate()
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning(
-                            f"Failed to seed SMTP settings for {tenant.tenant_id}: {exc}"
-                        )
-        else:
+        with in_school(tenant):
             seed_new_school(erp_school)
 
+            try:
+                from apps.core.models import AcademicYear
+                today = timezone.localdate()
+                year_start = today.year if today.month >= 4 else today.year - 1
+                AcademicYear.objects.get_or_create(
+                    school=erp_school,
+                    name=f"{year_start}-{year_start + 1}",
+                    defaults={
+                        "board": data["board"] if data.get("board") in dict(AcademicYear.BOARD_CHOICES) else None,
+                        "start_date": f"{year_start}-04-01",
+                        "end_date": f"{year_start + 1}-03-31",
+                        "is_current": True,
+                        "is_active": True,
+                    },
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    f"Failed to seed academic year for {tenant.tenant_id}: {exc}"
+                )
+
+            smtp_host = (data.get("smtp_host") or "").strip()
+            smtp_from_email = (data.get("smtp_from_email") or "").strip()
+            if smtp_host and smtp_from_email:
+                try:
+                    from apps.settings.models import SchoolSMTPSettings
+                    smtp_settings = SchoolSMTPSettings.objects.create(
+                        school=erp_school,
+                        name="Primary",
+                        host=smtp_host,
+                        port=data.get("smtp_port") or 587,
+                        username=data.get("smtp_username") or "",
+                        password=data.get("smtp_password") or "",
+                        use_tls=data.get("smtp_use_tls", True),
+                        from_email=smtp_from_email,
+                        sender_name=data.get("smtp_sender_name") or "",
+                    )
+                    smtp_settings.activate()
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        f"Failed to seed SMTP settings for {tenant.tenant_id}: {exc}"
+                    )
         log_audit(
             action="school.provision",
             tenant_id=tenant.tenant_id,
@@ -1075,14 +953,29 @@ class SchoolTenantDetailView(SuperAdminBaseAPIView):
             raise NotFound(f"School '{tenant_id}' not found.")
 
     def get(self, request, tenant_id):
-        tenant = self.get_object(tenant_id)
-        return Response(SchoolTenantDetailSerializer(tenant).data)
+        return self.shown(self.get_object(tenant_id))
+
+    def shown(self, tenant):
+        return Response(SchoolTenantDetailSerializer(self._attach_live_counts([tenant])[0]).data)
 
     def patch(self, request, tenant_id):
         tenant = self.get_object(tenant_id)
         serializer = SchoolTenantUpdateSerializer(tenant, data=self._normalize_school_payload(request.data), partial=True)
         serializer.is_valid(raise_exception=True)
-        updated = serializer.save()
+        changed = serializer.validated_data
+        with transaction.atomic():
+            updated = serializer.save()
+            also = []
+            if {"trial_days", "go_live_date"} & changed.keys() and "trial_ends_at" not in changed:
+                updated.trial_ends_at = _trial_end(updated)
+                also.append("trial_ends_at")
+            if "state" in changed and "region" not in changed:
+                updated.region = region_of(updated.state) or updated.region
+                also.append("region")
+            if also:
+                updated.save(update_fields=also)
+            if "name" in changed and updated.school_id:  # the name the school's own screens and papers show
+                School.objects.filter(pk=updated.school_id).update(name=updated.name)
 
         # Keep School.is_active in sync with the tenant status.
         if "status" in serializer.validated_data and updated.school_id:
@@ -1101,7 +994,7 @@ class SchoolTenantDetailView(SuperAdminBaseAPIView):
             },
         )
 
-        return Response(SchoolTenantDetailSerializer(updated).data)
+        return self.shown(updated)
 
     def delete(self, request, tenant_id):
         """Archive a school. This is intentionally reversible (see `restore` via
@@ -1128,6 +1021,13 @@ class SchoolTenantDetailView(SuperAdminBaseAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _school_of(tenant):
+    """The school behind a tenant record. The address is only asked for old records without the link."""
+    if tenant.school_id:
+        return tenant.school
+    return School.objects.filter(subdomain__iexact=tenant.subdomain_url).first() if tenant.subdomain_url else None
+
+
 class SchoolImpersonateView(SuperAdminBaseAPIView):
     """Returns the link that opens a school as its admin. See apps/users/handoff.py."""
 
@@ -1138,42 +1038,13 @@ class SchoolImpersonateView(SuperAdminBaseAPIView):
             return Response({"detail": "Tenant not found."}, status=status.HTTP_404_NOT_FOUND)
 
         User = get_user_model()
-        target_username = request.data.get("username")
-        target = None
-
-        from apps.tenancy.context import is_multi_tenancy_enabled
-
-        # Resolve the ERP school so we can scope the user query correctly.
-        erp_school = School.objects.filter(subdomain__iexact=tenant.subdomain_url).first()
-
-        def _find_target():
-            # In multi-tenancy enabled mode, Django Tenants handles data isolation so User.objects gets the tenant's users.
-            # But the user model might still run query within the context. Let's filter on the schema context correctly.
-            if is_multi_tenancy_enabled():
-                # django-tenants handles narrowing down User.objects to the active schema
-                qs = User.objects.filter(is_active=True)
-            else:
-                qs = User.objects.filter(is_active=True, school=erp_school) if erp_school else User.objects.none()
-            
-            if target_username:
-                return qs.filter(username=target_username).first()
-            return qs.order_by("-is_school_admin", "id").first()
-
-        if is_multi_tenancy_enabled():
-            with schema_context(tenant.schema_name):
-                target = _find_target()
-                if target is None:
-                    return Response(
-                        {"detail": "No active staff user found for this tenant."},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
-        else:
-            target = _find_target()
-            if target is None:
-                return Response(
-                    {"detail": "No active staff user found for this tenant."},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
+        # Accounts of every school are in one table, also in schema mode, so the school is always asked for.
+        accounts = User.objects.filter(is_active=True, is_superuser=False, school=_school_of(tenant), school__isnull=False)
+        if username := request.data.get("username"):
+            accounts = accounts.filter(username=username)
+        target = accounts.order_by("-is_school_admin", "id").first()
+        if target is None:
+            return Response({"detail": "No active staff user found for this tenant."}, status=status.HTTP_404_NOT_FOUND)
 
         scheme = "https" if request.is_secure() else "http"
         raw_host = request.get_host()
@@ -1221,8 +1092,7 @@ class SchoolResetAdminPasswordView(SuperAdminBaseAPIView):
 
         User = get_user_model()
 
-        # Resolve the ERP School record linked to this tenant via subdomain
-        erp_school = School.objects.filter(subdomain__iexact=tenant.subdomain_url).first()
+        erp_school = _school_of(tenant)
         if not erp_school:
             return Response(
                 {"detail": "No ERP school record found for this tenant."},
@@ -1273,40 +1143,14 @@ class SchoolLogoUploadView(SuperAdminBaseAPIView):
     """Upload or replace a school's logo image."""
 
     parser_classes = [parsers.MultiPartParser, parsers.FormParser]
-    _ALLOWED_MIME = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"}
-    _MAX_BYTES = 5 * 1024 * 1024  # 5 MB
-
     def post(self, request, tenant_id: str):
         school = get_object_or_404(
             self._public_queryset(SchoolTenant), tenant_id=tenant_id
         )
-        logo = request.FILES.get("logo")
-        if not logo:
-            return Response(
-                {"error": "No file provided."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if logo.content_type not in self._ALLOWED_MIME:
-            return Response(
-                {"error": "Only PNG, JPEG, WEBP, GIF, or SVG images are allowed."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if logo.size > self._MAX_BYTES:
-            return Response(
-                {"error": "File size exceeds 5 MB limit."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        ext = os.path.splitext(logo.name)[1].lower() or ".png"
-        upload_dir = os.path.join(settings.MEDIA_ROOT, "school_logos")
-        os.makedirs(upload_dir, exist_ok=True)
-        filename = f"{tenant_id}{ext}"
-        file_path = os.path.join(upload_dir, filename)
-        with open(file_path, "wb+") as dest:
-            for chunk in logo.chunks():
-                dest.write(chunk)
-
-        logo_url = f"{settings.MEDIA_URL}school_logos/{filename}"
+        try:
+            logo_url = save_picture(request.FILES.get("logo"), "school_logos", tenant_id)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         school.logo_url = logo_url
         school.save(update_fields=["logo_url"])
 
@@ -1415,382 +1259,6 @@ class AuditLogExportView(SuperAdminBaseAPIView):
         return response
 
 
-class BillingInvoiceListCreateView(SuperAdminBaseAPIView):
-    def get_queryset(self):
-        queryset = self._public_queryset(SuperAdminInvoice).order_by("-invoice_date", "-created_at")
-
-        status_filter = self.request.query_params.get("status")
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-
-        school_name = self.request.query_params.get("school_name")
-        if school_name:
-            queryset = queryset.filter(school_name__icontains=school_name)
-
-        tenant_id = self.request.query_params.get("tenant_id")
-        if tenant_id:
-            queryset = queryset.filter(tenant__tenant_id=tenant_id)
-
-        search = self.request.query_params.get("search")
-        if search:
-            queryset = queryset.filter(
-                Q(invoice_number__icontains=search)
-                | Q(school_name__icontains=search)
-                | Q(buyer_name__icontains=search)
-                | Q(tenant__tenant_id__icontains=search)
-            )
-
-        date_from = self.request.query_params.get("date_from")
-        if date_from:
-            queryset = queryset.filter(invoice_date__gte=date_from)
-
-        date_to = self.request.query_params.get("date_to")
-        if date_to:
-            queryset = queryset.filter(invoice_date__lte=date_to)
-
-        return queryset
-
-    def get(self, request):
-        return self._paginate(request, self.get_queryset(), InvoiceSerializer)
-
-    def post(self, request):
-        # Allow callers to explicitly override the duplicate guard when they
-        # have confirmed the intent (e.g. correction invoice, multi-license).
-        force = str(request.data.get("force", "")).lower() in ("true", "1", "yes")
-
-        serializer = InvoiceCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        tenant = None
-        if data.get("tenant_id"):
-            tenant = self._public_queryset(SchoolTenant).filter(tenant_id=data["tenant_id"]).first()
-
-        # ── Duplicate invoice guard ─────────────────────────────────────────
-        # For a given school, billing month, and plan (matched by first line
-        # item description), only one active invoice should exist.  Return
-        # 409 so the UI can surface the conflict and ask for confirmation
-        # before re-submitting with force=true.
-        if tenant and not force:
-            inv_year = data["invoice_date"].year
-            inv_month = data["invoice_date"].month
-            first_desc = (
-                data["line_items"][0].get("description", "").strip()
-                if data["line_items"]
-                else ""
-            )
-            existing_qs = (
-                self._public_queryset(SuperAdminInvoice)
-                .filter(tenant=tenant, invoice_date__year=inv_year, invoice_date__month=inv_month)
-                .exclude(status="cancelled")
-            )
-            conflict = None
-            for inv in existing_qs:
-                inv_desc = (inv.line_items[0].get("description", "").strip() if inv.line_items else "")
-                if not first_desc or inv_desc == first_desc:
-                    conflict = inv
-                    break
-            if conflict:
-                return Response(
-                    {
-                        "code": "duplicate_invoice",
-                        "detail": (
-                            f"Invoice {conflict.invoice_number} already exists for "
-                            f"{conflict.school_name} for "
-                            f"{data['invoice_date'].strftime('%B %Y')}. "
-                            "Void/cancel the existing invoice first, or pass force=true to override."
-                        ),
-                        "existing_invoice": {
-                            "id": str(conflict.id),
-                            "invoice_number": conflict.invoice_number,
-                            "status": conflict.status,
-                        },
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
-        # ── End duplicate guard ─────────────────────────────────────────────
-
-        line_items = data["line_items"]
-        subtotal = sum(_safe_float(item.get("amount")) for item in line_items)
-        tax_breakdown = data.get("tax_breakdown") or {}
-        if not tax_breakdown:
-            tax_total = sum(_safe_float(item.get("gst_amount")) for item in line_items)
-            grand_total = subtotal + tax_total
-            tax_breakdown = {
-                "subtotal": to_money(subtotal),
-                "igst": to_money(tax_total),
-                "cgst": 0,
-                "sgst": 0,
-                "total_tax": to_money(tax_total),
-                "grand_total": to_money(grand_total),
-                "amount_in_words": _money_words(grand_total),
-            }
-
-        try:
-            invoice = self._public_queryset(SuperAdminInvoice).create(
-                invoice_number=data.get("invoice_number") or build_invoice_number(),
-                tenant=tenant,
-                school_name=data["school_name"],
-                invoice_date=data["invoice_date"],
-                due_date=data["due_date"],
-                status=data.get("status") or "draft",
-                seller_name=data["seller_name"],
-                seller_gstin=data.get("seller_gstin") or "",
-                seller_state=data["seller_state"],
-                buyer_name=data["buyer_name"],
-                buyer_gstin=data.get("buyer_gstin") or "",
-                buyer_state=data["buyer_state"],
-                line_items=line_items,
-                tax_breakdown=tax_breakdown,
-                notes=data.get("notes") or "",
-                terms_conditions=data.get("terms_conditions") or "",
-                reverse_charge=data.get("reverse_charge") or False,
-            )
-        except IntegrityError:
-            return Response(
-                {"error": {"code": "duplicate_invoice", "message": "Invoice number already exists."}},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        log_audit(
-            action="invoice.generated",
-            tenant_id=tenant.tenant_id if tenant else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={"school_name": invoice.school_name, "invoice_number": invoice.invoice_number, "status": invoice.status},
-        )
-
-        return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
-
-
-class BillingMRRView(SuperAdminBaseAPIView):
-    def get(self, request):
-        invoices = self._public_queryset(SuperAdminInvoice).exclude(status="cancelled")
-        current_start, current_end = current_month_range()
-        previous_start, previous_end = previous_month_range()
-
-        current_month = invoices.filter(invoice_date__gte=current_start, invoice_date__lt=current_end)
-        previous_month = invoices.filter(invoice_date__gte=previous_start, invoice_date__lt=previous_end)
-
-        current_mrr = sum(_invoice_grand_total(invoice) for invoice in current_month)
-        previous_mrr = sum(_invoice_grand_total(invoice) for invoice in previous_month)
-
-        gst_collected = sum(_invoice_tax_total(invoice) for invoice in current_month if invoice.status == "paid")
-        # Outstanding = sum of remaining due on every non-cancelled invoice.
-        # Includes partially_paid invoices (only the unpaid remainder counts).
-        outstanding_amount = float(
-            invoices.filter(status__in=["draft", "sent", "partially_paid", "overdue"])
-            .aggregate(total=Coalesce(Sum("due_amount"), Decimal("0")))["total"]
-        )
-        at_risk_amount = float(
-            invoices.filter(status="overdue")
-            .aggregate(total=Coalesce(Sum("due_amount"), Decimal("0")))["total"]
-        )
-
-        trend_percent = 0.0
-        if previous_mrr:
-            trend_percent = round(((current_mrr - previous_mrr) / previous_mrr) * 100, 2)
-
-        payload = {
-            "current_mrr": to_money(current_mrr),
-            "previous_mrr": to_money(previous_mrr),
-            "gst_collected": to_money(gst_collected),
-            "outstanding_amount": to_money(outstanding_amount),
-            "at_risk_amount": to_money(at_risk_amount),
-            "trend_percent": trend_percent,
-        }
-        return Response(BillingMrrSerializer(payload).data)
-
-
-class BillingPlansView(SuperAdminBaseAPIView):
-    """Subscription plans catalog for the Super Admin billing screen.
-
-    Plans are persisted in `tenancy.SubscriptionPlan`. GST 18% under SAC
-    998313 (Education software) is applied at invoice time, not stored
-    on the plan.
-    """
-
-    CATALOG_META = {
-        "gst_percent": 18,
-        "sac_code": "998313",
-        "sac_description": "Education software",
-        "currency": "INR",
-    }
-
-    def get(self, request):
-        plans = SubscriptionPlan.objects.filter(is_active=True).order_by(
-            "sort_order", "price_inr", "name"
-        )
-        return Response({
-            "plans": SubscriptionPlanSerializer(plans, many=True).data,
-            **self.CATALOG_META,
-        })
-
-    def post(self, request):
-        serializer = SubscriptionPlanCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        plan = SubscriptionPlan.objects.create(
-            code=data["code"],
-            name=data["name"],
-            description=data.get("description", ""),
-            price_inr=data["price_inr"],
-            billing_cycle=data.get("billing_cycle", "monthly"),
-            popular=data.get("popular", False),
-            features=data.get("features", []),
-            sort_order=data.get("sort_order", 0),
-            is_active=data.get("is_active", True),
-            sac_code=data.get("sac_code", "998313"),
-        )
-
-        log_audit(
-            action="plan.created",
-            actor_user=request.user if request.user.is_authenticated else None,
-            status="success",
-            details={
-                "code": plan.code,
-                "name": plan.name,
-                "price_inr": str(plan.price_inr),
-                "billing_cycle": plan.billing_cycle,
-            },
-        )
-
-        return Response(
-            SubscriptionPlanSerializer(plan).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-
-class BillingPlanDetailView(SuperAdminBaseAPIView):
-    """Update or delete a single subscription plan by code."""
-
-    def _get(self, code):
-        try:
-            return SubscriptionPlan.objects.get(code=code)
-        except SubscriptionPlan.DoesNotExist:
-            return None
-
-    def patch(self, request, code):
-        plan = self._get(code)
-        if plan is None:
-            return Response({"detail": "Plan not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        serializer = SubscriptionPlanUpdateSerializer(data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        for field, value in serializer.validated_data.items():
-            setattr(plan, field, value)
-        plan.save()
-
-        log_audit(
-            action="plan.updated",
-            actor_user=request.user if request.user.is_authenticated else None,
-            status="success",
-            details={"code": plan.code, "fields": list(serializer.validated_data.keys())},
-        )
-        return Response(SubscriptionPlanSerializer(plan).data)
-
-    def delete(self, request, code):
-        plan = self._get(code)
-        if plan is None:
-            return Response({"detail": "Plan not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        # Soft-delete: mark inactive — plan disappears from catalog,
-        # historical invoices and school associations remain intact.
-        plan.is_active = False
-        plan.save(update_fields=["is_active", "updated_at"])
-
-        log_audit(
-            action="plan.archived",
-            actor_user=request.user if request.user.is_authenticated else None,
-            status="success",
-            details={"code": plan.code, "name": plan.name, "price_inr": str(plan.price_inr)},
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class BillingGSTR1ExportView(SuperAdminBaseAPIView):
-    def get(self, request):
-        from datetime import datetime
-        import openpyxl
-        from openpyxl.styles import Alignment, Font, PatternFill
-
-        queryset = BillingInvoiceListCreateView()
-        queryset.request = request
-        invoices = queryset.get_queryset()
-
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "GSTR-1 Report"
-
-        headers = [
-            "Invoice Number",
-            "School Name",
-            "Tenant ID",
-            "Buyer GSTIN",
-            "Place of Supply",
-            "Invoice Date",
-            "Due Date",
-            "Status",
-            "Subtotal (₹)",
-            "IGST (₹)",
-            "CGST (₹)",
-            "SGST (₹)",
-            "Total Tax (₹)",
-            "Grand Total (₹)",
-        ]
-
-        header_fill = PatternFill(start_color="5B4FCF", end_color="5B4FCF", fill_type="solid")
-        header_font = Font(color="FFFFFF", bold=True, size=11)
-        header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
-
-        for col_idx, header in enumerate(headers, start=1):
-            cell = ws.cell(row=1, column=col_idx, value=header)
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = header_align
-
-        ws.row_dimensions[1].height = 30
-
-        col_widths = [24, 28, 18, 20, 18, 14, 14, 10, 16, 14, 14, 14, 14, 16]
-        for col_idx, width in enumerate(col_widths, start=1):
-            ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = width
-
-        row_align = Alignment(vertical="center")
-        for row_idx, invoice in enumerate(invoices, start=2):
-            tax = invoice.tax_breakdown or {}
-            ws.cell(row=row_idx, column=1,  value=invoice.invoice_number).alignment = row_align
-            ws.cell(row=row_idx, column=2,  value=invoice.school_name or "-").alignment = row_align
-            ws.cell(row=row_idx, column=3,  value=(invoice.tenant.tenant_id if invoice.tenant_id and invoice.tenant else "-")).alignment = row_align
-            ws.cell(row=row_idx, column=4,  value=invoice.buyer_gstin or "Unregistered").alignment = row_align
-            ws.cell(row=row_idx, column=5,  value=invoice.buyer_state or "-").alignment = row_align
-            ws.cell(row=row_idx, column=6,  value=str(invoice.invoice_date) if invoice.invoice_date else "-").alignment = row_align
-            ws.cell(row=row_idx, column=7,  value=str(invoice.due_date) if invoice.due_date else "-").alignment = row_align
-            ws.cell(row=row_idx, column=8,  value=invoice.status or "-").alignment = row_align
-            ws.cell(row=row_idx, column=9,  value=float(tax.get("subtotal", 0))).alignment = row_align
-            ws.cell(row=row_idx, column=10, value=float(tax.get("igst", 0))).alignment = row_align
-            ws.cell(row=row_idx, column=11, value=float(tax.get("cgst", 0))).alignment = row_align
-            ws.cell(row=row_idx, column=12, value=float(tax.get("sgst", 0))).alignment = row_align
-            ws.cell(row=row_idx, column=13, value=float(tax.get("total_tax", 0))).alignment = row_align
-            ws.cell(row=row_idx, column=14, value=float(tax.get("grand_total", _invoice_grand_total(invoice)))).alignment = row_align
-
-        ws.freeze_panes = "A2"
-
-        output = io.BytesIO()
-        wb.save(output)
-        output.seek(0)
-
-        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        filename = f"gstr1-report-{timestamp}.xlsx"
-        response = HttpResponse(
-            output.getvalue(),
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
-        return response
-
-
 class PoliciesView(SuperAdminBaseAPIView):
     def get(self, request):
         return Response(PolicyGroupSerializer(_policy_groups(), many=True).data)
@@ -1805,6 +1273,11 @@ class PoliciesView(SuperAdminBaseAPIView):
 
         _ensure_default_policies()
         changed = []
+        numbers = {row["key"]: row for row in DEFAULT_POLICY_ROWS if row["value_type"] == "number"}
+        for key in numbers.keys() & updates.keys():
+            value, most = updates[key], 40 if key == "gst.rate_percent" else 3650
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= most:
+                return Response({"detail": f"{numbers[key]['description']} Enter a number from 0 to {most}."}, status=status.HTTP_400_BAD_REQUEST)
 
         for key, value in updates.items():
             seed = next((row for row in DEFAULT_POLICY_ROWS if row["key"] == key), None)
@@ -1894,270 +1367,6 @@ class PoliciesExportView(SuperAdminBaseAPIView):
         return response
 
 
-class BillingInvoiceDetailView(SuperAdminBaseAPIView):
-    def _get_invoice(self, invoice_id: str) -> SuperAdminInvoice:
-        return get_object_or_404(
-            self._public_queryset(SuperAdminInvoice), id=invoice_id
-        )
-
-    def get(self, request, invoice_id: str):
-        invoice = self._get_invoice(invoice_id)
-        return Response(InvoiceSerializer(invoice).data)
-
-    def patch(self, request, invoice_id: str):
-        invoice = self._get_invoice(invoice_id)
-        if invoice.status in ("paid", "cancelled"):
-            return Response(
-                {"detail": f"Invoice is '{invoice.status}' and cannot be edited. "
-                           "To make corrections, cancel the invoice and re-issue a new one."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        serializer = InvoiceUpdateSerializer(data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        if not data:
-            return Response(InvoiceSerializer(invoice).data)
-
-        update_fields = []
-        previous_status = invoice.status
-        for field, value in data.items():
-            setattr(invoice, field, value)
-            update_fields.append(field)
-        update_fields.append("updated_at")
-        invoice.save(update_fields=update_fields)
-
-        log_audit(
-            action="invoice.updated",
-            tenant_id=invoice.tenant.tenant_id if invoice.tenant_id else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={
-                "invoice_number": invoice.invoice_number,
-                "previous_status": previous_status,
-                "changed_fields": list(data.keys()),
-            },
-        )
-        return Response(InvoiceSerializer(invoice).data)
-
-    def delete(self, request, invoice_id: str):
-        """Cancel (soft-delete) an invoice. Hard delete is never allowed."""
-        invoice = self._get_invoice(invoice_id)
-        previous_status = invoice.status
-        invoice.status = "cancelled"
-        invoice.save(update_fields=["status", "updated_at"])
-        log_audit(
-            action="invoice.cancelled",
-            tenant_id=invoice.tenant.tenant_id if invoice.tenant_id else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={
-                "invoice_number": invoice.invoice_number,
-                "previous_status": previous_status,
-            },
-        )
-        return Response(InvoiceSerializer(invoice).data)
-
-
-class BillingInvoiceMarkPaidView(SuperAdminBaseAPIView):
-    """Shortcut to settle the full outstanding balance via a single payment
-    entry in the ledger. Prefer POST .../payments/ for partial amounts.
-    """
-
-    def post(self, request, invoice_id: str):
-        invoice = get_object_or_404(
-            self._public_queryset(SuperAdminInvoice), id=invoice_id
-        )
-        if invoice.status == "cancelled":
-            return Response(
-                {"detail": "Cancelled invoices cannot be marked paid."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        previous_status = invoice.status
-        with transaction.atomic():
-            invoice = (
-                self._public_queryset(SuperAdminInvoice)
-                .select_for_update()
-                .get(pk=invoice.pk)
-            )
-            outstanding = invoice.grand_total() - (invoice.paid_amount or 0)
-            if outstanding > 0:
-                SuperAdminInvoicePayment.objects.create(
-                    invoice=invoice,
-                    amount=outstanding,
-                    paid_on=timezone.localdate(),
-                    method=request.data.get("method") or "bank_transfer",
-                    reference_no=request.data.get("reference_no") or "",
-                    received_by=request.user if request.user.is_authenticated else None,
-                    notes=request.data.get("notes") or "Full settlement via Mark as paid",
-                )
-            invoice.status = "paid"  # force final state even if grand_total is 0
-            invoice.save(update_fields=["status", "updated_at"])
-            invoice.recalculate()
-
-        log_audit(
-            action="invoice.mark_paid",
-            tenant_id=invoice.tenant.tenant_id if invoice.tenant_id else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={
-                "invoice_number": invoice.invoice_number,
-                "previous_status": previous_status,
-            },
-        )
-        return Response(InvoiceSerializer(invoice).data)
-
-
-class BillingInvoicePaymentsView(SuperAdminBaseAPIView):
-    """GET   list payments for an invoice
-    POST  record a new payment (supports partial amounts).
-    """
-
-    def _get_invoice(self, invoice_id: str) -> SuperAdminInvoice:
-        return get_object_or_404(
-            self._public_queryset(SuperAdminInvoice), id=invoice_id
-        )
-
-    def get(self, request, invoice_id: str):
-        invoice = self._get_invoice(invoice_id)
-        return Response(
-            InvoicePaymentSerializer(invoice.payments.all(), many=True).data
-        )
-
-    def post(self, request, invoice_id: str):
-        serializer = InvoicePaymentCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        with transaction.atomic():
-            invoice = (
-                self._public_queryset(SuperAdminInvoice)
-                .select_for_update()
-                .get(id=invoice_id)
-            )
-            if invoice.status == "cancelled":
-                return Response(
-                    {"detail": "Cannot record payments against a cancelled invoice."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            grand = invoice.grand_total()
-            outstanding = grand - (invoice.paid_amount or Decimal("0"))
-            amount = Decimal(str(data["amount"]))
-            if amount > outstanding + Decimal("0.005"):
-                return Response(
-                    {
-                        "detail": (
-                            f"Amount {amount} exceeds outstanding balance "
-                            f"{outstanding}. Adjust the amount or issue a credit note."
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            payment = SuperAdminInvoicePayment.objects.create(
-                invoice=invoice,
-                amount=amount,
-                paid_on=data.get("paid_on") or timezone.localdate(),
-                method=data.get("method") or "bank_transfer",
-                reference_no=data.get("reference_no") or "",
-                notes=data.get("notes") or "",
-                received_by=request.user if request.user.is_authenticated else None,
-            )
-            invoice.recalculate()
-
-        log_audit(
-            action="invoice.payment_recorded",
-            tenant_id=invoice.tenant.tenant_id if invoice.tenant_id else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={
-                "invoice_number": invoice.invoice_number,
-                "amount": str(amount),
-                "method": payment.method,
-                "new_status": invoice.status,
-                "remaining_due": str(invoice.due_amount),
-            },
-        )
-        return Response(
-            {
-                "payment": InvoicePaymentSerializer(payment).data,
-                "invoice": InvoiceSerializer(invoice).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-class BillingInvoicePaymentDetailView(SuperAdminBaseAPIView):
-    """DELETE a previously recorded payment (e.g. cheque bounced, wrong entry).
-    Reverses ledger entry and recalculates invoice totals.
-    """
-
-    def delete(self, request, invoice_id: str, payment_id: str):
-        with transaction.atomic():
-            invoice = get_object_or_404(
-                self._public_queryset(SuperAdminInvoice).select_for_update(),
-                id=invoice_id,
-            )
-            payment = get_object_or_404(
-                invoice.payments.select_for_update(), id=payment_id
-            )
-            payment_summary = {
-                "amount": str(payment.amount),
-                "method": payment.method,
-                "reference_no": payment.reference_no,
-            }
-            payment.delete()
-            invoice.recalculate()
-
-        log_audit(
-            action="invoice.payment_reversed",
-            tenant_id=invoice.tenant.tenant_id if invoice.tenant_id else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={
-                "invoice_number": invoice.invoice_number,
-                "reversed_payment": payment_summary,
-                "new_status": invoice.status,
-                "remaining_due": str(invoice.due_amount),
-            },
-        )
-        return Response(InvoiceSerializer(invoice).data)
-
-
-class BillingInvoiceReminderView(SuperAdminBaseAPIView):
-    def post(self, request, invoice_id: str):
-        invoice = get_object_or_404(
-            self._public_queryset(SuperAdminInvoice), id=invoice_id
-        )
-
-        # No mailer wired in public schema; bump draft → sent and record audit.
-        if invoice.status == "draft":
-            invoice.status = "sent"
-            invoice.save(update_fields=["status", "updated_at"])
-
-        log_audit(
-            action="invoice.reminder_sent",
-            tenant_id=invoice.tenant.tenant_id if invoice.tenant_id else None,
-            status="success",
-            actor_user=request.user,
-            actor_ip=self._client_ip(request),
-            details={"invoice_number": invoice.invoice_number, "channel": "email"},
-        )
-        return Response(
-            {
-                "invoice_number": invoice.invoice_number,
-                "status": invoice.status,
-                "reminder_recorded": True,
-            }
-        )
-
-
 # ---------------------------------------------------------------------------
 # LLM Access Management (Tasks 4 & 5)
 # ---------------------------------------------------------------------------
@@ -2169,23 +1378,18 @@ class SchoolLLMListView(SuperAdminBaseAPIView):
     """
 
     def get(self, request):
-        qs = School.objects.select_related("llm_enabled_by").order_by("name")
+        qs = School.objects.select_related("llm_enabled_by", "tenant_record").order_by("name")
 
         llm_param = request.query_params.get("llm_enabled")
         if llm_param is not None:
             qs = qs.filter(llm_enabled=(llm_param.lower() == "true"))
-
-        # Build name → tenant_id mapping so the frontend can key by tenant_id
-        tenant_by_name = dict(
-            self._public_queryset(SchoolTenant).values_list("name", "tenant_id")
-        )
 
         data = [
             {
                 "id": s.id,
                 "name": s.name,
                 "code": s.code,
-                "tenant_id": tenant_by_name.get(s.name, ""),
+                "tenant_id": s.tenant_record.tenant_id if hasattr(s, "tenant_record") else "",
                 "llm_enabled": s.llm_enabled,
                 "llm_enabled_at": s.llm_enabled_at,
                 "llm_enabled_by": s.llm_enabled_by.username if s.llm_enabled_by_id else None,
@@ -2213,7 +1417,7 @@ class ToggleSchoolLLMView(SuperAdminBaseAPIView):
 
         log_audit(
             action="llm.access_enabled" if enabled else "llm.access_disabled",
-            tenant_id=school.code,
+            tenant_id=school.tenant_record.tenant_id if hasattr(school, "tenant_record") else school.code,
             status="success",
             actor_user=request.user,
             actor_ip=self._client_ip(request),
@@ -2242,71 +1446,12 @@ class SchoolFormChoicesView(SuperAdminBaseAPIView):
     These are the canonical lists validated by the serializer.
     """
 
-    _SCHOOL_TYPES = [
-        "K-12 \u00b7 Day school",
-        "K-12 \u00b7 Residential",
-        "Pre-primary only",
-        "Secondary only",
-        "Higher Secondary / Jr. College",
-    ]
-
-    _MEDIUMS = [
-        "English",
-        "English & Hindi",
-        "English & Telugu",
-        "Telugu",
-        "Hindi",
-        "Urdu",
-        "Kannada",
-        "Tamil",
-        "Marathi",
-    ]
-
-    _STATES = sorted([
-        {"code": "35", "name": "Andaman and Nicobar Islands"},
-        {"code": "37", "name": "Andhra Pradesh"},
-        {"code": "12", "name": "Arunachal Pradesh"},
-        {"code": "18", "name": "Assam"},
-        {"code": "10", "name": "Bihar"},
-        {"code": "04", "name": "Chandigarh"},
-        {"code": "22", "name": "Chhattisgarh"},
-        {"code": "26", "name": "Dadra and Nagar Haveli and Daman and Diu"},
-        {"code": "07", "name": "Delhi"},
-        {"code": "30", "name": "Goa"},
-        {"code": "24", "name": "Gujarat"},
-        {"code": "06", "name": "Haryana"},
-        {"code": "02", "name": "Himachal Pradesh"},
-        {"code": "01", "name": "Jammu and Kashmir"},
-        {"code": "20", "name": "Jharkhand"},
-        {"code": "29", "name": "Karnataka"},
-        {"code": "32", "name": "Kerala"},
-        {"code": "38", "name": "Ladakh"},
-        {"code": "31", "name": "Lakshadweep"},
-        {"code": "23", "name": "Madhya Pradesh"},
-        {"code": "27", "name": "Maharashtra"},
-        {"code": "14", "name": "Manipur"},
-        {"code": "17", "name": "Meghalaya"},
-        {"code": "15", "name": "Mizoram"},
-        {"code": "13", "name": "Nagaland"},
-        {"code": "21", "name": "Odisha"},
-        {"code": "34", "name": "Puducherry"},
-        {"code": "03", "name": "Punjab"},
-        {"code": "08", "name": "Rajasthan"},
-        {"code": "11", "name": "Sikkim"},
-        {"code": "33", "name": "Tamil Nadu"},
-        {"code": "36", "name": "Telangana"},
-        {"code": "16", "name": "Tripura"},
-        {"code": "09", "name": "Uttar Pradesh"},
-        {"code": "05", "name": "Uttarakhand"},
-        {"code": "19", "name": "West Bengal"},
-    ], key=lambda s: s["name"])
-
     def get(self, request):
         return Response(
             {
-                "school_types": self._SCHOOL_TYPES,
-                "mediums_of_instruction": self._MEDIUMS,
-                "states": self._STATES,
+                "school_types": SCHOOL_TYPES,
+                "mediums_of_instruction": MEDIUMS,
+                "states": [{"code": code, "name": name} for code, name in sorted(STATES.items(), key=lambda s: s[1])],
             },
             status=status.HTTP_200_OK,
         )

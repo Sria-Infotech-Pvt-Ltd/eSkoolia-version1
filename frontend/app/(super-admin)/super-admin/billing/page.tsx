@@ -1,123 +1,74 @@
 'use client';
 
 import { toLocalISODate } from "@/lib/local-date";
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
+  AlertTriangle,
   Ban,
-  Check,
+  BellRing,
   CheckCircle2,
   Download,
   Edit3,
   Eye,
-  ExternalLink,
   FileText,
+  Palette,
   Plus,
+  Printer,
   Receipt,
+  Search,
+  Send,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import {
   cancelInvoice,
   deletePlan,
   downloadFile,
   exportGstr1,
+  getInvoice,
   getInvoices,
   getMrr,
+  getPaymentsDue,
   getPlans,
+  invoicePdfPath,
+  receiptPdfPath,
   recordInvoicePayment,
+  reverseInvoicePayment,
+  sendInvoice,
 } from '@/lib/api/super-admin/billing';
+import { downloadPdf, printPdf } from '@/lib/pdf';
 import type {
+  DeliveredInvoice,
+  Delivery,
   Invoice,
+  InvoiceFilters,
+  InvoicePayment,
   InvoicePaymentMethod,
   InvoiceStatus,
   MrrData,
   PaginatedResponse,
+  PaymentsDueData,
   PlansCatalog,
+  SchoolDue,
   SubscriptionPlan,
 } from '@/types/super-admin';
+import BillingFormatDrawer from './BillingFormatDrawer';
 import NewInvoiceDrawer from './NewInvoiceDrawer';
 import NewPlanDrawer from './NewPlanDrawer';
-import RecordPaymentModal from './RecordPaymentModal';
+import PaymentsDue from './PaymentsDue';
+import RecordPaymentModal, { METHODS } from './RecordPaymentModal';
+import { cycleShort, fmtDate, fmtINR, gstLines, gstOf, inputCls, plainBtnCls, plural, stateCode } from './ui';
 
-// -- Formatting ----------------------------------------------------------------
-function fmtINR(n: number, opts?: { compact?: boolean; symbol?: boolean; fraction?: number }) {
-  const symbol = opts?.symbol !== false;
-  if (opts?.compact) {
-    // Indian style L / Cr abbreviations
-    const abs = Math.abs(n);
-    if (abs >= 1_00_00_000) return `${symbol ? '₹' : ''}${(n / 1_00_00_000).toFixed(2)}Cr`;
-    if (abs >= 1_00_000) return `${symbol ? '₹' : ''}${(n / 1_00_000).toFixed(2)}L`;
-    if (abs >= 1_000) return `${symbol ? '₹' : ''}${(n / 1_000).toFixed(0)}K`;
-    return `${symbol ? '₹' : ''}${n.toFixed(0)}`;
-  }
-  const fraction = opts?.fraction ?? 2;
-  return `${symbol ? '₹ ' : ''}${new Intl.NumberFormat('en-IN', {
-    minimumFractionDigits: fraction,
-    maximumFractionDigits: fraction,
-  }).format(n)}`;
-}
+const words = (err: unknown, otherwise: string) => (err instanceof Error ? err.message : otherwise);
+const methodName = (method: string) => METHODS.find((one) => one.value === method)?.label ?? method;
+const PAGE_SIZE = 10;
 
-function fmtDate(iso?: string) {
-  if (!iso) return '\u2014';
-  try {
-    return new Intl.DateTimeFormat('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
-function isInterState(invoice: Invoice) {
-  // Normalise state codes ("29") to names ("Karnataka") for backward-compat
-  // with invoices that stored the numeric state code rather than the name.
-  const codeMap: Record<string, string> = {
-    '37': 'andhra pradesh', '12': 'arunachal pradesh', '18': 'assam', '10': 'bihar',
-    '22': 'chhattisgarh', '07': 'delhi', '30': 'goa', '24': 'gujarat', '06': 'haryana',
-    '02': 'himachal pradesh', '20': 'jharkhand', '29': 'karnataka', '32': 'kerala',
-    '23': 'madhya pradesh', '27': 'maharashtra', '21': 'odisha', '03': 'punjab',
-    '08': 'rajasthan', '11': 'sikkim', '33': 'tamil nadu', '36': 'telangana',
-    '16': 'tripura', '09': 'uttar pradesh', '05': 'uttarakhand', '19': 'west bengal',
-  };
-  const norm = (s?: string) => {
-    const t = (s ?? '').trim();
-    return (codeMap[t] ?? t).toLowerCase();
-  };
-  return norm(invoice.seller_state) !== norm(invoice.buyer_state);
-}
-
-function stateCode(name?: string): string {
-  if (!name) return '';
-  const map: Record<string, string> = {
-    'andhra pradesh': '37',
-    'arunachal pradesh': '12',
-    'assam': '18',
-    'bihar': '10',
-    'chhattisgarh': '22',
-    'delhi': '07',
-    'goa': '30',
-    'gujarat': '24',
-    'haryana': '06',
-    'himachal pradesh': '02',
-    'jharkhand': '20',
-    'karnataka': '29',
-    'kerala': '32',
-    'madhya pradesh': '23',
-    'maharashtra': '27',
-    'odisha': '21',
-    'punjab': '03',
-    'rajasthan': '08',
-    'sikkim': '11',
-    'tamil nadu': '33',
-    'telangana': '36',
-    'tripura': '16',
-    'uttar pradesh': '09',
-    'uttarakhand': '05',
-    'west bengal': '19',
-  };
-  return map[name.trim().toLowerCase()] ?? '';
+/** Says who was really reached, so a school without an email address is not taken as told. */
+function toldWords({ told, emailed, email_error }: Delivery) {
+  const bell = told ? `It is on the bell of ${plural(told, 'school admin')}` : 'The school has no admin account to show it to';
+  return `${bell}${emailed.length ? ` and was emailed to ${emailed.join(', ')}.` : `. No email was sent${email_error ? `: ${email_error}` : ''}.`}`;
 }
 
 // -- Sparkline -----------------------------------------------------------------
@@ -204,7 +155,7 @@ function PlanCard({
           : 'border-[var(--bd)] bg-[var(--bg-1)]'
       }`}
     >
-      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
         <button
           type="button"
           title="Edit plan"
@@ -236,7 +187,7 @@ function PlanCard({
       </div>
       <p className="mt-2 sa-kpi-value text-[26px] leading-none text-[var(--ink-1)]">
         {fmtINR(plan.price_inr, { fraction: 0 })}
-        <span className="sa-kpi-value text-[12px] font-medium text-[var(--ink-3)]">/mo</span>
+        <span className="sa-kpi-value text-[12px] font-medium text-[var(--ink-3)]">/{cycleShort(plan.billing_cycle)}</span>
       </p>
       <p className="mt-2 text-[11.5px] leading-snug text-[var(--ink-2)]">{plan.description}</p>
     </div>
@@ -277,109 +228,60 @@ function Pill({ children, tone = 'default' }: { children: React.ReactNode; tone?
   );
 }
 
-// -- Amount in words (Indian) -------------------------------------------------
-function amountInWords(num: number): string {
-  if (!num || num <= 0) return 'Zero';
-  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
-  const teens = [
-    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
-  ];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  function two(n: number): string {
-    if (n < 10) return ones[n] || '';
-    if (n < 20) return teens[n - 10] || '';
-    const t = Math.floor(n / 10);
-    const o = n % 10;
-    return `${tens[t]}${o ? ' ' + ones[o] : ''}`;
-  }
-  function three(n: number): string {
-    const h = Math.floor(n / 100);
-    const r = n % 100;
-    return `${h ? ones[h] + ' Hundred' + (r ? ' ' : '') : ''}${two(r)}`;
-  }
-  const whole = Math.floor(num);
-  const paise = Math.round((num - whole) * 100);
-  const crore = Math.floor(whole / 10000000);
-  const lakh = Math.floor((whole % 10000000) / 100000);
-  const thousand = Math.floor((whole % 100000) / 1000);
-  const rest = whole % 1000;
-  let s = '';
-  if (crore) s += `${two(crore)} Crore `;
-  if (lakh) s += `${two(lakh)} Lakh `;
-  if (thousand) s += `${two(thousand)} Thousand `;
-  if (rest) s += three(rest);
-  s = s.trim() || 'Zero';
-  let words = `Indian Rupees ${s} Only`;
-  if (paise) words = `Indian Rupees ${s} and ${two(paise)} Paise Only`;
-  return words;
-}
-
 // -- Tax Invoice Card ----------------------------------------------------------
 function TaxInvoiceCard({
   invoice,
-  sellerGstin,
-  sellerState,
-  onMarkPaid,
-  onDownloadPdf,
+  onPay,
+  onDownload,
+  onPrint,
   onSend,
-  seller,
+  onRemind,
   onEdit,
   onCancel,
+  onReverse,
   actionBusy,
 }: {
   invoice: Invoice | null;
-  sellerGstin: string;
-  sellerState: string;
-  onMarkPaid: () => void;
-  onDownloadPdf: () => void;
+  onPay: () => void;
+  onDownload: (payment?: InvoicePayment) => void;
+  onPrint: (payment?: InvoicePayment) => void;
   onSend: () => void;
-  seller: { address: string; payment: string };
+  onRemind: () => void;
   onEdit: () => void;
   onCancel: () => void;
+  onReverse: (payment: InvoicePayment) => void;
   actionBusy: boolean;
 }) {
   if (!invoice) {
     return (
       <div className="rounded-2xl border border-dashed border-[var(--bd)] bg-[var(--bg-1)] p-10 text-center text-sm text-[var(--ink-3)]">
-        No invoice selected. Click a row in &ldquo;Recent invoices&rdquo; to preview it here.
+        No invoice selected. Click a row in &ldquo;Invoices&rdquo; to see it here.
       </div>
     );
   }
-  const inter = isInterState(invoice);
   const tax = invoice.tax_breakdown || ({} as Invoice['tax_breakdown']);
-  const sellerCode = stateCode(sellerState || invoice.seller_state);
+  const gst = gstOf(invoice);
+  const taxRows = gstLines(gst.inter, gst.rate, Number(tax.igst || 0), Number(tax.cgst || 0), Number(tax.sgst || 0));
+  const sellerCode = stateCode(invoice.seller_state);
   const buyerCode = stateCode(invoice.buyer_state);
-  const amountWords = tax.amount_in_words || amountInWords(Number(tax.grand_total || 0));
+  const due = Number(invoice.due_amount ?? 0);
+  const payments = invoice.payments ?? [];
+  const closed = invoice.status === 'paid' || invoice.status === 'cancelled';
+  const hasMoney = payments.some((payment) => !payment.reversed_at);
 
   return (
     <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
-      {/* Print stylesheet: hide everything except the invoice body when printing.
-          The browser print dialog allows saving as PDF (Download PDF action). */}
-      <style jsx global>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          #invoice-printable, #invoice-printable * { visibility: visible !important; }
-          #invoice-printable {
-            position: absolute !important;
-            inset: 0 !important;
-            width: 100% !important;
-            border: none !important;
-            box-shadow: none !important;
-            padding: 24px !important;
-          }
-        }
-      `}</style>
       {/* LEFT: Invoice body (2/3) */}
       <div
-        id="invoice-printable"
+        id="invoice-shown"
         className={`relative overflow-hidden rounded-2xl border bg-[var(--bg-1)] px-6 pb-5 pt-5 xl:col-span-2 ${
           invoice.status === 'cancelled' ? 'border-rose-300' : 'border-[var(--bd)]'
         }`}
       >
         {invoice.status === 'cancelled' && (
           <>
-            {/* Diagonal CANCELLED watermark (hidden in print to avoid obscuring archive copy) */}
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center print:hidden">
+            {/* Diagonal CANCELLED watermark */}
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
               <span className="-rotate-12 select-none rounded-md border-4 border-rose-300/80 px-6 py-2 font-serif text-[64px] font-black uppercase tracking-widest text-rose-400/40">
                 Cancelled
               </span>
@@ -387,7 +289,7 @@ function TaxInvoiceCard({
             <div className="mb-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] text-rose-700">
               <Ban className="h-3.5 w-3.5" />
               <span>
-                This invoice has been <span className="font-semibold">cancelled</span> and is kept for audit. Create a new invoice to re-bill.
+                This invoice has been <span className="font-semibold">cancelled</span>{invoice.cancel_reason ? `: ${invoice.cancel_reason}` : ''}. Its number stays in the series. Make a new invoice to bill again.
               </span>
             </div>
           </>
@@ -395,9 +297,9 @@ function TaxInvoiceCard({
         {/* Header */}
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="font-serif text-[28px] leading-tight text-[var(--ink-1)]">Tax Invoice</h3>
+            <h3 className="font-serif text-[28px] leading-tight text-[var(--ink-1)]">{gst.rate || invoice.seller_gstin ? 'Tax Invoice' : 'Invoice'}</h3>
             <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
-              Original for recipient
+              <StatusChip status={invoice.status} daysOverdue={invoice.days_overdue} />
             </p>
           </div>
           <div className="flex items-start gap-2">
@@ -405,14 +307,16 @@ function TaxInvoiceCard({
               e
             </span>
             <div className="text-right">
-              <p className="text-[13px] font-semibold text-[var(--ink-1)]">{invoice.seller_name || 'Eskoolia Technologies Pvt Ltd'}</p>
+              <p className="text-[13px] font-semibold text-[var(--ink-1)]">{invoice.seller_name || 'Your company name is not filled in'}</p>
               <p className="text-[10.5px] leading-snug text-[var(--ink-3)]">
-                {seller.address && <>{seller.address}<br /></>}
-                {sellerState || invoice.seller_state}, India
+                {invoice.seller_address && <>{invoice.seller_address}<br /></>}
+                {invoice.seller_state}
               </p>
-              <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
-                GSTIN <span className="font-mono text-[var(--ink-2)]">{sellerGstin || invoice.seller_gstin || '—'}</span>
-              </p>
+              {invoice.seller_gstin && (
+                <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
+                  GSTIN <span className="font-mono text-[var(--ink-2)]">{invoice.seller_gstin}</span>
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -424,13 +328,13 @@ function TaxInvoiceCard({
           <div>
             <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Billed to</p>
             <p className="mt-1 text-[13px] font-semibold text-[var(--ink-1)]">{invoice.buyer_name || invoice.school_name}</p>
-            <p className="text-[11px] leading-snug text-[var(--ink-3)]">{invoice.buyer_state}</p>
+            <p className="text-[11px] leading-snug text-[var(--ink-3)]">{[invoice.buyer_address, invoice.buyer_state].filter(Boolean).join(', ')}</p>
             <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
               GSTIN <span className="font-mono text-[var(--ink-2)]">{invoice.buyer_gstin || 'Unregistered'}</span>
             </p>
             {invoice.tenant_id && (
               <p className="text-[10.5px] text-[var(--ink-3)]">
-                Tenant <span className="font-mono text-[var(--ink-2)]">{invoice.tenant_id}</span>
+                School ID <span className="font-mono text-[var(--ink-2)]">{invoice.tenant_id}</span>
               </p>
             )}
           </div>
@@ -443,6 +347,11 @@ function TaxInvoiceCard({
             <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
               Due date <span className="ml-1 text-[var(--ink-1)]">{fmtDate(invoice.due_date)}</span>
             </p>
+            {invoice.period_start && (
+              <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
+                Pays for <span className="ml-1 text-[var(--ink-1)]">{fmtDate(invoice.period_start)} to {fmtDate(invoice.period_end)}</span>
+              </p>
+            )}
           </div>
           <div>
             <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Place of supply</p>
@@ -450,7 +359,7 @@ function TaxInvoiceCard({
               {buyerCode && <span className="font-mono text-[var(--ink-3)]">{buyerCode} · </span>}
               {invoice.buyer_state}
             </p>
-            <p className="text-[11px] text-[var(--ink-3)]">{inter ? 'Inter-state supply' : 'Intra-state supply'}</p>
+            <p className="text-[11px] text-[var(--ink-3)]">{gst.supply} supply</p>
             <p className="mt-1 text-[10.5px] text-[var(--ink-3)]">
               Reverse charge <span className="text-[var(--ink-1)]">— {invoice.reverse_charge ? 'Yes' : 'No'}</span>
             </p>
@@ -492,30 +401,24 @@ function TaxInvoiceCard({
         <div className="mt-3 grid grid-cols-2">
           <div />
           <div className="space-y-1 text-[12px]">
-            <Row label="Subtotal" value={fmtINR(Number(tax.subtotal || 0))} />
-            <Row label="Discount" value={fmtINR(0)} />
             <Row label="Taxable value" value={fmtINR(Number(tax.subtotal || 0))} />
-            {inter ? (
-              <Row label="IGST @ 18%" value={fmtINR(Number(tax.igst || 0))} />
-            ) : (
-              <>
-                <Row label="CGST @ 9%" value={fmtINR(Number(tax.cgst || 0))} />
-                <Row label="SGST @ 9%" value={fmtINR(Number(tax.sgst || 0))} />
-              </>
-            )}
-            <Row label="Round off" value={fmtINR(0)} />
+            {taxRows.map(([label, amount]) => <Row key={label} label={label} value={fmtINR(amount)} />)}
             <div className="flex items-center justify-between border-t border-[var(--bd)] pt-2 text-[13px] font-bold text-[var(--ink-1)]">
               <span>Total payable</span>
               <span>{fmtINR(Number(tax.grand_total || 0))}</span>
             </div>
+            {hasMoney && <Row label="Received" value={fmtINR(Number(invoice.paid_amount ?? 0))} />}
+            {hasMoney && due > 0 && <Row label="Still due" value={fmtINR(due)} />}
           </div>
         </div>
 
         {/* Amount in words */}
-        <div className="mt-4 rounded-lg bg-[var(--bg-3)] px-3 py-2 text-[11.5px] text-[var(--ink-2)]">
-          <span className="italic">Amount in words: </span>
-          <span className="font-semibold text-[var(--ink-1)]">{amountWords}</span>
-        </div>
+        {tax.amount_in_words && (
+          <div className="mt-4 rounded-lg bg-[var(--bg-3)] px-3 py-2 text-[11.5px] text-[var(--ink-2)]">
+            <span className="italic">Amount in words: </span>
+            <span className="font-semibold text-[var(--ink-1)]">{tax.amount_in_words}</span>
+          </div>
+        )}
 
         {/* Payment terms + Notes */}
         <div className="mt-4 grid grid-cols-2 gap-5 text-[11px] text-[var(--ink-3)]">
@@ -523,23 +426,16 @@ function TaxInvoiceCard({
             <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]">Payment terms</p>
             <p className="mt-1 leading-snug">
               Payable by {fmtDate(invoice.due_date)}. Please quote <Pill>{invoice.invoice_number}</Pill> with the payment.
-              {seller.payment && <> {seller.payment}</>}
               {invoice.terms_conditions && <> {invoice.terms_conditions}</>}
             </p>
           </div>
           <div className="text-right">
-            <p className="mt-1 text-[11px] text-[var(--ink-3)]">For {invoice.seller_name || 'Eskoolia Technologies Pvt Ltd'}</p>
-            <p className="text-[12px] font-bold text-[var(--ink-1)]">Authorised Signatory</p>
+            <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]">Notes</p>
+            <p className="mt-1 leading-snug">{invoice.notes || '—'}</p>
           </div>
         </div>
 
-        <div className="mt-3 text-[11px] text-[var(--ink-3)]">
-          <p className="text-[9.5px] font-bold uppercase tracking-[0.1em]">Notes</p>
-          <p className="mt-1 leading-snug">
-            {invoice.notes && <>{invoice.notes}<br /></>}
-            Whether tax payable under reverse charge — {invoice.reverse_charge ? 'Yes' : 'No'}. This is a computer-generated invoice; signature not required if digitally signed.
-          </p>
-        </div>
+        <Payments payments={payments} busy={actionBusy} onDownload={onDownload} onPrint={onPrint} onReverse={onReverse} />
       </div>
 
       {/* RIGHT: GST breakdown + Tax logic + Actions */}
@@ -549,14 +445,7 @@ function TaxInvoiceCard({
           <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">GST breakdown</p>
           <div className="mt-3 space-y-2 text-[12px]">
             <Row label="Taxable value" value={fmtINR(Number(tax.subtotal || 0))} />
-            {inter ? (
-              <Row label="IGST @ 18%" value={fmtINR(Number(tax.igst || 0))} />
-            ) : (
-              <>
-                <Row label="CGST @ 9%" value={fmtINR(Number(tax.cgst || 0))} />
-                <Row label="SGST @ 9%" value={fmtINR(Number(tax.sgst || 0))} />
-              </>
-            )}
+            {taxRows.map(([label, amount]) => <Row key={label} label={label} value={fmtINR(amount)} />)}
             <div className="flex items-center justify-between border-t border-[var(--bd)] pt-2">
               <span className="font-semibold text-[var(--ink-1)]">Total invoice</span>
               <span className="font-bold text-emerald-600">{fmtINR(Number(tax.grand_total || 0))}</span>
@@ -568,11 +457,11 @@ function TaxInvoiceCard({
         <div className="rounded-2xl border border-[var(--bd)] bg-[var(--bg-1)] p-4">
           <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Tax logic applied</p>
           <div className="mt-3 space-y-1.5 text-[11.5px]">
-            <LogicRow label="Seller state" right={<><Pill>{sellerCode || '—'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{sellerState || invoice.seller_state}</span></>} />
+            <LogicRow label="Seller state" right={<><Pill>{sellerCode || '—'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{invoice.seller_state}</span></>} />
             <LogicRow label="Buyer state" right={<><Pill>{buyerCode || '—'}</Pill> <span className="ml-1 text-[var(--ink-2)]">{invoice.buyer_state}</span></>} />
-            <LogicRow label="Supply type" right={<span className="font-semibold text-[var(--ink-1)]">{inter ? 'Inter-state' : 'Intra-state'}</span>} />
-            <LogicRow label="Applied" right={<span className="font-semibold text-[var(--ink-1)]">{inter ? 'IGST' : 'CGST + SGST'}</span>} />
-            <LogicRow label="SAC" right={<><Pill>998313</Pill> <span className="ml-1 text-[var(--ink-2)]">Education software</span></>} />
+            <LogicRow label="Supply type" right={<span className="font-semibold text-[var(--ink-1)]">{gst.supply}</span>} />
+            <LogicRow label="Applied" right={<span className="font-semibold text-[var(--ink-1)]">{gst.name}</span>} />
+            <LogicRow label="SAC" right={<><Pill>{invoice.line_items?.[0]?.sac_code || '998313'}</Pill></>} />
           </div>
         </div>
 
@@ -580,41 +469,69 @@ function TaxInvoiceCard({
         <div className="rounded-2xl border border-[var(--bd)] bg-[var(--bg-1)] p-4">
           <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Invoice actions</p>
           <div className="mt-3 grid grid-cols-1 gap-1.5">
-            <ActionRow icon={<Download className="h-3.5 w-3.5" />} label="Download PDF" onClick={onDownloadPdf} />
+            <ActionRow icon={<Download className="h-3.5 w-3.5" />} label="Download PDF" disabled={actionBusy} onClick={() => onDownload()} />
+            <ActionRow icon={<Printer className="h-3.5 w-3.5" />} label="Print" disabled={actionBusy} onClick={() => onPrint()} />
             <ActionRow
-              icon={<ExternalLink className="h-3.5 w-3.5" />}
-              label="Send to buyer"
-              disabled={invoice.status === 'cancelled'}
+              icon={<Send className="h-3.5 w-3.5" />}
+              label={invoice.status === 'draft' ? 'Send to school' : 'Send again'}
+              disabled={actionBusy || invoice.status === 'cancelled'}
               onClick={onSend}
             />
-            <ActionRow
-              icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-              label={actionBusy ? 'Updating…' : (invoice.status === 'partially_paid' ? 'Record payment' : 'Record payment / Mark paid')}
-              disabled={actionBusy || invoice.status === 'paid' || invoice.status === 'cancelled'}
-              onClick={onMarkPaid}
-            />
-            <ActionRow
-              icon={<Edit3 className="h-3.5 w-3.5" />}
-              label="Edit invoice"
-              disabled={invoice.status === 'paid' || invoice.status === 'cancelled'}
-              onClick={onEdit}
-            />
+            {invoice.status !== 'draft' && due > 0 && !closed && (
+              <ActionRow icon={<BellRing className="h-3.5 w-3.5" />} label="Remind the school to pay" disabled={actionBusy} onClick={onRemind} />
+            )}
+            <ActionRow icon={<CheckCircle2 className="h-3.5 w-3.5" />} label="Record payment" disabled={actionBusy || closed} onClick={onPay} />
+            <ActionRow icon={<Edit3 className="h-3.5 w-3.5" />} label="Edit invoice" disabled={actionBusy || closed} onClick={onEdit} />
             <ActionRow
               icon={<Ban className="h-3.5 w-3.5" />}
-              label={actionBusy ? 'Cancelling…' : 'Cancel invoice'}
-              disabled={actionBusy || invoice.status === 'paid' || invoice.status === 'cancelled'}
+              label="Cancel invoice"
+              disabled={actionBusy || closed || hasMoney}
               onClick={onCancel}
               variant="danger"
             />
           </div>
-          {invoice.status === 'paid' && (
+          {hasMoney && (
             <p className="mt-2 text-[10.5px] leading-snug text-[var(--ink-3)]">
-              Paid invoices cannot be cancelled. Issue a credit note to reverse a paid invoice.
+              Money was received on this invoice. If a payment was entered by mistake, reverse it under Payments; then the invoice can be cancelled.
             </p>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** Every payment of the invoice with its receipt. A reversed one stays in the list. */
+function Payments({ payments, busy, onDownload, onPrint, onReverse }: {
+  payments: InvoicePayment[];
+  busy: boolean;
+  onDownload: (payment: InvoicePayment) => void;
+  onPrint: (payment: InvoicePayment) => void;
+  onReverse: (payment: InvoicePayment) => void;
+}) {
+  if (!payments.length) return null;
+  const iconCls = 'grid h-7 w-7 place-items-center rounded-md border border-[var(--bd)] bg-[var(--bg-1)] text-[var(--ink-2)] hover:bg-[var(--bg-3)] disabled:opacity-40';
+  return (
+    <section aria-label="Payments" className="mt-5 border-t border-[var(--bd)] pt-4">
+      <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]">Payments</p>
+      <ul className="divide-y divide-[var(--bd)]">
+        {payments.map((payment) => (
+          <li key={payment.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-[12px]">
+            <div className="min-w-[200px] flex-1">
+              <p className={payment.reversed_at ? 'text-[var(--ink-3)] line-through' : 'font-semibold text-[var(--ink-1)]'}>{payment.receipt_number || 'Payment'} · {fmtDate(payment.paid_on)}</p>
+              <p className="text-[11px] text-[var(--ink-3)]">{[methodName(payment.method), payment.reference_no, payment.received_by_username && `entered by ${payment.received_by_username}`].filter(Boolean).join(' · ')}</p>
+              {payment.reversed_at && <p className="text-[11px] font-semibold text-[var(--danger)]">Reversed{payment.reversed_by_username ? ` by ${payment.reversed_by_username}` : ''}: {payment.reversal_reason}</p>}
+            </div>
+            <span className={`font-mono tabular-nums ${payment.reversed_at ? 'text-[var(--ink-3)] line-through' : 'font-semibold text-emerald-700'}`}>{fmtINR(Number(payment.amount))}</span>
+            <span className="flex gap-1">
+              <button type="button" className={iconCls} disabled={busy} title="Download receipt" aria-label={`Download receipt ${payment.receipt_number}`} onClick={() => onDownload(payment)}><Download className="h-3 w-3" /></button>
+              <button type="button" className={iconCls} disabled={busy} title="Print receipt" aria-label={`Print receipt ${payment.receipt_number}`} onClick={() => onPrint(payment)}><Printer className="h-3 w-3" /></button>
+              {!payment.reversed_at && <button type="button" className={iconCls} disabled={busy} title="Reverse this payment" aria-label={`Reverse payment ${payment.receipt_number}`} onClick={() => onReverse(payment)}><Undo2 className="h-3 w-3" /></button>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -673,7 +590,9 @@ interface ConfirmOptions {
   message: string;
   confirmLabel?: string;
   variant?: 'danger' | 'default';
-  onConfirm: () => void;
+  /** Asks why. The answer is kept with the change. */
+  reason?: string;
+  onConfirm: (reason: string) => void;
 }
 
 function ConfirmDialog({
@@ -682,12 +601,15 @@ function ConfirmDialog({
   message,
   confirmLabel = 'Confirm',
   variant = 'default',
+  reason,
   onConfirm,
   onCancel,
 }: ConfirmOptions & { open: boolean; onCancel: () => void }) {
+  const [why, setWhy] = useState('');
+  useEffect(() => { if (open) setWhy(''); }, [open]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[200] flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
@@ -698,18 +620,25 @@ function ConfirmDialog({
       <div className="relative w-full max-w-sm rounded-2xl border border-[var(--bd)] bg-[var(--bg-1)] p-6 shadow-2xl">
         <h2 className="text-[15px] font-semibold text-[var(--ink-1)]">{title}</h2>
         <p className="mt-2 text-[13px] leading-relaxed text-[var(--ink-2)]">{message}</p>
+        {reason && (
+          <label className="mt-3 block text-[12px] font-medium text-[var(--ink-2)]">
+            Reason
+            <input autoFocus className={`${inputCls} mt-1`} maxLength={255} value={why} placeholder={reason} onChange={(e) => setWhy(e.target.value)} />
+          </label>
+        )}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
             className="rounded-lg border border-[var(--bd)] bg-[var(--bg-1)] px-4 py-2 text-[13px] font-medium text-[var(--ink-2)] hover:bg-[var(--bg-3)]"
           >
-            Cancel
+            Go back
           </button>
           <button
             type="button"
-            onClick={() => { onConfirm(); onCancel(); }}
-            className={`rounded-lg px-4 py-2 text-[13px] font-semibold text-white ${
+            disabled={!!reason && !why.trim()}
+            onClick={() => { onConfirm(why.trim()); onCancel(); }}
+            className={`rounded-lg px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-50 ${
               variant === 'danger'
                 ? 'bg-rose-600 hover:bg-rose-700'
                 : 'bg-[var(--pu)] hover:bg-[var(--pu-dark)]'
@@ -727,161 +656,185 @@ function ConfirmDialog({
 export default function SuperAdminBillingPage() {
   const [mrr, setMrr] = useState<MrrData | null>(null);
   const [plans, setPlans] = useState<PlansCatalog | null>(null);
+  const [due, setDue] = useState<PaymentsDueData | null>(null);
   const [invoices, setInvoices] = useState<PaginatedResponse<Invoice> | null>(null);
+  const [failed, setFailed] = useState('');
+  const [filters, setFilters] = useState<InvoiceFilters | null>(null);
+  const [typed, setTyped] = useState('');
+  const [schoolShown, setSchoolShown] = useState('');
+  const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Invoice | null>(null);
-  const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
   const [payInvoice, setPayInvoice] = useState<Invoice | null>(null);
-  const [newInvoiceOpen, setNewInvoiceOpen] = useState(false);
+  const [newInvoice, setNewInvoice] = useState<{ tenantId: string } | null>(null);
+  const [formatOpen, setFormatOpen] = useState(false);
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<(ConfirmOptions & { open: boolean }) | null>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const turn = useRef(0);
 
   const openConfirm = (opts: ConfirmOptions) =>
     setConfirmDialog({ ...opts, open: true });
   const closeConfirm = () =>
     setConfirmDialog((d) => (d ? { ...d, open: false } : null));
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const loadFigures = useCallback(async () => {
     try {
-      const [mrrData, plansData, invData] = await Promise.all([
-        getMrr(),
-        getPlans(),
-        getInvoices({ page: 1, page_size: 6 }),
-      ]);
-      setMrr(mrrData);
-      setPlans(plansData);
-      setInvoices(invData);
-      if (invData.results.length > 0 && !selected) {
-        setSelected(invData.results[0] ?? null);
-      }
+      const [figures, catalog, owing] = await Promise.all([getMrr(), getPlans(), getPaymentsDue()]);
+      setMrr(figures);
+      setPlans(catalog);
+      setDue(owing);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to load billing data.');
-    } finally {
-      setLoading(false);
+      toast.error(words(err, 'Failed to load billing data.'));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadInvoices = useCallback(async () => {
+    if (!filters) return;
+    const mine = ++turn.current;
+    try {
+      const answer = await getInvoices({ ...filters, page, page_size: PAGE_SIZE });
+      if (mine !== turn.current) return; // a newer search is on its way
+      setInvoices(answer);
+      setFailed('');
+      setSelected((now) => (now && answer.results.find((inv) => inv.id === now.id)) ?? now ?? answer.results[0] ?? null);
+    } catch (err) {
+      if (mine === turn.current) setFailed(words(err, 'Failed to load the invoices.'));
+    }
+  }, [filters, page]);
+
+  useEffect(() => { void loadFigures(); }, [loadFigures]);
+  useEffect(() => { void loadInvoices(); }, [loadInvoices]);
+
+  // Links from the dashboard, a school or a message: ?status=overdue, ?tenant=…&school=…, ?invoice=ID, ?new=TENANT, ?format=1
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search);
+    setSchoolShown(asked.get('school') ?? '');
+    setFilters({ status: (asked.get('status') || undefined) as InvoiceFilters['status'], tenant_id: asked.get('tenant') || undefined });
+    const invoiceId = asked.get('invoice');
+    if (invoiceId) getInvoice(invoiceId).then((inv) => open(inv)).catch(() => toast.error('This invoice was not found.'));
+    if (asked.get('new')) setNewInvoice({ tenantId: asked.get('new')! });
+    if (asked.get('format')) setFormatOpen(true);
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const timer = setTimeout(() => show({ search: typed.trim() || undefined }), 350);
+    return () => clearTimeout(timer);
+  }, [typed]);
 
-  const handleExport = async () => {
-    try {
-      const blob = await exportGstr1();
-      const stamp = toLocalISODate();
-      downloadFile(blob, `gstr1-${stamp}.xlsx`);
-      toast.success('GSTR-1 exported.');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'GSTR export failed.');
-    }
+  function show(more: InvoiceFilters) {
+    setFilters((now) => {
+      if (!now || Object.entries(more).every(([key, value]) => now[key as keyof InvoiceFilters] === value)) return now;
+      setPage(1);
+      return { ...now, ...more };
+    });
+  }
+
+  function open(inv: Invoice) {
+    setSelected(inv);
+    setTimeout(() => card.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }
+
+  /** After every change: the invoice on the page, the list and the figures. */
+  const changed = (inv: Invoice) => {
+    setSelected(inv);
+    void loadInvoices();
+    void loadFigures();
   };
 
-  const handleMarkPaid = (target?: Invoice) => {
-    const inv = target ?? selected;
-    if (!inv) return;
-    setPayInvoice(inv);
-  };
-
-  const handleRecordPayment = async (payload: {
-    amount: number;
-    paid_on: string;
-    method: InvoicePaymentMethod;
-    reference_no?: string;
-    notes?: string;
-  }) => {
-    if (!payInvoice) return;
+  const act = async (work: () => Promise<void>, otherwise: string) => {
     setActionBusy(true);
     try {
-      const res = await recordInvoicePayment(String(payInvoice.id), payload);
-      setSelected(res.invoice);
-      const remaining = Number(res.invoice.due_amount ?? 0);
-      toast.success(
-        remaining > 0
-          ? `Recorded \u20b9${payload.amount.toFixed(2)}. Remaining due \u20b9${remaining.toFixed(2)}.`
-          : `Invoice ${res.invoice.invoice_number} fully paid.`
-      );
-      setPayInvoice(null);
-      await load();
+      await work();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to record payment.');
+      toast.error(words(err, otherwise));
     } finally {
       setActionBusy(false);
     }
   };
 
-  const handleDownloadPdf = (target?: Invoice) => {
-    const inv = target ?? selected;
-    if (!inv) return;
-    // Ensure the row clicked is the one rendered into the printable area before print.
-    if (target && selected?.id !== target.id) {
-      setSelected(target);
-      // Defer print until React paints the new invoice in #invoice-printable.
-      setTimeout(() => window.print(), 50);
-      return;
-    }
-    window.print();
+  const openDue = async (owing: SchoolDue) => {
+    setTyped('');
+    setSchoolShown(owing.school_name);
+    setFilters({ status: 'due', tenant_id: owing.tenant_id });
+    setPage(1);
+    await act(async () => {
+      const { results } = await getInvoices({ status: 'due', tenant_id: owing.tenant_id, page_size: 100 });
+      const first = [...results].sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+      if (first) open(first);
+    }, 'Could not open the invoices of this school.');
   };
 
-  /** Opens the sender's own email app with the letter written; the PDF is saved from the print window to attach. */
-  const handleSend = () => {
-    if (!selected) return;
-    const total = fmtINR(Number(selected.tax_breakdown?.grand_total || 0));
-    const lines = [
-      `Dear ${selected.buyer_name || selected.school_name},`, '',
-      `Please find attached invoice ${selected.invoice_number} of ${fmtDate(selected.invoice_date)} for ${total}, payable by ${fmtDate(selected.due_date)}.`,
-      ...(mrr?.payment_details ? ['', mrr.payment_details] : []), '',
-      'Regards,', selected.seller_name || 'Eskoolia',
-    ];
-    const subject = `Invoice ${selected.invoice_number} from ${selected.seller_name || 'Eskoolia'}`;
-    window.location.href = `mailto:${encodeURIComponent(selected.buyer_email ?? '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\r\n'))}`;
-    toast.info('Save the invoice as PDF in the print window, then attach it to the email that has opened.');
-    setTimeout(() => window.print(), 600);
+  const handleExport = () => act(async () => {
+    downloadFile(await exportGstr1({ date_from: filters?.date_from, date_to: filters?.date_to }), `gstr1-${toLocalISODate()}.xlsx`);
+    toast.success(filters?.date_from || filters?.date_to ? 'Exported the invoices of the chosen dates.' : 'Exported all invoices. Choose dates in the list for one month only.');
+  }, 'GSTR export failed.');
+
+  /** The invoice, or the receipt of one payment. The paper is made by the server, so print and PDF are the same. */
+  const paper = (inv: Invoice, how: 'download' | 'print', payment?: InvoicePayment) => act(async () => {
+    const path = payment ? receiptPdfPath(String(inv.id), String(payment.id)) : invoicePdfPath(String(inv.id));
+    await (how === 'print' ? printPdf(path) : downloadPdf(path, payment ? payment.receipt_number || 'receipt' : inv.invoice_number));
+  }, 'The PDF could not be made.');
+
+  const recordPayment = async (payload: { amount: number; paid_on: string; method: InvoicePaymentMethod; reference_no?: string; notes?: string }) => {
+    if (!payInvoice) return;
+    await act(async () => {
+      const { invoice, payment } = await recordInvoicePayment(String(payInvoice.id), payload);
+      const rest = Number(invoice.due_amount ?? 0);
+      toast.success(`Receipt ${payment.receipt_number} made for ${fmtINR(Number(payment.amount))}. ${rest > 0 ? `${fmtINR(rest)} still due.` : 'The invoice is fully paid.'}`);
+      setPayInvoice(null);
+      changed(invoice);
+      open(invoice);
+    }, 'The payment was not recorded.');
   };
 
-  const handleEdit = () => {
-    if (!selected) return;
-    setEditingInvoice(selected);
-  };
-
-  const handleCancel = async (target?: Invoice) => {
-    const inv = target ?? selected;
-    if (!inv) return;
-    if (inv.status === 'paid') {
-      toast.error('Paid invoices cannot be cancelled. Issue a credit note instead.');
-      return;
-    }
-    if (inv.status === 'cancelled') return;
+  const send = (inv: Invoice, reminder = false) => {
+    const go = () => act(async () => {
+      const answer: DeliveredInvoice = await sendInvoice(String(inv.id), reminder);
+      toast.success(`${reminder ? 'Reminder' : `Invoice ${answer.invoice_number}`} sent. ${answer.delivery ? toldWords(answer.delivery) : ''}`);
+      changed(answer);
+    }, 'It was not sent.');
     openConfirm({
-      title: `Cancel invoice ${inv.invoice_number}?`,
-      message:
-        'This marks the invoice as cancelled and cannot be undone. The invoice will remain visible for audit. Create a new invoice to re-bill.',
-      confirmLabel: 'Cancel Invoice',
-      variant: 'danger',
-      onConfirm: async () => {
-        setActionBusy(true);
-        try {
-          const updated = await cancelInvoice(String(inv.id));
-          setSelected(updated);
-          toast.success(`Invoice ${updated.invoice_number} cancelled.`);
-          await load();
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : 'Cancel invoice failed.');
-        } finally {
-          setActionBusy(false);
-        }
-      },
+      title: reminder ? `Remind ${inv.buyer_name || inv.school_name} to pay?` : `Send invoice ${inv.invoice_number}?`,
+      message: reminder
+        ? `${fmtINR(Number(inv.due_amount ?? 0))} is due since or by ${fmtDate(inv.due_date)}. The school's admins see it on their bell and get an email with the invoice.`
+        : `The admins of ${inv.buyer_name || inv.school_name} see it on their bell and get an email with the PDF.${inv.status === 'draft' ? ' After that its amounts can no longer be changed.' : ''}`,
+      confirmLabel: reminder ? 'Send reminder' : 'Send invoice',
+      onConfirm: () => void go(),
     });
   };
 
-  const today = useMemo(() => new Date(), []);
-  const monthLabel = mrr?.gst_month_label || today.toLocaleString('en-US', { month: 'short' }).toUpperCase();
-  const fyLabel = mrr?.fiscal_year_label || `FY ${today.getFullYear()}-${(today.getFullYear() + 1).toString().slice(-2)}`;
-  const sellerGstin = mrr?.seller_gstin || (selected?.seller_gstin ?? '');
-  const sellerState = mrr?.seller_state || (selected?.seller_state ?? '');
+  const askCancel = (inv: Invoice) => openConfirm({
+    title: `Cancel invoice ${inv.invoice_number}?`,
+    message: 'It cannot be undone. The invoice stays in the list as cancelled, and the school no longer has to pay it.',
+    confirmLabel: 'Cancel invoice',
+    variant: 'danger',
+    reason: 'e.g. wrong plan',
+    onConfirm: (reason) => void act(async () => {
+      const answer = await cancelInvoice(String(inv.id), reason);
+      toast.success(`Invoice ${answer.invoice_number} cancelled.`);
+      changed(answer);
+    }, 'The invoice was not cancelled.'),
+  });
+
+  const askReverse = (inv: Invoice, payment: InvoicePayment) => openConfirm({
+    title: `Reverse ${fmtINR(Number(payment.amount))}?`,
+    message: `For a wrong entry or money that went back. Receipt ${payment.receipt_number ?? ''} stays in the list as reversed, and the amount is due again on ${inv.invoice_number}.`,
+    confirmLabel: 'Reverse payment',
+    variant: 'danger',
+    reason: 'e.g. cheque bounced',
+    onConfirm: (reason) => void act(async () => {
+      const answer = await reverseInvoicePayment(String(inv.id), String(payment.id), reason);
+      toast.success(`Payment reversed. ${fmtINR(Number(answer.due_amount ?? 0))} is due again.`);
+      changed(answer);
+    }, 'The payment was not reversed.'),
+  });
+
+  const loading = !mrr;
+  const filtered = !!filters && Object.values(filters).some(Boolean);
+  const monthLabel = mrr?.gst_month_label ?? '';
 
   return (
     <div className="space-y-5">
@@ -894,15 +847,19 @@ export default function SuperAdminBillingPage() {
             </h1>
             <p className="mt-1 max-w-3xl text-[12.5px] leading-snug text-[var(--ink-2)]">
               GST-compliant invoicing across all schools.{' '}
-              {sellerGstin && (
+              {mrr?.seller_gstin && (
                 <>
-                  · Seller GSTIN <span className="font-mono text-[var(--ink-1)]">{sellerGstin}</span>{' '}
+                  · Seller GSTIN <span className="font-mono text-[var(--ink-1)]">{mrr.seller_gstin}</span>{' '}
                 </>
               )}
-              {sellerState && <> · {sellerState}.</>} Place of supply auto-detected from buyer state code · IGST for inter-state, CGST + SGST for intra-state.
+              {mrr?.seller_state && <> · {mrr.seller_state}.</>} Place of supply auto-detected from buyer state code · IGST for inter-state, CGST + SGST for intra-state.
             </p>
           </div>
-          <div className="flex flex-shrink-0 items-center gap-2">
+          <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setFormatOpen(true)} className={plainBtnCls}>
+              <Palette className="h-3.5 w-3.5" />
+              Invoice &amp; receipt format
+            </button>
             <button
               type="button"
               onClick={() => void handleExport()}
@@ -913,7 +870,7 @@ export default function SuperAdminBillingPage() {
             </button>
             <button
               type="button"
-              onClick={() => setNewInvoiceOpen(true)}
+              onClick={() => setNewInvoice({ tenantId: '' })}
               className="inline-flex items-center gap-2 rounded-xl bg-[var(--pu)] px-3.5 py-2 text-[12.5px] font-semibold text-white hover:opacity-90"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -922,6 +879,14 @@ export default function SuperAdminBillingPage() {
           </div>
         </div>
       </header>
+
+      {!!mrr?.missing_details?.length && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-[12.5px] text-amber-800">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <p className="min-w-[240px] flex-1">Fill in your {mrr.missing_details.join(', ')} before you send an invoice. They are printed on every invoice.</p>
+          <button type="button" onClick={() => setFormatOpen(true)} className={plainBtnCls}>Fill in now</button>
+        </div>
+      )}
 
       {/* KPI Row */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -968,9 +933,9 @@ export default function SuperAdminBillingPage() {
           }
           trendTone="down"
           footnote={
-            mrr?.outstanding_avg_overdue_days
-              ? `Avg days overdue: ${mrr.outstanding_avg_overdue_days}`
-              : 'Open receivables'
+            mrr?.overdue_count
+              ? `${fmtINR(mrr.at_risk_amount, { compact: true })} overdue · ${mrr.overdue_count} invoice${mrr.overdue_count === 1 ? '' : 's'}, ${mrr.outstanding_avg_overdue_days} days on average`
+              : 'Nothing overdue'
           }
           spark={mrr?.outstanding_series}
           sparkColor="var(--danger)"
@@ -980,11 +945,13 @@ export default function SuperAdminBillingPage() {
           value={loading || !mrr ? '—' : String(mrr.invoices_ytd ?? 0)}
           trend={mrr?.invoices_paid ? `${mrr.invoices_paid} paid` : undefined}
           trendTone="up"
-          footnote={fyLabel}
+          footnote={mrr?.fiscal_year_label}
           spark={mrr?.invoices_series}
           sparkColor="var(--pu)"
         />
       </div>
+
+      {due && <PaymentsDue data={due} onOpenSchool={openDue} onMakeInvoice={(tenantId) => setNewInvoice({ tenantId })} />}
 
       {/* Subscription Plans */}
       <section className="rounded-2xl border border-[var(--bd)] bg-[var(--bg-1)] px-5 py-4">
@@ -1021,16 +988,16 @@ export default function SuperAdminBillingPage() {
               onDelete={(plan) => {
                 openConfirm({
                   title: `Delete plan "${plan.name}"?`,
-                  message: 'This cannot be undone. Schools on this plan will lose access to it.',
-                  confirmLabel: 'Delete',
+                  message: 'It can no longer be chosen. Schools already on it keep it, and their invoices stay as they are.',
+                  confirmLabel: 'Delete plan',
                   variant: 'danger',
                   onConfirm: async () => {
                     try {
                       await deletePlan(plan.code);
                       toast.success(`Plan "${plan.name}" deleted.`);
-                      await load();
+                      await loadFigures();
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : 'Failed to delete plan.');
+                      toast.error(words(err, 'Failed to delete plan.'));
                     }
                   },
                 });
@@ -1046,20 +1013,22 @@ export default function SuperAdminBillingPage() {
       </section>
 
       {/* Tax Invoice + Recent Invoices */}
-      <TaxInvoiceCard
-        invoice={selected}
-        sellerGstin={sellerGstin}
-        sellerState={sellerState}
-        onMarkPaid={() => handleMarkPaid()}
-        onDownloadPdf={() => handleDownloadPdf()}
-        onSend={handleSend}
-        seller={{ address: mrr?.seller_address ?? '', payment: mrr?.payment_details ?? '' }}
-        onEdit={handleEdit}
-        onCancel={() => handleCancel()}
-        actionBusy={actionBusy}
-      />
+      <div ref={card} className="scroll-mt-4">
+        <TaxInvoiceCard
+          invoice={selected}
+          onPay={() => setPayInvoice(selected)}
+          onDownload={(payment) => selected && void paper(selected, 'download', payment)}
+          onPrint={(payment) => selected && void paper(selected, 'print', payment)}
+          onSend={() => selected && send(selected)}
+          onRemind={() => selected && send(selected, true)}
+          onEdit={() => setEditingInvoice(selected)}
+          onCancel={() => selected && askCancel(selected)}
+          onReverse={(payment) => selected && askReverse(selected, payment)}
+          actionBusy={actionBusy}
+        />
+      </div>
 
-      {/* Recent invoices */}
+      {/* Invoices */}
       <section className="rounded-2xl border border-[var(--bd)] bg-[var(--bg-1)] px-5 py-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -1067,9 +1036,9 @@ export default function SuperAdminBillingPage() {
               <FileText className="h-4 w-4" />
             </span>
             <div>
-              <p className="text-[13px] font-semibold text-[var(--ink-1)]">Recent invoices</p>
+              <p className="text-[13px] font-semibold text-[var(--ink-1)]">Invoices</p>
               <p className="text-[11px] text-[var(--ink-3)]">
-                {invoices ? `${invoices.results.length} of ${invoices.count} invoices` : ''} · {fyLabel}
+                {invoices ? plural(invoices.count, 'invoice') : ''}{filtered ? ' found' : ''}
               </p>
             </div>
           </div>
@@ -1079,8 +1048,27 @@ export default function SuperAdminBillingPage() {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--bd)] bg-[var(--bg-1)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--ink-1)] hover:bg-[var(--bg-3)]"
           >
             <Download className="h-3 w-3" />
-            Export
+            Export for GSTR-1
           </button>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <label className="relative min-w-[220px] flex-1 sm:max-w-[320px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
+            <input type="search" aria-label="Search invoices" className={`${inputCls} !pl-9`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Invoice, receipt or reference no., school" />
+          </label>
+          <select aria-label="Status" className={`${inputCls} !w-auto`} value={filters?.status ?? ''} onChange={(e) => show({ status: (e.target.value || undefined) as InvoiceFilters['status'] })}>
+            <option value="">All invoices</option>
+            <option value="due">To be paid</option>
+            {(Object.keys(STATUS_META) as InvoiceStatus[]).map((status) => <option key={status} value={status}>{STATUS_META[status].label}</option>)}
+          </select>
+          <label className="flex items-center gap-1.5 text-[12px] text-[var(--ink-2)]">From <input type="date" className={`${inputCls} !w-auto`} value={filters?.date_from ?? ''} max={filters?.date_to} onChange={(e) => show({ date_from: e.target.value || undefined })} /></label>
+          <label className="flex items-center gap-1.5 text-[12px] text-[var(--ink-2)]">to <input type="date" className={`${inputCls} !w-auto`} value={filters?.date_to ?? ''} min={filters?.date_from} onChange={(e) => show({ date_to: e.target.value || undefined })} /></label>
+          {filtered && (
+            <button type="button" onClick={() => { setTyped(''); setSchoolShown(''); setFilters({}); setPage(1); }} className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--pu)]">
+              <X className="h-3 w-3" /> {schoolShown ? `Only ${schoolShown}. Show all` : 'Clear'}
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -1098,39 +1086,35 @@ export default function SuperAdminBillingPage() {
               </tr>
             </thead>
             <tbody>
-              {loading && (
+              {!invoices && (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-[12px] text-[var(--ink-3)]">Loading…</td>
+                  <td colSpan={8} className="py-8 text-center text-[12px] text-[var(--ink-3)]">{failed || 'Loading…'}</td>
                 </tr>
               )}
-              {!loading && invoices && invoices.results.length === 0 && (
+              {invoices && invoices.results.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-[12px] text-[var(--ink-3)]">No invoices yet.</td>
+                  <td colSpan={8} className="py-8 text-center text-[12px] text-[var(--ink-3)]">{filtered ? 'No invoice matches.' : 'No invoices yet.'}</td>
                 </tr>
               )}
-              {!loading &&
-                invoices?.results.map((inv) => {
-                  const inter = isInterState(inv);
+              {invoices?.results.map((inv) => {
+                  const gst = gstOf(inv);
                   const isSel = selected?.id === inv.id;
                   const buyerCode = stateCode(inv.buyer_state);
-                  const today2 = new Date();
-                  const dueDate = inv.due_date ? new Date(inv.due_date) : null;
-                  const daysOverdue =
-                    dueDate && inv.status === 'overdue' ? Math.max(0, Math.round((today2.getTime() - dueDate.getTime()) / 86400000)) : undefined;
+                  const closed = inv.status === 'paid' || inv.status === 'cancelled';
                   return (
                     <tr
                       key={inv.id}
                       onClick={() => setSelected(inv)}
-                      title="Click to view in invoice panel above"
+                      title="Click to see it above"
                       className={`cursor-pointer border-b border-[var(--bd)] align-top transition-colors hover:bg-[var(--bg-3)] ${
-                        isSel ? 'bg-[var(--pu-tint)] shadow-[inset_3px_0_0_0_var(--pu)]' : ''
+                        isSel ? 'bg-[var(--pu-tint)] shadow-[inset_3px_0_0_0_var(--pu)]' : inv.status === 'overdue' ? 'bg-[var(--danger-soft)]' : ''
                       }`}
                     >
                       <td className="py-3 pr-3">
                         <div className="flex items-center gap-1.5">
                           <p className="font-mono text-[12px] font-semibold text-[var(--ink-1)]">{inv.invoice_number}</p>
                         </div>
-                        <p className="font-mono text-[10.5px] text-[var(--ink-3)]">SAC 998313</p>
+                        {inv.period_start && <p className="text-[10.5px] text-[var(--ink-3)]">{fmtDate(inv.period_start)} to {fmtDate(inv.period_end)}</p>}
                       </td>
                       <td className="py-3 pr-3">
                         <p className="text-[13px] font-medium text-[var(--ink-1)]">{inv.school_name}</p>
@@ -1141,17 +1125,17 @@ export default function SuperAdminBillingPage() {
                           {buyerCode && <span className="font-mono text-[var(--ink-3)]">{buyerCode} · </span>}
                           {inv.buyer_state}
                         </p>
-                        <p className="text-[10.5px] text-[var(--ink-3)]">{inter ? 'Inter-state' : 'Intra-state'}</p>
+                        <p className="text-[10.5px] text-[var(--ink-3)]">{gst.supply}</p>
                       </td>
                       <td className="py-3 pr-3">
                         <p className="text-[12px] text-[var(--ink-1)]">{fmtDate(inv.invoice_date)}</p>
                         <p className="text-[10.5px] text-[var(--ink-3)]">Due {fmtDate(inv.due_date)}</p>
                       </td>
                       <td className="py-3 pr-3">
-                        <Pill tone="purple">{inter ? 'IGST 18%' : 'CGST+SGST 18%'}</Pill>
+                        <Pill tone="purple">{gst.name}{gst.rate ? ` ${gst.rate}%` : ''}</Pill>
                       </td>
                       <td className="py-3 pr-3">
-                        <StatusChip status={inv.status} daysOverdue={daysOverdue} />
+                        <StatusChip status={inv.status} daysOverdue={inv.days_overdue} />
                       </td>
                       <td className="py-3 pr-3 text-right">
                         <p className="sa-kpi-value font-mono tabular-nums text-[13.5px] text-[var(--ink-1)]">
@@ -1167,16 +1151,9 @@ export default function SuperAdminBillingPage() {
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            title="View in Tax Invoice panel"
-                            aria-label="View invoice"
-                            onClick={() => {
-                              setSelected(inv);
-                              setTimeout(() => {
-                                document
-                                  .getElementById('invoice-printable')
-                                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                              }, 50);
-                            }}
+                            title="See the invoice"
+                            aria-label={`See invoice ${inv.invoice_number}`}
+                            onClick={() => open(inv)}
                             className="grid h-7 w-7 place-items-center rounded-md border border-[var(--bd)] bg-[var(--bg-1)] text-[var(--pu)] hover:bg-[var(--pu-tint)]"
                           >
                             <Eye className="h-3 w-3" />
@@ -1184,8 +1161,8 @@ export default function SuperAdminBillingPage() {
                           <button
                             type="button"
                             title="Download PDF"
-                            aria-label="Download PDF"
-                            onClick={() => handleDownloadPdf(inv)}
+                            aria-label={`Download invoice ${inv.invoice_number}`}
+                            onClick={() => void paper(inv, 'download')}
                             className="grid h-7 w-7 place-items-center rounded-md border border-[var(--bd)] bg-[var(--bg-1)] text-[var(--ink-2)] hover:bg-[var(--bg-3)]"
                           >
                             <Download className="h-3 w-3" />
@@ -1193,19 +1170,19 @@ export default function SuperAdminBillingPage() {
                           <button
                             type="button"
                             title={inv.status === 'paid' ? 'Already paid' : inv.status === 'cancelled' ? 'Cancelled invoice' : 'Record payment'}
-                            aria-label="Record payment"
-                            disabled={actionBusy || inv.status === 'paid' || inv.status === 'cancelled'}
-                            onClick={() => handleMarkPaid(inv)}
+                            aria-label={`Record payment on ${inv.invoice_number}`}
+                            disabled={actionBusy || closed}
+                            onClick={() => setPayInvoice(inv)}
                             className="grid h-7 w-7 place-items-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:hover:bg-emerald-50"
                           >
                             <CheckCircle2 className="h-3 w-3" />
                           </button>
                           <button
                             type="button"
-                            title={inv.status === 'paid' ? 'Paid invoice — issue credit note instead' : inv.status === 'cancelled' ? 'Already cancelled' : 'Cancel invoice'}
-                            aria-label="Cancel invoice"
-                            disabled={actionBusy || inv.status === 'paid' || inv.status === 'cancelled'}
-                            onClick={() => handleCancel(inv)}
+                            title={inv.status === 'cancelled' ? 'Already cancelled' : Number(inv.paid_amount) > 0 ? 'Money was received on it. Reverse the payment first.' : 'Cancel invoice'}
+                            aria-label={`Cancel invoice ${inv.invoice_number}`}
+                            disabled={actionBusy || closed || Number(inv.paid_amount) > 0}
+                            onClick={() => askCancel(inv)}
                             className="grid h-7 w-7 place-items-center rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-40 disabled:hover:bg-rose-50"
                           >
                             <Ban className="h-3 w-3" />
@@ -1218,32 +1195,42 @@ export default function SuperAdminBillingPage() {
             </tbody>
           </table>
         </div>
+        {invoices && invoices.count > PAGE_SIZE && (
+          <div className="mt-3 flex items-center justify-end gap-2 text-[12px] text-[var(--ink-2)]">
+            Page {page} of {Math.ceil(invoices.count / PAGE_SIZE)}
+            <button type="button" className={plainBtnCls} disabled={page === 1} onClick={() => setPage(page - 1)}>Newer</button>
+            <button type="button" className={plainBtnCls} disabled={page * PAGE_SIZE >= invoices.count} onClick={() => setPage(page + 1)}>Older</button>
+          </div>
+        )}
       </section>
 
       <NewInvoiceDrawer
-        open={newInvoiceOpen || !!editingInvoice}
+        open={!!newInvoice || !!editingInvoice}
         invoice={editingInvoice}
+        tenantId={newInvoice?.tenantId}
         onClose={() => {
-          setNewInvoiceOpen(false);
+          setNewInvoice(null);
           setEditingInvoice(null);
         }}
         onCreated={(inv) => {
-          setSelected(inv);
-          setEditingInvoice(null);
-          void load();
+          if (inv.delivery) toast.success(`Invoice ${inv.invoice_number} sent. ${toldWords(inv.delivery)}`);
+          changed(inv);
         }}
       />
+
+      <BillingFormatDrawer open={formatOpen} onClose={() => setFormatOpen(false)} onSaved={() => void loadFigures()} />
 
       <NewPlanDrawer
         open={newPlanOpen}
         existing={editingPlan}
+        gstPercent={plans?.gst_percent}
         onClose={() => {
           setNewPlanOpen(false);
           setEditingPlan(null);
         }}
         onCreated={() => {
           setEditingPlan(null);
-          void load();
+          void loadFigures();
         }}
       />
 
@@ -1254,6 +1241,7 @@ export default function SuperAdminBillingPage() {
           message={confirmDialog.message}
           confirmLabel={confirmDialog.confirmLabel}
           variant={confirmDialog.variant}
+          reason={confirmDialog.reason}
           onConfirm={confirmDialog.onConfirm}
           onCancel={closeConfirm}
         />
@@ -1264,7 +1252,7 @@ export default function SuperAdminBillingPage() {
           invoice={payInvoice}
           busy={actionBusy}
           onClose={() => setPayInvoice(null)}
-          onSubmit={handleRecordPayment}
+          onSubmit={recordPayment}
         />
       )}
     </div>

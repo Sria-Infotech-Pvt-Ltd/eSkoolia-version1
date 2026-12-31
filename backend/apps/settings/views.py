@@ -1,8 +1,6 @@
-import os
 from decimal import Decimal
 
 from apps.access_control.permission_classes import user_may
-from django.conf import settings as django_settings
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.decorators import action
@@ -14,6 +12,7 @@ from django.http import HttpResponse
 
 from apps.communication.sms import companies
 from apps.core.models import AcademicYear, Holiday
+from apps.core.uploads import save_picture
 from apps.hr.models import LeaveType
 from apps.tenancy.models import School
 from apps.tenancy.profile import school_profile
@@ -131,16 +130,13 @@ class SchoolInfoView(generics.RetrieveUpdateAPIView):
 
 class SchoolInfoLogoUploadView(generics.GenericAPIView):
     """POST a new logo image for Settings > School Info. Stored under
-    MEDIA_ROOT/school_logos/<tenant_id>.<ext> — the same location the
+    MEDIA_ROOT/school_logos/<tenant_id>.png — the same location the
     super-admin school-logo upload writes to, so either surface can
     replace what the other uploaded."""
 
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
     serializer_class = SchoolInfoSerializer
-
-    ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png"}
-    MAX_FILE_SIZE = 2 * 1024 * 1024  # 2MB
 
     def post(self, request):
         user = request.user
@@ -150,24 +146,10 @@ class SchoolInfoLogoUploadView(generics.GenericAPIView):
             raise ValidationError({"school": ["Your account is not linked to a school."]})
         tenant = school_profile(user.school)
 
-        uploaded = request.FILES.get("file")
-        if uploaded is None:
-            raise ValidationError({"file": ["A file is required."]})
-        content_type = getattr(uploaded, "content_type", None)
-        if content_type not in self.ALLOWED_CONTENT_TYPES:
-            raise ValidationError({"file": ["Only JPG or PNG images are allowed."]})
-        if uploaded.size > self.MAX_FILE_SIZE:
-            raise ValidationError({"file": [f"File exceeds the {self.MAX_FILE_SIZE // (1024 * 1024)}MB limit."]})
-
-        ext = ".png" if content_type == "image/png" else ".jpg"
-        upload_dir = os.path.join(django_settings.MEDIA_ROOT, "school_logos")
-        os.makedirs(upload_dir, exist_ok=True)
-        filename = f"{tenant.tenant_id}{ext}"
-        with open(os.path.join(upload_dir, filename), "wb+") as dest:
-            for chunk in uploaded.chunks():
-                dest.write(chunk)
-
-        tenant.logo_url = f"{django_settings.MEDIA_URL}school_logos/{filename}"
+        try:
+            tenant.logo_url = save_picture(request.FILES.get("file"), "school_logos", tenant.tenant_id, max_mb=2)
+        except ValueError as exc:
+            raise ValidationError({"file": [str(exc)]}) from exc
         tenant.save(update_fields=["logo_url"])
 
         log_settings_action(

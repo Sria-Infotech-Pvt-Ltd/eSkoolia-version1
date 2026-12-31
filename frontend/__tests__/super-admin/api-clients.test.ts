@@ -16,8 +16,9 @@ import {
   getInvoices,
   getMrr,
   exportGstr1,
-  markInvoicePaid,
-  sendInvoiceReminder,
+  recordInvoicePayment,
+  reverseInvoicePayment,
+  sendInvoice,
 } from '@/lib/api/super-admin/billing';
 import { getAuditEvents, exportAuditCsv } from '@/lib/api/super-admin/audit';
 import { getPolicies, updatePolicies } from '@/lib/api/super-admin/policies';
@@ -202,26 +203,36 @@ describe('Super Admin API clients', () => {
     expect(blob).toBeInstanceOf(Blob);
   });
 
-  test('billing mark paid: POST /api/super-admin/billing/invoices/:id/mark-paid/', async () => {
+  test('billing reverse a payment: DELETE /api/super-admin/billing/invoices/:id/payments/:id/ with the reason', async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ id: '7', invoice_number: 'INV-1', status: 'paid' })
+      jsonResponse({ id: '7', invoice_number: 'INV-1', status: 'sent' })
     );
-    const result = await markInvoicePaid('7');
+    const result = await reverseInvoicePayment('7', '3', 'cheque bounced');
     const { url, init } = lastCall();
-    expect(url).toContain('/api/super-admin/billing/invoices/7/mark-paid/');
+    expect(url).toContain('/api/super-admin/billing/invoices/7/payments/3/');
+    expect(init.method).toBe('DELETE');
+    expect(JSON.parse(String(init.body))).toEqual({ reason: 'cheque bounced' });
+    expect(result.status).toBe('sent');
+  });
+
+  test('billing payment: POST /api/super-admin/billing/invoices/:id/payments/', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ payment: { id: '3', receipt_number: 'RCT/26-27/0001' }, invoice: { id: '7', status: 'paid' } }));
+    const result = await recordInvoicePayment('7', { amount: 500, paid_on: '2026-12-31', method: 'upi' });
+    const { url, init } = lastCall();
+    expect(url).toContain('/api/super-admin/billing/invoices/7/payments/');
     expect(init.method).toBe('POST');
-    expect(result.status).toBe('paid');
+    expect(result.payment.receipt_number).toBe('RCT/26-27/0001');
   });
 
   test('billing reminder: POST /api/super-admin/billing/invoices/:id/reminder/', async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ invoice_number: 'INV-1', status: 'sent', reminder_recorded: true })
+      jsonResponse({ invoice_number: 'INV-1', status: 'sent', delivery: { told: 1, emailed: [], email_error: '' } })
     );
-    const result = await sendInvoiceReminder('7');
+    const result = await sendInvoice('7', true);
     const { url, init } = lastCall();
     expect(url).toContain('/api/super-admin/billing/invoices/7/reminder/');
     expect(init.method).toBe('POST');
-    expect(result.reminder_recorded).toBe(true);
+    expect(result.delivery?.told).toBe(1);
   });
 
   test('audit list: GET /api/super-admin/audit/', async () => {

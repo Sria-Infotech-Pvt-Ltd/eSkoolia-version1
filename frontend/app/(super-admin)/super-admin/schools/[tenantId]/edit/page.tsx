@@ -4,9 +4,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'react-toastify';
 import { ArrowLeft, Save } from 'lucide-react';
-import { getSchool, updateSchool } from '@/lib/api/super-admin/schools';
-import type { SchoolTenant } from '@/types/super-admin';
-import { MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
+import { AuthImage } from '@/components/shared/AuthImage';
+import { getPlans } from '@/lib/api/super-admin/billing';
+import { getSchool, getSchoolFormChoices, updateSchool, uploadSchoolLogo } from '@/lib/api/super-admin/schools';
+import type { SchoolTenant, SubscriptionPlan, TenantBillingCycle } from '@/types/super-admin';
+import { INDIAN_STATE_OPTIONS, matchStateNameToCode, MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
+
+/** A number, or null for "as the plan says". */
+const numberOrPlan = (value: string) => (value === '' ? null : Number(value));
 
 // ── Style helpers ─────────────────────────────────────────────────────────────
 const inputCls =
@@ -50,6 +55,12 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
   const [loading, setLoading]   = useState(true);
   const [saving,  setSaving]    = useState(false);
   const [school,  setSchool]    = useState<SchoolTenant | null>(null);
+  const [plans,   setPlans]     = useState<SubscriptionPlan[]>([]);
+  const [types,   setTypes]     = useState<string[]>([]);
+  useEffect(() => {
+    getPlans().then(({ plans: all }) => setPlans(all)).catch(() => {}); // the school's own plan is in the list either way
+    getSchoolFormChoices().then((choices) => setTypes(choices.school_types)).catch(() => {});
+  }, []);
 
   // Flat form state — mirrors SchoolTenantUpdateSerializer fields
   const [form, setForm] = useState({
@@ -90,6 +101,13 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
     affiliation_number:     '',
     logo_url:                '',
     brand_color:             '',
+    // Plan and limits; empty = as the plan says
+    billing_cycle:          'annual',
+    trial_days:             '',
+    go_live_date:           '',
+    student_seat_limit:     '',
+    staff_seat_limit:       '',
+    storage_cap_gb:         '',
   });
 
   const set = (k: keyof typeof form, v: string | boolean) =>
@@ -109,12 +127,12 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         status:           data.status           ?? 'active',
         api_access:       data.api_access       ?? true,
         board:            data.board            ?? 'OTHER',
-        state:            data.state            ?? '',
+        state:            matchStateNameToCode(data.state) ?? data.state ?? '',
         region:           (data.region as string) ?? '',
         gst_registered:   data.gstin ? 'yes' : 'no',
         gstin:            data.gstin            ?? '',
         pan:              data.pan              ?? '',
-        udise_code:       (data.udiseCode as string) ?? '',
+        udise_code:       data.udiseCode || data.udise_code || '',
         seats:            data.seats != null ? String(data.seats) : '',
         shard_region:     data.shard_region     ?? '',
         storage_region:   data.storage_region   ?? '',
@@ -137,6 +155,12 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         affiliation_number:     data.affiliation_number     ?? '',
         logo_url:               data.logo_url               ?? '',
         brand_color:            data.brand_color            ?? '',
+        billing_cycle:          data.billing_cycle          ?? 'annual',
+        trial_days:             data.trial_days != null ? String(data.trial_days) : '',
+        go_live_date:           data.go_live_date           ?? '',
+        student_seat_limit:     data.student_seat_limit != null ? String(data.student_seat_limit) : '',
+        staff_seat_limit:       data.staff_seat_limit != null ? String(data.staff_seat_limit) : '',
+        storage_cap_gb:         data.storage_cap_gb != null ? String(data.storage_cap_gb) : '',
       });
     } catch {
       toast.error('Could not load school data.');
@@ -147,6 +171,19 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
   }, [tenantId, router]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const changeLogo = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      set('logo_url', (await uploadSchoolLogo(tenantId, file)).logo_url);
+      toast.success('Logo saved.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The logo was not saved.');
+    } finally {
+      input.value = '';
+    }
+  };
 
   const handleSave = async () => {
     if (!form.name.trim()) { toast.error('School name is required.'); return; }
@@ -162,7 +199,7 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         board:            form.board  as SchoolTenant['board'],
         state:            form.state            || undefined,
         region:           (form.region          || undefined) as SchoolTenant['region'],
-        gstin:            form.gstin.toUpperCase() || undefined,
+        gstin:            form.gst_registered === 'yes' ? form.gstin.toUpperCase() : '',
         pan:              form.pan.toUpperCase()   || undefined,
         udiseCode:        form.udise_code        || undefined,
         seats:            form.seats ? Number(form.seats) : undefined,
@@ -182,11 +219,16 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         country:                 form.country.trim()              || undefined,
         school_type:             form.school_type                 || undefined,
         medium_of_instruction:   form.medium_of_instruction,
-        year_established:       form.year_established ? Number(form.year_established) : undefined,
+        year_established:       form.year_established ? Number(form.year_established) : null,
         motto:                   form.motto,
         affiliation_number:      form.affiliation_number.trim()   || undefined,
-        logo_url:                form.logo_url.trim()             || undefined,
         brand_color:             form.brand_color.trim()          || undefined,
+        billing_cycle:           form.billing_cycle as TenantBillingCycle,
+        ...(form.trial_days === (school?.trial_days != null ? String(school.trial_days) : '') ? {} : { trial_days: numberOrPlan(form.trial_days) }),
+        go_live_date:            form.go_live_date                || null,
+        student_seat_limit:      numberOrPlan(form.student_seat_limit),
+        staff_seat_limit:        numberOrPlan(form.staff_seat_limit),
+        storage_cap_gb:          numberOrPlan(form.storage_cap_gb),
       });
       toast.success(`${form.name} updated successfully.`);
       router.push('/super-admin/schools');
@@ -269,12 +311,8 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
           <Field label="Plan">
             <select className={selectCls} value={form.plan} onChange={e => set('plan', e.target.value)} title="Plan">
-              <option value="trial">Trial</option>
-              <option value="starter">Starter</option>
-              <option value="standard">Standard</option>
-              <option value="premium">Premium</option>
-              <option value="enterprise">Enterprise</option>
-              <option value="custom">Custom</option>
+              {[...new Map([['trial', 'Trial'], ['custom', 'Custom'], [form.plan, form.plan], ...plans.map((plan) => [plan.code, plan.name] as [string, string])] as [string, string][])]
+                .map(([code, name]) => <option key={code} value={code}>{name}</option>)}
             </select>
           </Field>
           <Field label="Status">
@@ -292,6 +330,26 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
             <input type="number" className={inputCls} value={form.seats}
               onChange={e => set('seats', e.target.value)} placeholder="500" min={0} />
           </Field>
+          <Field label="Billed">
+            <select className={selectCls} value={form.billing_cycle} onChange={e => set('billing_cycle', e.target.value)} title="Billed">
+              <option value="annual">Yearly</option>
+              <option value="half_yearly">Half-yearly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </Field>
+          <Field label="Go-live date">
+            <input type="date" className={inputCls} title="Go-live date" value={form.go_live_date} onChange={e => set('go_live_date', e.target.value)} />
+          </Field>
+          <Field label="Free trial (days)">
+            <input type="number" className={inputCls} title="Free trial" value={form.trial_days} onChange={e => set('trial_days', e.target.value)} placeholder="No trial" min={0} max={365} />
+          </Field>
+          {([['student_seat_limit', 'Student limit', 'default_student_seats'], ['staff_seat_limit', 'Staff limit', 'default_staff_seats'], ['storage_cap_gb', 'Storage limit (GB)', 'default_storage_gb']] as const).map(([key, label, planned]) => (
+            <Field key={key} label={label}>
+              <input type="number" className={inputCls} title={label} value={form[key]} onChange={e => set(key, e.target.value)} min={0}
+                placeholder={`As in the plan: ${plans.find((plan) => plan.code === form.plan)?.[planned] || 'no limit'}`} />
+            </Field>
+          ))}
           <Field label="API access">
             <select className={selectCls} value={form.api_access ? 'yes' : 'no'}
               onChange={e => set('api_access', e.target.value === 'yes')} title="API access">
@@ -318,19 +376,7 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
           <Field label="State">
             <select className={selectCls} value={form.state} onChange={e => set('state', e.target.value)} title="State">
               <option value="">— Select —</option>
-              <option value="36">Telangana (36)</option>
-              <option value="37">Andhra Pradesh (37)</option>
-              <option value="29">Karnataka (29)</option>
-              <option value="33">Tamil Nadu (33)</option>
-              <option value="27">Maharashtra (27)</option>
-              <option value="07">Delhi (07)</option>
-              <option value="09">Uttar Pradesh (09)</option>
-              <option value="06">Haryana (06)</option>
-              <option value="08">Rajasthan (08)</option>
-              <option value="19">West Bengal (19)</option>
-              <option value="21">Odisha (21)</option>
-              <option value="32">Kerala (32)</option>
-              <option value="24">Gujarat (24)</option>
+              {INDIAN_STATE_OPTIONS.map(({ code, name }) => <option key={code} value={code}>{name} ({code})</option>)}
             </select>
           </Field>
           <Field label="Region">
@@ -361,6 +407,12 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
               <option value="no">Unregistered (exempt)</option>
             </select>
           </Field>
+          {form.gst_registered === 'yes' && (
+            <Field label="GSTIN">
+              <input className={monoInputCls} value={form.gstin} title="GSTIN"
+                onChange={e => set('gstin', e.target.value.toUpperCase())} placeholder="36AAACE9988K1ZR" maxLength={15} />
+            </Field>
+          )}
           <Field label="PAN">
             <input className={monoInputCls} value={form.pan}
               onChange={e => set('pan', e.target.value.toUpperCase())} placeholder="AAACE9988K" maxLength={10} />
@@ -457,8 +509,10 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
         <SectionHead num="07">Identity extras &amp; branding</SectionHead>
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
           <Field label="School type">
-            <input className={inputCls} value={form.school_type}
-              onChange={e => set('school_type', e.target.value)} placeholder="K-12 · Day school" />
+            <select className={selectCls} value={form.school_type} onChange={e => set('school_type', e.target.value)} title="School type">
+              <option value="">— Select —</option>
+              {[...new Set([...types, form.school_type])].filter(Boolean).map((type) => <option key={type} value={type}>{type}</option>)}
+            </select>
           </Field>
           <Field label="Medium of instruction">
             <select className={selectCls} value={form.medium_of_instruction}
@@ -479,9 +533,11 @@ export default function EditSchoolPage({ params }: { params: { tenantId: string 
             <input className={inputCls} value={form.motto}
               onChange={e => set('motto', e.target.value)} placeholder="Knowledge is Power" />
           </Field>
-          <Field label="Logo URL">
-            <input className={inputCls} value={form.logo_url}
-              onChange={e => set('logo_url', e.target.value)} placeholder="https://…/logo.png" />
+          <Field label="Logo (PNG, JPG or WEBP)">
+            <div className="flex items-center gap-3">
+              {form.logo_url && <AuthImage src={form.logo_url} alt="School logo" className="h-9 max-w-[90px] rounded object-contain" />}
+              <input type="file" title="Logo" accept="image/png,image/jpeg,image/webp" className="text-[12px] text-[var(--ink-2)]" onChange={e => void changeLogo(e.target)} />
+            </div>
           </Field>
           <Field label="Brand color">
             <div className="flex items-center gap-2">

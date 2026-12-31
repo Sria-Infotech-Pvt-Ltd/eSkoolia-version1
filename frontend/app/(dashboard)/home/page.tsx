@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Greeting } from '@/components/home/Greeting';
 import { SetupNote } from '@/components/home/SetupNote';
+import { PlanNote } from '@/components/home/PlanNote';
 import { QuickAccessGrid } from '@/components/home/QuickAccessGrid';
 import { RecentsRow } from '@/components/home/RecentsRow';
 import { ModuleGrid } from '@/components/home/ModuleGrid';
@@ -32,6 +33,7 @@ function HomeCenter() {
     <div style={{ minWidth: 0 }}>
       <Greeting />
       <SetupNote />
+      <PlanNote />
 
       {prefs.showQuickAccess !== false && (
         <>
