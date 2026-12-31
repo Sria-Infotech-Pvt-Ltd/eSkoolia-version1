@@ -97,7 +97,7 @@ before (`library.remind_returns`, needs Celery beat). The desk's log shows the b
 | hr | 0046_attendance_by_school_and_date |
 | inbox (new app) | 0001_requests |
 | library | 0015_return_in_next_period |
-| tenancy | 0024_platform_billing_and_connect, 0025_fill_billing_history (gives earlier payments to schools their receipt numbers) |
+| tenancy | 0024_platform_billing_and_connect, 0025_fill_billing_history (gives earlier payments to schools their receipt numbers), 0026_school_contact_details |
 | students | 0030_sick_bay, 0031_sick_bay_story, 0032_sick_bay_story_so_far, 0033_medical_changes |
 
 A server older than 30 December 2026 also gets the migrations of commit `44745210`. `migrate` applies all of them in the right order.
