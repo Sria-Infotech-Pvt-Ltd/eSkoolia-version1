@@ -146,7 +146,7 @@ export function AcademicCalendar({ childId, childName }: { childId?: number; chi
 
       {editor && (
         <EventEditor
-          entry={editor.entry} date={editor.date ?? (month <= new Date() && new Date() <= last ? today : toLocalISODate(month))}
+          entry={editor.entry} date={editor.date ?? (toLocalISODate(month) <= today && today <= toLocalISODate(last) ? today : toLocalISODate(month))}
           onClose={() => setEditor(null)} onRemove={editor.entry ? () => void remove(editor.entry as CalendarEntry) : undefined}
           onSaved={(message) => { setEditor(null); setNote(message); setVersion((v) => v + 1); }}
         />
