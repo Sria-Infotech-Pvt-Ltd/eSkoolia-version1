@@ -45,6 +45,7 @@ from apps.tenancy.models import (
     TenantAuditLog,
 )
 from apps.tenancy import billing
+from apps.tenancy.context import is_multi_tenancy_enabled
 from apps.tenancy.notices import has_records, in_school
 from apps.tenancy.states import STATES, region_of, state_code, state_name
 from apps.tenancy.super_admin.utils import current_month_range, previous_month_range
@@ -174,6 +175,29 @@ class SuperAdminPagination(PageNumberPagination):
     max_page_size = 200
 
 
+def _people_counts(tenants, **students):
+    """{tenant pk: {"staff": number, each name in students: number}} for the schools that have records.
+
+    Schools that share one set of tables are counted together, in two queries however many there are. With
+    MULTI_TENANCY_ENABLED every school has tables of its own and is asked separately."""
+    tenants = [tenant for tenant in tenants if has_records(tenant)]
+    if not tenants:
+        return {}
+    found = {}
+    for group in [[tenant] for tenant in tenants] if is_multi_tenancy_enabled() else [tenants]:
+        ids = [tenant.school_id for tenant in group]
+        try:
+            with in_school(group[0]):
+                people = {row["school_id"]: row for row in Student.objects.filter(school_id__in=ids).order_by().values("school_id").annotate(**students)}
+                staff = dict(Staff.objects.filter(school_id__in=ids).order_by().values_list("school_id").annotate(n=Count("pk")))
+        except DatabaseError:  # a school whose schema is not ready must not empty the whole list
+            continue
+        for tenant in group:
+            row = people.get(tenant.school_id, {})
+            found[tenant.pk] = {**{name: row.get(name, 0) for name in students}, "staff": staff.get(tenant.school_id, 0)}
+    return found
+
+
 class SuperAdminBaseAPIView(APIView):
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
@@ -190,22 +214,16 @@ class SuperAdminBaseAPIView(APIView):
         return paginator.get_paginated_response(serializer.data)
 
     def _attach_live_counts(self, tenants):
-        """Today's students, staff and money due of these schools. Students and staff live in each school's own schema, so every school is asked."""
+        """Today's students, staff and money due of these schools."""
         tenants = list(tenants)
         due = {row["tenant_id"]: row for row in billing.owed(SuperAdminInvoice.objects.filter(tenant__in=tenants)).order_by().values("tenant_id").annotate(
             due=Sum("due_amount"), late=Sum("due_amount", filter=Q(due_date__lt=timezone.localdate())))}
+        counts = _people_counts(tenants, everyone=Count("pk"), active=Count("pk", filter=Q(status="active")))
         for tenant in tenants:
             tenant.due_amount, tenant.overdue_amount = (due.get(tenant.pk, {}).get(key) or 0 for key in ("due", "late"))
             tenant.live_student_count, tenant.live_active_student_count, tenant.live_staff_count = tenant.student_count or 0, 0, tenant.staff_count or 0
-            if not has_records(tenant):
-                continue
-            try:
-                with in_school(tenant):
-                    students = Student.objects.filter(school_id=tenant.school_id)
-                    tenant.live_student_count, tenant.live_active_student_count = students.count(), students.filter(status="active").count()
-                    tenant.live_staff_count = Staff.objects.filter(school_id=tenant.school_id).count()
-            except DatabaseError:  # a school whose schema is not ready must not empty the whole list
-                continue
+            if found := counts.get(tenant.pk):
+                tenant.live_student_count, tenant.live_active_student_count, tenant.live_staff_count = found["everyone"], found["active"], found["staff"]
         return tenants
 
     def _normalize_school_payload(self, payload):
@@ -295,21 +313,6 @@ class DashboardKPIView(SuperAdminBaseAPIView):
         current_start, current_end = current_month_range()
         previous_start, previous_end = previous_month_range()
 
-        # Student/Staff live inside each tenant's own Postgres schema when
-        # multi-tenancy is enabled (both are TENANT_APPS models) - there's
-        # no single shared table a SQL query could aggregate across every
-        # school at once, and the old OuterRef("pk")-against-Student.school_id
-        # subquery below was comparing the wrong id anyway (school_id points
-        # at tenancy.School, reached via tenant.school_id, not at this
-        # SchoolTenant row's own pk). Visits each tenant's schema directly
-        # and aggregates in Python instead - fine at current tenant counts;
-        # revisit with cached SchoolTenant.student_count/staff_count if this
-        # ever needs to scale to hundreds of tenants.
-        # When MULTI_TENANCY_ENABLED is off (monolithic mode), every school's
-        # rows already live together in the one shared schema, so switching
-        # schemas would be both pointless and impossible (schema_context()
-        # needs the django-tenants DB backend, which isn't installed in
-        # monolithic mode) - skip it via nullcontext() instead.
         active_students = 0
         inactive_students = 0
         total_staff = 0
@@ -318,22 +321,18 @@ class DashboardKPIView(SuperAdminBaseAPIView):
         _state_groups: dict = {}
         _plan_groups: dict = {}
 
-        for tenant in tenants.only("id", "school_id", "schema_name", "state", "plan"):
-            t_active = t_inactive = t_staff = t_current_new = t_previous_new = 0
-            if has_records(tenant):
-                try:
-                    with in_school(tenant):
-                        t_active = Student.objects.filter(school_id=tenant.school_id, status="active").count()
-                        t_inactive = Student.objects.filter(school_id=tenant.school_id, status="inactive").count()
-                        t_staff = Staff.objects.filter(school_id=tenant.school_id).count()
-                        t_current_new = Student.objects.filter(
-                            school_id=tenant.school_id, created_at__gte=current_start, created_at__lt=current_end
-                        ).count()
-                        t_previous_new = Student.objects.filter(
-                            school_id=tenant.school_id, created_at__gte=previous_start, created_at__lt=previous_end
-                        ).count()
-                except Exception:
-                    t_active = t_inactive = t_staff = t_current_new = t_previous_new = 0
+        schools = list(tenants.only("id", "school_id", "schema_name", "state", "plan"))
+        counts = _people_counts(
+            schools,
+            active=Count("pk", filter=Q(status="active")),
+            inactive=Count("pk", filter=Q(status="inactive")),
+            current=Count("pk", filter=Q(created_at__gte=current_start, created_at__lt=current_end)),
+            previous=Count("pk", filter=Q(created_at__gte=previous_start, created_at__lt=previous_end)),
+        )
+        for tenant in schools:
+            found = counts.get(tenant.pk, {})
+            t_active, t_inactive, t_staff, t_current_new, t_previous_new = (
+                found.get(name, 0) for name in ("active", "inactive", "staff", "current", "previous"))
 
             active_students += t_active
             inactive_students += t_inactive
@@ -406,10 +405,7 @@ class DashboardKPIView(SuperAdminBaseAPIView):
                 }
             )
 
-        # current_month_students/previous_month_students/students_trend and the
-        # per-state/per-plan student breakdowns were already computed in the
-        # per-tenant-schema loop above (_state_groups/_plan_groups) - see the
-        # comment there for why this can no longer be one SQL query/subquery.
+        # The student figures, also those per state and per plan, were added up in the loop above.
 
         income_by_plan = billing.recurring_by_plan()
 

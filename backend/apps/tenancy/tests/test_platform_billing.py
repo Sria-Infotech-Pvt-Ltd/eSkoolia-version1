@@ -447,3 +447,32 @@ def test_everything_typed_when_a_school_is_added_is_kept(world):
     assert (year.name, str(year.start_date), str(year.end_date), year.is_current) == ("2026-2027", "2026-06-01", "2027-05-31", True)
     changed = world.root.patch(f"{SA}/schools/{made['tenant_id']}/", {"alternate_contact": "", "affiliation_valid_till": None}, format="json").json()
     assert (changed["alternate_contact"], changed["affiliation_valid_till"], changed["owner_role"]) == ("", None, "Correspondent")
+
+
+def test_counting_the_people_of_many_schools_takes_no_more_queries(world):
+    """The database can be far away, so the dashboard and the school list must not ask once per school."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from apps.hr.models import Staff
+    from apps.students.models import Student
+
+    def look(address):
+        with CaptureQueriesContext(connection) as asked:
+            answer = world.root.get(f"{SA}/{address}").json()
+        return answer, len(asked)
+
+    before = {address: look(address)[1] for address in ("dashboard/", "schools/")}
+    made = [make_school(f"Extra School {n}")[0] for n in range(6)]
+    for n, status in enumerate(("active", "active", "inactive")):
+        Student.objects.create(school=made[0].school, admission_no=f"A{n}", first_name="A", last_name="B", status=status)
+    Student.objects.create(school=made[1].school, admission_no="B1", first_name="A", last_name="B", status="active")
+    Staff.objects.create(school=made[1].school, staff_no="S1", first_name="S", join_date=TODAY)
+    dashboard, asked = look("dashboard/")
+    assert asked == before["dashboard/"]
+    assert (dashboard["activeStudents"], dashboard["inactiveStudents"], dashboard["totalStaff"]) == (3, 1, 1)
+    schools, asked = look("schools/")
+    assert asked == before["schools/"]
+    rows = {row["name"]: row for row in schools["results"]}
+    assert [rows[f"Extra School {n}"]["students"] for n in range(3)] == [3, 1, 0]
+    assert [rows[f"Extra School {n}"]["staff"] for n in range(3)] == [0, 1, 0]
