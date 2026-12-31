@@ -27,7 +27,7 @@ PUBLIC_PATH_PREFIXES = (
     "/api/v1/super-admin/",
     "/admin/",
     "/static/",
-    "/media/",
+    # Not "/media/": serve_media looks up who may open a file in the school's own tables.
     "/health/",
     # Global/static reference data — not per-tenant, always served from public schema.
     "/api/v1/master/",

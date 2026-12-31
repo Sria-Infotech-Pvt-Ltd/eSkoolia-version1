@@ -18,6 +18,8 @@ state their local machine isn't set to.
 import pytest
 from django.test import Client
 
+from apps.tenancy.context import is_public_path
+
 
 @pytest.mark.django_db
 @pytest.mark.smoke
@@ -47,3 +49,11 @@ def test_unresolved_tenant_path_survives_middleware():
         f"Middleware crashed with a 500 (got {response.status_code}) on the "
         "root path."
     )
+
+
+@pytest.mark.smoke
+def test_uploads_are_looked_up_in_the_schools_own_tables():
+    """serve_media reads students, staff and other per-school tables. Listed as a public path it ran in the
+    shared schema, where those tables do not exist, so every upload was a 500 with MULTI_TENANCY_ENABLED=true."""
+    assert not is_public_path("/media/student_photos/1/photo.jpg")
+    assert is_public_path("/static/admin/css/base.css")
