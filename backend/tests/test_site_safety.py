@@ -1,5 +1,6 @@
 """Things that guard the whole site: sign-in limits, visitor addresses, closed documentation, production settings."""
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -120,3 +121,25 @@ def test_a_site_on_its_own_address_is_named_in_the_settings_file():
         **GOOD, DJANGO_TRUSTED_ORIGINS="https://school.example.com, https://*.example.org",
     )
     assert answer.stdout.strip() == "['https://school.example.com'] True", answer.stderr[-2000:]
+
+
+CACHE = "from django.conf import settings as s\nprint(s.CACHES['default']['BACKEND'].rsplit('.')[-1])"
+
+
+def test_a_laptop_without_redis_keeps_its_cache_in_memory():
+    env = {**GOOD, "DJANGO_SETTINGS_MODULE": "config.settings.local", "REDIS_URL": "redis://127.0.0.1:1/0"}
+    answer = start(CACHE + "\nfrom django.core.cache import cache\ncache.set('a', 1)\nprint(cache.get('a'))", **env)
+    assert answer.stdout.split() == ["LocMemCache", "1"], answer.stderr[-2000:]
+    assert "Redis is not running" in answer.stderr
+
+
+def test_redis_is_used_when_it_answers():
+    with socket.create_server(("127.0.0.1", 0)) as redis:
+        answer = start(CACHE, **GOOD, DJANGO_SETTINGS_MODULE="config.settings.local", REDIS_URL=f"redis://127.0.0.1:{redis.getsockname()[1]}/0")
+    assert answer.stdout.split() == ["RedisCache"], answer.stderr[-2000:]
+
+
+def test_production_never_falls_back_to_memory():
+    """Several web servers count wrong passwords together, so a live server must not quietly count on its own."""
+    answer = start(CACHE, **GOOD, REDIS_URL="redis://127.0.0.1:1/0")
+    assert answer.stdout.split() == ["RedisCache"], answer.stderr[-2000:]

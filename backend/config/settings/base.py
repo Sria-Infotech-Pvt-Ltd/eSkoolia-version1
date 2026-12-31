@@ -495,6 +495,13 @@ PLATFORM_ADDRESS = os.getenv("PLATFORM_ADDRESS", "").strip()
 PLATFORM_PAYMENT_DETAILS = os.getenv("PLATFORM_PAYMENT_DETAILS", "").strip()
 
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
+MEMORY_CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "eskoolia-default-cache",
+        "TIMEOUT": int(os.getenv("DJANGO_CACHE_TIMEOUT", "300")),
+    }
+}
 if REDIS_URL:
     CACHES = {
         "default": {
@@ -509,13 +516,7 @@ if REDIS_URL:
         }
     }
 else:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-            "LOCATION": "eskoolia-default-cache",
-            "TIMEOUT": int(os.getenv("DJANGO_CACHE_TIMEOUT", "300")),
-        }
-    }
+    CACHES = MEMORY_CACHES
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "School ERP API",
