@@ -1122,7 +1122,7 @@ export default function SuperAdminSchoolsPage() {
     } finally {
       setProvisioning(false);
     }
-  }, [editSchool, editFields, loadSchools, loadGlobalStats, provisionForm]);
+  }, [logoFile, editSchool, editFields, loadSchools, loadGlobalStats, provisionForm]);
 
   const handleLLMToggle = useCallback(async (school: SchoolTenant) => {
     const llm = llmStates.get(school.tenant_id);
