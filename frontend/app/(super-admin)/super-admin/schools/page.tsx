@@ -14,7 +14,7 @@ import {
 import { getSchools, impersonateSchool, provisionSchool, updateSchool, deleteSchool, uploadSchoolLogo, getLLMStates, toggleSchoolLLM, getSchoolFormChoices } from '@/lib/api/super-admin/schools';
 import type { LLMSchoolState } from '@/lib/api/super-admin/schools';
 import { getPlans } from '@/lib/api/super-admin/billing';
-import { MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
+import { matchStateNameToCode, MEDIUM_OF_INSTRUCTION_OPTIONS } from '@/lib/school-choices';
 import { apiRequestWithRefreshResponse } from '@/lib/api-auth';
 import { API_BASE_URL } from '@/lib/api';
 import type {
@@ -661,7 +661,7 @@ function ConfirmDialog({
         <h2 className="mb-2 text-base font-[700] text-[var(--ink-1)]">{title}</h2>
         <p className="mb-5 text-sm text-[var(--ink-2)]">
           {type === 'suspend' && (
-            <><strong>{school.name}</strong> will be suspended immediately \u2014 all users will lose access.</>
+            <><strong>{school.name}</strong> will be suspended immediately — all users will lose access.</>
           )}
           {type === 'archive' && (
             <><strong>{school.name}</strong> will be archived and marked as inactive.{' '}
@@ -713,7 +713,7 @@ export default function SuperAdminSchoolsPage() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const fetchIdRef = useRef(0);
-  const [globalStats, setGlobalStats] = useState({ total: 0, active: 0, trial: 0, attention: 0, archived: 0 });
+  const [globalStats, setGlobalStats] = useState({ total: 0, active: 0, trial: 0, attention: 0, archived: 0, added: 0, states: 0 });
   const [statusFilter, setStatusFilter] = useState<StatusTab>('active');
   const [planFilter,    setPlanFilter]    = useState('');
   const [boardFilter,   setBoardFilter]   = useState('');
@@ -904,6 +904,8 @@ export default function SuperAdminSchoolsPage() {
         trial: all.filter(s => (s.plan as string) === 'trial' && !['archived', 'suspended'].includes(s.status as string)).length,
         attention: all.filter(s => s.status === 'suspended').length,
         archived: all.filter(s => s.status === 'archived').length,
+        added: all.filter(s => s.provisioned_at && Date.now() - new Date(s.provisioned_at).getTime() < 90 * 86_400_000).length,
+        states: new Set(all.map(s => matchStateNameToCode(s.state)).filter(Boolean)).size,
       });
     }).catch(() => {});
   }, []);
@@ -1350,12 +1352,12 @@ export default function SuperAdminSchoolsPage() {
       {/* KPI GRID */}
       <div className="mb-6 grid grid-cols-4 gap-3.5 max-md:grid-cols-2">
         <KpiCard label="Total Schools" value={globalStats.total || response.count || rows.length}
-          trend="+3 QoQ" footnote="Telangana &amp; Andhra Pradesh" sparkColor="#5836E0" />
+          trend={globalStats.added ? `+${globalStats.added} in 90 days` : ''} footnote={globalStats.states ? `In ${globalStats.states} state${globalStats.states === 1 ? '' : 's'}` : 'No state saved yet'} sparkColor="#5836E0" />
         <KpiCard label="Active Tenants" value={globalStats.active || activeCount}
           trend="Healthy" footnote={`${totalStudents.toLocaleString('en-IN')} enrolled · ${totalActiveStudents.toLocaleString('en-IN')} active`}
           sparkColor="#0E9F6E" pulse />
         <KpiCard label="On Trial" value={globalStats.trial || trialCount}
-          trend="Avg conv 68%" footnote="Trial-to-paid conversion" sparkColor="#A65D08" />
+          trend={healthFlagCounts.trial_ending ? `${healthFlagCounts.trial_ending} ending soon` : ''} footnote="Free trials running" sparkColor="#A65D08" />
         <KpiCard label="Needs Attention" value={globalStats.attention > 0 ? globalStats.attention : attnCount}
           trend={globalStats.attention > 0 ? `${globalStats.attention} suspended` : 'All clear'}
           trendDown={globalStats.attention > 0}
@@ -1441,7 +1443,7 @@ export default function SuperAdminSchoolsPage() {
                 <code className="rounded border border-[var(--bd)] bg-white px-[5px] py-px font-mono text-[10.5px] text-[var(--pu-deep)]">tenant_id</code>,
                 a dedicated DB schema in the chosen region, and a sandboxed S3 bucket. All ERP queries run with
                 <code className="rounded border border-[var(--bd)] bg-white px-[5px] py-px font-mono text-[10.5px] text-[var(--pu-deep)]">WHERE tenant_id = :school</code>.
-                Zero cross-tenant visibility \u2014 only Super Admin can read across.
+                Zero cross-tenant visibility — only Super Admin can read across.
               </p>
             </div>
           </div>
@@ -2268,7 +2270,7 @@ export default function SuperAdminSchoolsPage() {
           {provisioning && !editSchool ? (
             <p className="mt-2 flex items-center gap-1.5 text-[12px] text-[var(--ink-2)]">
               <RefreshCw className="h-3 w-3 animate-spin shrink-0" />
-              Creating an isolated database for this school \u2014 this normally takes 60\u201390 seconds. Please don&apos;t close this window.
+              Creating an isolated database for this school — this normally takes 60–90 seconds. Please don&apos;t close this window.
             </p>
           ) : null}
           {provisionError ? <p className="mt-2 text-[12px] text-[var(--danger)]">{provisionError}</p> : null}
@@ -2289,7 +2291,7 @@ export default function SuperAdminSchoolsPage() {
               <div className="flex overflow-hidden rounded-lg border border-[var(--bd-2)] bg-[var(--bg-1)] transition focus-within:border-[var(--pu)] focus-within:shadow-[0_0_0_3px_rgba(109,74,255,.12)]">
                 <span className="flex items-center border-r border-[var(--bd-2)] bg-white px-[11px] text-[var(--ink-3)]"><ExternalLink size={13} /></span>
                 <input className="h-[38px] flex-1 bg-transparent px-3 text-[13px] outline-none"
-                  placeholder="Name, tenant ID, GSTIN, UDISE, owner email\u2026"
+                  placeholder="Name, tenant ID, GSTIN, UDISE, owner email…"
                   value={search} onChange={e => setSearch(e.target.value)} />
               </div>
             </div>
@@ -2602,7 +2604,7 @@ export default function SuperAdminSchoolsPage() {
 
           {!loading && !error && response.count > PAGE_SIZE ? (
             <div className="mt-4 flex items-center justify-between text-[12px] text-[var(--ink-2)]">
-              <span>{(page - 1) * PAGE_SIZE + 1}\u2013{Math.min(page * PAGE_SIZE, response.count)} of {response.count} schools</span>
+              <span>{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, response.count)} of {response.count} schools</span>
               <div className="flex items-center gap-1">
                 <button type="button" disabled={page <= 1} onClick={() => setPage(p => p - 1)} title="Previous page"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] border border-transparent bg-transparent text-[var(--ink-3)] transition hover:border-[var(--bd)] hover:bg-[var(--bg-2)] disabled:opacity-30">

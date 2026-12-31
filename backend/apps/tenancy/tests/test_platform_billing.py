@@ -140,6 +140,17 @@ def test_a_draft_can_be_corrected_and_a_sent_invoice_cannot(world):
     assert world.root.patch(address, {"notes": "Thank you"}, format="json").status_code == 200
 
 
+def test_students_are_counted_for_a_school_without_its_own_schema(world):
+    from apps.students.models import Student
+
+    SchoolTenant.objects.filter(pk=world.tenant.pk).update(schema_name="")
+    for number in (1, 2):
+        Student.objects.create(school=world.tenant.school, first_name=f"Child {number}", admission_no=f"A{number}", status="active", gender="male", date_of_birth="2015-01-01")
+    assert world.root.get(f"{SA}/dashboard/").json()["activeStudents"] == 2
+    shown = {s["tenant_id"]: s["students"] for s in world.root.get(f"{SA}/schools/").json()["results"]}
+    assert shown == {world.tenant.tenant_id: 2, world.other.tenant_id: 0}
+
+
 def test_a_school_type_the_school_wrote_itself_does_not_block_the_super_user(world):
     SchoolTenant.objects.filter(pk=world.tenant.pk).update(school_type="Forest school")
     address = f"{SA}/schools/{world.tenant.tenant_id}/"

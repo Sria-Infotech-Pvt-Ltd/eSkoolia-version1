@@ -38,8 +38,8 @@ export function PlanPanel() {
     ["Started on", longDay(data.started_on)],
     ["Go-live date", longDay(data.go_live_date)],
     ["Free trial until", longDay(data.trial_ends_at)],
-    ["Paid period", data.paid_period && between(data.paid_period.start, data.paid_period.end)],
-    ...data.limits.map((one) => [one.name, one.used === null ? (one.limit ? `Up to ${one.limit}` : "No limit") : `${one.used.toLocaleString("en-IN")}${one.limit ? ` of ${one.limit.toLocaleString("en-IN")}` : " (no limit)"}`] as [string, string]),
+    ["Current invoice covers", data.paid_period && between(data.paid_period.start, data.paid_period.end)],
+    ...data.limits.map((one) => [one.name, one.used === null ? (one.limit ? `Up to ${one.limit}` : "") : `${one.used.toLocaleString("en-IN")}${one.limit ? ` of ${one.limit.toLocaleString("en-IN")}` : ""}`] as [string, string]),
     ["Includes", plan.features.length ? plan.features.join(", ") : ""],
   ] as [string, React.ReactNode][]).filter(([, value]) => value);
 

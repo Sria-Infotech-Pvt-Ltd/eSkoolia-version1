@@ -45,7 +45,7 @@ from apps.tenancy.models import (
     TenantAuditLog,
 )
 from apps.tenancy import billing
-from apps.tenancy.notices import in_school
+from apps.tenancy.notices import has_records, in_school
 from apps.tenancy.states import STATES, region_of, state_code, state_name
 from apps.tenancy.super_admin.utils import current_month_range, previous_month_range
 
@@ -197,7 +197,7 @@ class SuperAdminBaseAPIView(APIView):
         for tenant in tenants:
             tenant.due_amount, tenant.overdue_amount = (due.get(tenant.pk, {}).get(key) or 0 for key in ("due", "late"))
             tenant.live_student_count, tenant.live_active_student_count, tenant.live_staff_count = tenant.student_count or 0, 0, tenant.staff_count or 0
-            if not tenant.school_id or not tenant.schema_name:
+            if not has_records(tenant):
                 continue
             try:
                 with in_school(tenant):
@@ -320,7 +320,7 @@ class DashboardKPIView(SuperAdminBaseAPIView):
 
         for tenant in tenants.only("id", "school_id", "schema_name", "state", "plan"):
             t_active = t_inactive = t_staff = t_current_new = t_previous_new = 0
-            if tenant.school_id and tenant.schema_name:
+            if has_records(tenant):
                 try:
                     with in_school(tenant):
                         t_active = Student.objects.filter(school_id=tenant.school_id, status="active").count()

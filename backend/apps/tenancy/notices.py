@@ -21,6 +21,11 @@ def in_school(tenant):
     return nullcontext()
 
 
+def has_records(tenant):
+    """Whether this school's students and staff can be counted. Without separate schemas no school has a schema name."""
+    return bool(tenant.school_id and (tenant.schema_name or not is_multi_tenancy_enabled()))
+
+
 def admins_of(school_id):
     """The accounts eSkoolia talks to. No teacher, parent or other office role is among them."""
     return get_user_model().objects.filter(school_id=school_id, is_school_admin=True, is_active=True, is_superuser=False).order_by("pk")
